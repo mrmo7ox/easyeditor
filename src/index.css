@@ -1,0 +1,45 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Custom Utilities that might have been in styles.css */
+@layer utilities {
+    .resizer-x {
+        width: 4px;
+        cursor: col-resize;
+        z-index: 50;
+    }
+    
+    .resizer-y {
+        height: 4px;
+        cursor: row-resize;
+        z-index: 50;
+    }
+    
+    .asset-item.selected {
+        background-color: theme('colors.ae.active');
+    }
+}
+
+/* Modern Scrollbars */
+::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+}
+::-webkit-scrollbar-track {
+    background: transparent;
+}
+::-webkit-scrollbar-thumb {
+    background: rgba(255, 255, 255, 0.1);
+    border-radius: 5px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover {
+    background: rgba(255, 255, 255, 0.2);
+    border: 2px solid transparent;
+    background-clip: padding-box;
+}
+::-webkit-scrollbar-corner {
+    background: transparent;
+}
