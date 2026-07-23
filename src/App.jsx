@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState, useCallback, useRef } from "react"
+import React, { useEffect, useState, useCallback, useRef } from "react"
 import useStore from "./store/useStore"
 import TopMenuBar from "./components/TopMenuBar"
 import ToolBar from "./components/ToolBar"
@@ -63,6 +63,22 @@ function App() {
 
   const undo = useStore(state => state.undo)
   const redo = useStore(state => state.redo)
+  const accentColor = useStore(state => state.accentColor)
+
+  // Apply theme accent CSS variables whenever color changes
+  useEffect(() => {
+    const hexToRgb = (hex) => {
+      const r = parseInt(hex.slice(1, 3), 16);
+      const g = parseInt(hex.slice(3, 5), 16);
+      const b = parseInt(hex.slice(5, 7), 16);
+      return `${r}, ${g}, ${b}`;
+    };
+    const root = document.documentElement;
+    root.style.setProperty('--ae-accent', accentColor);
+    root.style.setProperty('--ae-accent-rgb', hexToRgb(accentColor));
+    // Derive a slightly lighter shade for hover states
+    root.style.setProperty('--ae-blue', accentColor + 'cc');
+  }, [accentColor]);
 
   const [leftWidth, setLeftWidth] = useState(220)
   const [rightWidth, setRightWidth] = useState(240)

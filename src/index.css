@@ -2,6 +2,56 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+    --ae-accent: #007acc;
+    --ae-accent-rgb: 0, 122, 204;
+    --ae-blue: #4fc3f7;
+}
+
+.bg-ae-accent {
+    background-color: var(--ae-accent) !important;
+}
+
+.text-ae-accent {
+    color: var(--ae-accent) !important;
+}
+
+.border-ae-accent {
+    border-color: var(--ae-accent) !important;
+}
+
+.hover\:bg-ae-accent:hover {
+    background-color: var(--ae-accent) !important;
+}
+
+.hover\:text-ae-accent:hover {
+    color: var(--ae-accent) !important;
+}
+
+.bg-ae-blue {
+    background-color: var(--ae-blue) !important;
+}
+
+.text-ae-blue {
+    color: var(--ae-blue) !important;
+}
+
+.hover\:bg-ae-blue:hover {
+    background-color: var(--ae-blue) !important;
+}
+
+.hover\:text-ae-blue:hover {
+    color: var(--ae-blue) !important;
+}
+
+.border-ae-blue {
+    border-color: var(--ae-blue) !important;
+}
+
+.accent-ae-accent {
+    accent-color: var(--ae-accent) !important;
+}
+
 /* Custom Utilities */
 @layer utilities {
     .resizer-x {

@@ -11,9 +11,22 @@ const getRandomLightHex = () => {
     return `#${r}${g}${b}`;
 };
 
+// Returns '#fff' or '#111' for best readability on a given hex background
+const getContrastColor = (hex) => {
+    try {
+        const r = parseInt(hex.slice(1, 3), 16);
+        const g = parseInt(hex.slice(3, 5), 16);
+        const b = parseInt(hex.slice(5, 7), 16);
+        // Perceived luminance formula (WCAG)
+        const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        return luminance > 0.55 ? '#111111' : '#ffffff';
+    } catch { return '#ffffff'; }
+};
+
 export default function Timeline() {
     const activeCompositionId = useStore(state => state.activeCompositionId)
     const assets = useStore(state => state.assets)
+    const accentColor = useStore(state => state.accentColor)
     const activeComp = assets.find(a => a.id === activeCompositionId)
     const updateActiveComposition = useStore(state => state.updateActiveComposition)
     const openCompositions = useStore(state => state.openCompositions)
@@ -608,7 +621,7 @@ export default function Timeline() {
             if (isMajor) {
                 ticks.push(
                     <React.Fragment key={t}>
-                        <span className="absolute -translate-x-1/2 bottom-2 text-[#5c95c8]" style={{ left: `${leftPct}%` }}>{formatRulerLabel(t, showFrames)}</span>
+                        <span className="absolute -translate-x-1/2 bottom-2" style={{ left: `${leftPct}%`, color: accentColor + '99' }}>{formatRulerLabel(t, showFrames)}</span>
                         <div className="absolute bottom-0 w-px bg-ae-muted" style={{ left: `${leftPct}%`, height: '8px' }}></div>
                     </React.Fragment>
                 );
@@ -680,7 +693,8 @@ export default function Timeline() {
                     {activeComp && (
                         <div className="flex items-center px-2 text-[10px] text-ae-muted gap-2">
                             <button
-                                className={`p-1.5 rounded transition-colors border ${activeComp.motionBlurEnabled ? 'bg-[#2D8CFF] text-white border-[#2D8CFF]' : 'text-ae-muted border-transparent hover:bg-white/10 hover:text-white'}`}
+                                className={`p-1.5 rounded transition-colors border ${activeComp.motionBlurEnabled ? 'text-white' : 'text-ae-muted border-transparent hover:bg-white/10 hover:text-white'}`}
+                                style={activeComp.motionBlurEnabled ? { backgroundColor: accentColor, borderColor: accentColor } : {}}
                                 onClick={() => { commitHistory(); updateActiveComposition(c => ({ ...c, motionBlurEnabled: !c.motionBlurEnabled })) }}
                                 title="Enable Global Motion Blur"
                             >
@@ -709,10 +723,10 @@ export default function Timeline() {
                                         onMouseDown={(e) => handleWorkAreaInteraction(e, 'move')}
                                     >
                                         <div className="absolute top-0 bottom-0 left-0 w-2 cursor-ew-resize hover:brightness-125" style={{ transform: 'translateX(-100%)' }} onMouseDown={(e) => handleWorkAreaInteraction(e, 'start')}>
-                                            <svg width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M0 0H8V2H2V8H0V0Z" fill="#2D8CFF" /></svg>
+                                            <svg width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M0 0H8V2H2V8H0V0Z" fill={accentColor} /></svg>
                                         </div>
                                         <div className="absolute top-0 bottom-0 right-0 w-2 cursor-ew-resize hover:brightness-125" style={{ transform: 'translateX(100%)' }} onMouseDown={(e) => handleWorkAreaInteraction(e, 'end')}>
-                                            <svg width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M8 0H0V2H6V8H8V0Z" fill="#2D8CFF" /></svg>
+                                            <svg width="8" height="8" viewBox="0 0 8 8" fill="none"><path d="M8 0H0V2H6V8H8V0Z" fill={accentColor} /></svg>
                                         </div>
                                     </div>
                                 </div>
@@ -730,17 +744,17 @@ export default function Timeline() {
                         <div className="flex-1 relative h-full overflow-visible">
                             <div
                                 ref={playheadRef}
-                                className="absolute top-0 bottom-0 w-px bg-[#007ACC] z-[60] pointer-events-none"
-                                style={{ left: `${currentTime * zoom}px`, transform: `translateX(-${scrollLeft}px)` }}
+                                className="absolute top-0 bottom-0 w-px z-[60] pointer-events-none"
+                                style={{ backgroundColor: accentColor, left: `${currentTime * zoom}px`, transform: `translateX(-${scrollLeft}px)` }}
                             >
                                 <div
                                     className="absolute -top-[23px] -translate-x-1/2 cursor-ew-resize pointer-events-auto flex flex-col items-center drop-shadow-md group"
                                     onMouseDown={handleRulerMouseDown}
                                 >
-                                    <div className="bg-[#007ACC] hover:bg-[#1f8ad2] text-white text-[9px] font-mono px-1.5 py-0.5 rounded-sm shadow-md whitespace-nowrap select-none font-bold tracking-tight border border-white/20 transition-colors">
+                                    <div className="text-white text-[9px] font-mono px-1.5 py-0.5 rounded-sm shadow-md whitespace-nowrap select-none font-bold tracking-tight border border-white/20 transition-colors" style={{ backgroundColor: accentColor }}>
                                         {formatTime(currentTime)}
                                     </div>
-                                    <div className="w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[6px] border-t-[#007ACC]"></div>
+                                    <div className="w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[6px]" style={{ borderTopColor: accentColor }}></div>
                                 </div>
                             </div>
                         </div>
@@ -751,8 +765,11 @@ export default function Timeline() {
                 <div ref={headersRef} className="w-[320px] bg-ae-panel border-r border-ae-border overflow-hidden shrink-0 pb-10 z-50 relative">
                     {!activeComp && <div className="p-2 text-2xs text-ae-muted text-center mt-8">No Composition</div>}
 
-                    {activeComp?.tracks?.map((track, i) => (
-                        <div key={track.id} className="flex flex-col">
+                    {activeComp?.tracks?.map((track, i) => {
+                        const isSelected = selectedTrack === track.id;
+                        const rowTextColor = isSelected ? getContrastColor(accentColor) : undefined;
+                        return (
+                            <div key={track.id} className="flex flex-col">
                             <div
                                 draggable
                                 onDragStart={(e) => { e.dataTransfer.setData('trackIndex', i.toString()); }}
@@ -764,33 +781,36 @@ export default function Timeline() {
                                     const dragIndex = parseInt(e.dataTransfer.getData('trackIndex'));
                                     if (!isNaN(dragIndex) && dragIndex !== i) { useStore.getState().reorderTrack(dragIndex, i); }
                                 }}
-                                className={`h-7 border-b border-ae-border flex items-center px-2 text-2xs cursor-pointer select-none group ${selectedTrack === track.id ? 'bg-ae-accent' : (i % 2 === 0 ? 'bg-ae-track' : 'bg-ae-trackAlt')} transition-colors`}
+                                className={`h-7 border-b border-ae-border flex items-center px-2 text-2xs cursor-pointer select-none group transition-colors ${isSelected ? 'bg-ae-accent' : (i % 2 === 0 ? 'bg-ae-track' : 'bg-ae-trackAlt')}`}
+                                style={isSelected ? { backgroundColor: accentColor } : {}}
                                 onClick={() => setSelectedTrack(track.id)}
                                 onContextMenu={(e) => handleTrackContextMenu(e, track)}
                             >
                                 <button
-                                    className={`w-4 flex justify-center items-center text-center mr-1 text-ae-muted hover:text-white transition-transform ${track.expanded ? 'rotate-90' : ''}`}
+                                    className={`w-4 flex justify-center items-center text-center mr-1 hover:opacity-100 transition-transform ${track.expanded ? 'rotate-90' : ''}`}
+                                    style={{ color: rowTextColor || '' }}
                                     onClick={(e) => { e.stopPropagation(); toggleTrackProperty(track.id, 'expanded'); }}
                                 >
                                     <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6z" /></svg>
                                 </button>
                                 <div className="w-5 text-center flex items-center justify-center mr-1">
-                                    <button className="text-ae-muted hover:text-white" onClick={(e) => { e.stopPropagation(); toggleTrackProperty(track.id, 'visible'); }}>
+                                    <button style={{ color: rowTextColor || '' }} className="hover:opacity-100 opacity-70" onClick={(e) => { e.stopPropagation(); toggleTrackProperty(track.id, 'visible'); }}>
                                         {track.visible !== false ? (
                                             <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5 5zM12 9c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z" /></svg>
                                         ) : (
-                                            <div className="w-1.5 h-1.5 rounded-full bg-ae-muted/50 mx-auto"></div>
+                                            <div className="w-1.5 h-1.5 rounded-full bg-current opacity-50 mx-auto" />
                                         )}
                                     </button>
                                 </div>
-                                <div className="w-5 text-center flex items-center justify-center mr-1 text-ae-muted">
-                                    <button className="hover:text-white" onClick={(e) => { e.stopPropagation(); }}>
+                                <div className="w-5 text-center flex items-center justify-center mr-1">
+                                    <button style={{ color: rowTextColor || '' }} className="opacity-60 hover:opacity-100" onClick={(e) => { e.stopPropagation(); }}>
                                         <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" /></svg>
                                     </button>
                                 </div>
                                 <div className="w-5 text-center flex items-center justify-center mr-1.5">
                                     <button
-                                        className={`hover:text-white flex items-center justify-center ${track.locked ? 'text-ae-text' : 'text-ae-muted opacity-30'}`}
+                                        style={{ color: rowTextColor || '' }}
+                                        className={`hover:opacity-100 flex items-center justify-center ${track.locked ? 'opacity-90' : 'opacity-30'}`}
                                         onClick={(e) => { e.stopPropagation(); toggleTrackProperty(track.id, 'locked'); }}
                                     >
                                         {track.locked ? (
@@ -803,7 +823,8 @@ export default function Timeline() {
 
                                 <div className="w-5 text-center flex items-center justify-center mr-1">
                                     <button
-                                        className={`w-5 h-5 flex items-center justify-center rounded hover:bg-white/10 ${track.motionBlur ? 'text-[#2D8CFF]' : 'text-ae-muted opacity-40'}`}
+                                        className={`w-5 h-5 flex items-center justify-center rounded hover:bg-black/10 ${track.motionBlur ? '' : 'opacity-30'}`}
+                                        style={{ color: isSelected ? rowTextColor : (track.motionBlur ? accentColor : '') }}
                                         onClick={(e) => { e.stopPropagation(); toggleTrackProperty(track.id, 'motionBlur'); }}
                                         title="Motion Blur"
                                     >
@@ -812,7 +833,9 @@ export default function Timeline() {
                                 </div>
 
                                 <select
-                                    className="w-[65px] bg-[#1a1a1a] text-white text-[9px] border border-[#333] rounded outline-none mr-2 cursor-pointer hover:border-[#858585] focus:border-[#2D8CFF] py-0.5 px-1"
+                                    className="w-[65px] bg-[#1a1a1a] text-white text-[9px] border border-[#333] rounded outline-none mr-2 cursor-pointer hover:border-[#858585] py-0.5 px-1"
+                                    onFocus={e => e.target.style.borderColor = accentColor}
+                                    onBlur={e => e.target.style.borderColor = ''}
                                     value={track.blendMode || 'source-over'}
                                     onChange={(e) => updateTrackProperty(track.id, 'blendMode', e.target.value)}
                                     onClick={(e) => e.stopPropagation()}
@@ -845,7 +868,7 @@ export default function Timeline() {
                                     <div className="w-full h-full pointer-events-none" style={{ backgroundColor: track.color || '#2D8CFF' }}></div>
                                 </div>
 
-                                <span className="truncate flex-1">{track.name}</span>
+                                <span className="truncate flex-1 font-medium" style={{ color: rowTextColor || '' }}>{track.name}</span>
                             </div>
                             {track.expanded && (
                                 <div className="flex flex-col bg-ae-surface/30 border-b border-ae-border">
@@ -856,9 +879,11 @@ export default function Timeline() {
                                     {(!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('opacity')) && renderInlineProperty(track.id, track.transform, 'Opacity', 'opacity', false, null, '%')}
                                 </div>
                             )}
-                        </div>
-                    ))}
+                            </div>
+                        )
+                    })}
                 </div>
+
 
                 {/* Right Timelines */}
                 <div
@@ -891,14 +916,15 @@ export default function Timeline() {
                             >
                                 {track.clips?.map(clip => {
                                     const isSelected = selectedClip?.clipId === clip.id;
+                                    const clipBg = track.color || '#2D8CFF';
+                                    const clipTextColor = getContrastColor(clipBg);
                                     return (
                                         <div key={clip.id}
-                                            className={`absolute h-5 top-1 rounded text-2xs shadow-sm flex group ${isSelected ? 'border border-white ring-1 ring-white' : 'hover:brightness-110'} ${track.locked ? 'opacity-50 pointer-events-none' : ''}`}
+                                            className={`absolute h-5 top-1 rounded text-2xs shadow-sm flex group ${isSelected ? 'border border-white/70 ring-1 ring-white/50' : 'hover:brightness-110'} ${track.locked ? 'opacity-50 pointer-events-none' : ''}`}
                                             style={{
                                                 left: `${(clip.start / activeComp.duration) * 100}%`,
                                                 width: `${(clip.duration / activeComp.duration) * 100}%`,
-                                                backgroundColor: track.color || '#2D8CFF',
-                                                color: '#000'
+                                                backgroundColor: clipBg,
                                             }}
                                             onClick={(e) => {
                                                 e.stopPropagation();
@@ -907,11 +933,11 @@ export default function Timeline() {
                                                     setSelectedTrack(track.id)
                                                 }
                                             }}>
-                                            <div className="w-1.5 h-full cursor-w-resize shrink-0 hover:bg-white/40 transition-colors" onMouseDown={(e) => handleClipInteraction(e, track, clip, 'resizeLeft')}></div>
-                                            <div className="flex-1 h-full px-1 truncate cursor-grab active:cursor-grabbing flex items-center" onMouseDown={(e) => handleClipInteraction(e, track, clip, 'move')}>
-                                                <span className="font-semibold mix-blend-color-burn opacity-80">{clip.name || track.name}</span>
+                                            <div className="w-1.5 h-full cursor-w-resize shrink-0 hover:bg-black/20 transition-colors rounded-l" onMouseDown={(e) => handleClipInteraction(e, track, clip, 'resizeLeft')}></div>
+                                            <div className="flex-1 h-full px-0.5 truncate cursor-grab active:cursor-grabbing flex items-center" onMouseDown={(e) => handleClipInteraction(e, track, clip, 'move')}>
+                                                <span className="font-semibold truncate select-none" style={{ color: clipTextColor, fontSize: '9px', opacity: 0.9 }}>{clip.name || track.name}</span>
                                             </div>
-                                            <div className="w-1.5 h-full cursor-e-resize shrink-0 hover:bg-white/40 transition-colors" onMouseDown={(e) => handleClipInteraction(e, track, clip, 'resizeRight')}></div>
+                                            <div className="w-1.5 h-full cursor-e-resize shrink-0 hover:bg-black/20 transition-colors rounded-r" onMouseDown={(e) => handleClipInteraction(e, track, clip, 'resizeRight')}></div>
                                         </div>
                                     )
                                 })}
@@ -935,8 +961,11 @@ export default function Timeline() {
                                                             <div
                                                                 key={kf.id}
                                                                 data-track={track.id} data-prop={propKey} data-id={kf.id}
-                                                                className={`kf-diamond absolute top-2 w-2 h-2 rotate-45 border cursor-pointer transition-colors ${isSelected ? 'bg-white border-ae-blue scale-125 z-10' : 'bg-ae-blue border-ae-surface hover:bg-white z-0'}`}
-                                                                style={{ left: `calc(${(kf.time / activeComp.duration) * 100}% - 4px)` }}
+                                                                className={`kf-diamond absolute top-2 w-2 h-2 rotate-45 border cursor-pointer transition-colors ${isSelected ? 'bg-white scale-125 z-10' : 'hover:bg-white z-0'}`}
+                                                                style={isSelected
+                                                                    ? { borderColor: accentColor, left: `calc(${(kf.time / activeComp.duration) * 100}% - 4px)` }
+                                                                    : { backgroundColor: accentColor, borderColor: '#2d2d30', left: `calc(${(kf.time / activeComp.duration) * 100}% - 4px)` }
+                                                                }
                                                                 onMouseDown={(e) => handleKeyframeInteraction(e, track, propKey, kf)}
                                                                 onContextMenu={(e) => {
                                                                     e.preventDefault(); e.stopPropagation();

@@ -37,6 +37,7 @@ const useStore = create((set, get) => ({
     selectedKeyframes: [],
     contextMenu: null,
     showShortcutsModal: false,
+    accentColor: '#007acc',
     shortcuts: { playPause: 'Space', nextKeyframe: 'KeyK', prevKeyframe: 'KeyJ', easyEase: 'F9', deleteKeyframes: 'Delete', revealPosition: 'KeyP', revealScale: 'KeyS', revealRotation: 'KeyR', revealOpacity: 'KeyT', revealAnimated: 'KeyU' },
     expandedGraphProps: [],
 
@@ -142,6 +143,7 @@ const useStore = create((set, get) => ({
     }),
 
     setShowShortcutsModal: (show) => set({ showShortcutsModal: show }),
+    setAccentColor: (color) => set({ accentColor: color }),
     updateShortcut: (action, code) => set(state => ({ shortcuts: { ...state.shortcuts, [action]: code } })),
     toggleGraphProp: (trackId, propKey, idx = null) => set(state => {
         const id = `${trackId}-${propKey}-${idx}`;
