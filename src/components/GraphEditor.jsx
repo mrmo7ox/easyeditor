@@ -5,6 +5,7 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
     const zoom = useStore(state => state.zoom)
     const selectedKeyframes = useStore(state => state.selectedKeyframes)
     const updateActiveComposition = useStore(state => state.updateActiveComposition)
+    const setSelectedKeyframes = useStore(state => state.setSelectedKeyframes)
 
     if (!activeComp || !track || !propKey) return null;
 
@@ -49,8 +50,6 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
         }
         return 100 - (((v - minVal) / range) * 80 + 10);
     }
-
-    const setSelectedKeyframes = useStore(state => state.setSelectedKeyframes)
 
     const handleNodeInteraction = (e, kf) => {
         e.stopPropagation();
@@ -188,7 +187,11 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
             let newX = dx === 0 ? 0 : currentHandle.x + (deltaX / dx);
             let newY = currentHandle.y + (deltaY / safeDy);
 
-            newX = Math.max(0, Math.min(1, newX));
+            if (handleType === 'handleOut') {
+                newX = Math.max(0, Math.min(1, newX));
+            } else {
+                newX = Math.max(-1, Math.min(0, newX));
+            }
 
             updateActiveComposition(comp => ({
                 ...comp,
@@ -231,13 +234,13 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
                 d += ` L ${x2} ${y1} L ${x2} ${y2}`;
             } else if (kf.easing === 'bezier') {
                 const hOut = kf.handleOut || { x: 0.33, y: 0 };
-                const hIn = next.handleIn || { x: 0.67, y: 1 };
+                const hIn = next.handleIn || { x: -0.33, y: 0 };
                 const safeDy = dy !== 0 ? dy : -20;
 
                 const cx1 = x1 + hOut.x * dx;
                 const cy1 = y1 + hOut.y * safeDy;
-                const cx2 = x1 + hIn.x * dx;
-                const cy2 = y1 + hIn.y * safeDy;
+                const cx2 = x2 + hIn.x * dx;
+                const cy2 = y2 + hIn.y * safeDy;
 
                 d += ` C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`;
             } else {
@@ -288,9 +291,9 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
                 const dy = y - prevY;
                 const safeDy = dy !== 0 ? dy : -20;
 
-                const hIn = kf.handleIn || { x: 0.67, y: 1 };
-                const hx = prevX + hIn.x * dx;
-                const hy = prevY + hIn.y * safeDy;
+                const hIn = kf.handleIn || { x: -0.33, y: 0 };
+                const hx = x + hIn.x * dx;
+                const hy = y + hIn.y * safeDy;
 
                 svgLines.push(
                     <line key={`in-line-${kf.id}`} x1={x} y1={y} x2={hx} y2={hy} stroke="#FFCC00" strokeWidth="1" vectorEffect="non-scaling-stroke" />

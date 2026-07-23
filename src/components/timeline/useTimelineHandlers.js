@@ -217,14 +217,12 @@ export function useTimelineHandlers({
     // ── Marquee selection ───────────────────────────────────────────────────
     const handleMarqueeStart = useCallback((e, setMarquee) => {
         if (e.button !== 0) return
-        const rect   = trackAreaRef.current.getBoundingClientRect()
-        const startX = e.clientX - rect.left + trackAreaRef.current.scrollLeft
-        const startY = e.clientY - rect.top  + trackAreaRef.current.scrollTop
-        const sxS    = e.clientX, syS = e.clientY
+        const startX = e.clientX
+        const startY = e.clientY
         setMarquee({ left: startX, top: startY, width: 0, height: 0 })
         const onMove = (evt) => {
-            const cx = evt.clientX - rect.left + trackAreaRef.current.scrollLeft
-            const cy = evt.clientY - rect.top  + trackAreaRef.current.scrollTop
+            const cx = evt.clientX
+            const cy = evt.clientY
             setMarquee({ left: Math.min(startX, cx), top: Math.min(startY, cy), width: Math.abs(cx - startX), height: Math.abs(cy - startY) })
         }
         const onUp = (evt) => {
@@ -232,7 +230,7 @@ export function useTimelineHandlers({
             document.removeEventListener('mouseup', onUp)
             setMarquee(prev => {
                 if (prev?.width > 5 && prev?.height > 5) {
-                    const box = { left: Math.min(sxS, evt.clientX), right: Math.max(sxS, evt.clientX), top: Math.min(syS, evt.clientY), bottom: Math.max(syS, evt.clientY) }
+                    const box = { left: Math.min(startX, evt.clientX), right: Math.max(startX, evt.clientX), top: Math.min(startY, evt.clientY), bottom: Math.max(startY, evt.clientY) }
                     const sel = []
                     document.querySelectorAll('.kf-diamond').forEach(el => {
                         const r = el.getBoundingClientRect()
@@ -327,6 +325,10 @@ export function useTimelineHandlers({
                 {
                     label: '📷  Camera',
                     onClick: () => addSpecialLayer(LAYER_TYPES.CAMERA)
+                },
+                {
+                    label: '⬜  Solid Layer',
+                    onClick: () => addSpecialLayer(LAYER_TYPES.SOLID)
                 },
             ]
         })

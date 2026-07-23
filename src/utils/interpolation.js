@@ -44,8 +44,10 @@ export function getInterpolatedValue(property, currentTime) {
         progress = 0;
     } else if (k1.easing === 'bezier') {
         const hOut = k1.handleOut || { x: 0.33, y: 0 };
-        const hIn = k2.handleIn || { x: 0.67, y: 1 };
-        const solver = new UnitBezier(hOut.x, hOut.y, hIn.x, hIn.y);
+        const hIn = k2.handleIn || { x: -0.33, y: 0 };
+        // UnitBezier expects absolute coordinates in [0,1] space.
+        // hOut is relative to (0,0). hIn is relative to (1,1).
+        const solver = new UnitBezier(hOut.x, hOut.y, 1 + hIn.x, 1 + hIn.y);
         progress = solver.solve(progress);
     } else if (k1.easing === 'ease-in') {
         progress = progress * progress;

@@ -269,6 +269,11 @@ export default function Viewport() {
           let isVideoReady = false;
           let isImageReady = false;
 
+          if (clip.isSolid) {
+              w = clip.solidWidth || comp.width || 1920;
+              h = clip.solidHeight || comp.height || 1080;
+          }
+
           if (asset) {
             mediaEl = mediaElementsRef.current.get(asset.id)
             if (!mediaEl) {
@@ -292,7 +297,14 @@ export default function Viewport() {
 
             if (mediaEl && asset.type === 'video') {
               const targetTime = timeOffset - clip.start
-              if (Math.abs(mediaEl.currentTime - targetTime) > 0.1 || !isPlaying) mediaEl.currentTime = targetTime
+              const drift = Math.abs(mediaEl.currentTime - targetTime)
+              // Only seek if drift is large (during playback) or if paused and the target time changed
+              if (drift > (isPlaying ? 0.25 : 0.01)) {
+                  if (mediaEl._lastTargetTime !== targetTime) {
+                      mediaEl.currentTime = targetTime
+                      mediaEl._lastTargetTime = targetTime
+                  }
+              }
               if (isPlaying && mediaEl.paused) mediaEl.play().catch(() => { })
               else if (!isPlaying && !mediaEl.paused) mediaEl.pause()
             }
@@ -364,9 +376,14 @@ export default function Viewport() {
             ctx.rotate(rotation);
             ctx.scale(scale, scale);
 
-            if (clip.isAdjustment) {
-                // Draw Adjustment Layer as a color overlay for now (simulate color grade)
-                ctx.fillStyle = track.color || '#fff176';
+            if (track.type === 'adjustment' || clip.isAdjustment) {
+                // Adjustment layers are invisible (they only apply effects below them)
+            } else if (track.type === 'null') {
+                // Null layers are invisible in the final render
+            } else if (track.type === 'camera') {
+                // Cameras are invisible in the final render
+            } else if (track.type === 'solid' || clip.isSolid) {
+                ctx.fillStyle = clip.solidColor || track.color || '#ffffff';
                 ctx.fillRect(-w/2, -h/2, w, h);
             } else if (!asset) {
                 ctx.fillStyle = track.color || '#2D8CFF';
@@ -414,14 +431,22 @@ export default function Viewport() {
   const compW = activeComp?.width || 1920
   const compH = activeComp?.height || 1080
 
-  let gizmoW = 200, gizmoH = 200
+  let gizmoW = 100, gizmoH = 100
   if (gizmoTrack) {
     const clip = gizmoTrack.clips?.find(c => currentTime >= c.start && currentTime < c.start + c.duration)
-    const asset = clip ? assets.find(a => a.id === clip.assetId) : null
-    if (asset) {
-      const mediaEl = mediaElementsRef.current.get(asset.id);
-      gizmoW = mediaEl?.naturalWidth || mediaEl?.videoWidth || asset.width || 200;
-      gizmoH = mediaEl?.naturalHeight || mediaEl?.videoHeight || asset.height || 200;
+    if (clip?.isSolid) {
+        gizmoW = clip.solidWidth || 100;
+        gizmoH = clip.solidHeight || 100;
+    } else if (gizmoTrack.type === 'null' || gizmoTrack.type === 'adjustment' || gizmoTrack.type === 'camera') {
+        gizmoW = 100;
+        gizmoH = 100;
+    } else {
+        const asset = clip ? assets.find(a => a.id === clip.assetId) : null
+        if (asset) {
+            const mediaEl = mediaElementsRef.current.get(asset.id);
+            gizmoW = mediaEl?.naturalWidth || mediaEl?.videoWidth || asset.width || 100;
+            gizmoH = mediaEl?.naturalHeight || mediaEl?.videoHeight || asset.height || 100;
+        }
     }
   }
 
@@ -657,7 +682,7 @@ export default function Viewport() {
 
               const strokeW = 1.5 / viewZoom
               const hs = 10 / viewZoom
-              const pColor = "#2D8CFF"
+              const pColor = gizmoTrack.type === 'null' ? '#e57373' : (gizmoTrack.color || "#2D8CFF")
 
               return (
                 <svg

@@ -8,6 +8,7 @@ export const LAYER_TYPES = {
     ADJUSTMENT:  'adjustment',
     NULL:        'null',
     CAMERA:      'camera',
+    SOLID:       'solid',
 }
 
 /** Default transform shape used by every layer */
@@ -35,4 +36,5 @@ export const LAYER_META = {
     [LAYER_TYPES.ADJUSTMENT]:  { label: 'Adjustment',  icon: '🎛', color: '#fff176' },
     [LAYER_TYPES.NULL]:        { label: 'Null Object', icon: '⬚',  color: '#b0bec5' },
     [LAYER_TYPES.CAMERA]:      { label: 'Camera',      icon: '📷', color: '#80cbc4' },
+    [LAYER_TYPES.SOLID]:       { label: 'Solid',       icon: '⬜', color: '#e0e0e0' },
 }

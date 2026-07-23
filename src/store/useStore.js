@@ -3,6 +3,7 @@ import { saveProjectToLocal } from './storage';
 import { createAdjustmentLayer } from '../layers/AdjustmentLayer';
 import { createNullLayer } from '../layers/NullLayer';
 import { createCameraLayer } from '../layers/CameraLayer';
+import { createSolidLayer } from '../layers/SolidLayer';
 import { LAYER_TYPES } from '../layers/LayerTypes';
 import { getInterpolatedValue } from '../utils/interpolation';
 
@@ -161,6 +162,7 @@ const useStore = create((set, get) => ({
         if (layerType === LAYER_TYPES.ADJUSTMENT) track = createAdjustmentLayer(comp);
         else if (layerType === LAYER_TYPES.NULL) track = createNullLayer(comp);
         else if (layerType === LAYER_TYPES.CAMERA) track = createCameraLayer(comp);
+        else if (layerType === LAYER_TYPES.SOLID) track = createSolidLayer(comp, '#ffffff', comp.width, comp.height);
         else return;
         updateActiveComposition(c => ({ ...c, tracks: [track, ...(c.tracks || [])] }));
     },

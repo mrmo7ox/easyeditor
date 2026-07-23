@@ -55,6 +55,16 @@ export default function TimelineTrackHeader({
                                         } else {
                                             newProp.keyframes[kfIdx].value = val
                                         }
+                                    } else {
+                                        // Auto-keyframe: Insert a new keyframe at current time
+                                        const interpolated = getInterpolatedValue(newProp, time)
+                                        let newKfValue = val
+                                        if (isArray) {
+                                            newKfValue = [...(interpolated || [0, 0, 0])]
+                                            newKfValue[idx] = val
+                                        }
+                                        const newKf = { id: 'k' + Date.now() + Math.random(), time: time, value: newKfValue, easing: 'linear' }
+                                        newProp.keyframes = [...newProp.keyframes, newKf].sort((a, b) => a.time - b.time)
                                     }
                                 }
                                 return { ...t, transform: { ...t.transform, [propKey]: newProp } }
