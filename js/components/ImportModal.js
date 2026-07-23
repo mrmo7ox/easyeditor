@@ -21,34 +21,32 @@ export function closeImportModal() {
 function getMediaMetadata(file, type) {
     return new Promise((resolve) => {
         const url = URL.createObjectURL(file);
+
         if (type === 'video' || type === 'audio') {
             const media = document.createElement(type);
             media.src = url;
             media.onloadedmetadata = () => {
-                URL.revokeObjectURL(url);
                 resolve({
                     duration: media.duration || 10,
                     width: media.videoWidth || null,
-                    height: media.videoHeight || null
+                    height: media.videoHeight || null,
+                    url: url
                 });
             };
             media.onerror = () => {
-                URL.revokeObjectURL(url);
-                resolve({ duration: 10, width: null, height: null });
+                resolve({ duration: 10, width: null, height: null, url: url });
             };
         } else if (type === 'image') {
             const img = new Image();
             img.src = url;
             img.onload = () => {
-                URL.revokeObjectURL(url);
-                resolve({ width: img.width, height: img.height, duration: null });
+                resolve({ width: img.width, height: img.height, duration: null, url: url });
             };
             img.onerror = () => {
-                URL.revokeObjectURL(url);
-                resolve({ width: null, height: null, duration: null });
+                resolve({ width: null, height: null, duration: null, url: url });
             };
         } else {
-            resolve({ width: null, height: null, duration: null });
+            resolve({ width: null, height: null, duration: null, url: url });
         }
     });
 }
@@ -61,7 +59,6 @@ async function handleFiles(files) {
             : file.type.startsWith('audio/') ? 'audio'
                 : file.type.startsWith('image/') ? 'image'
                     : 'unknown';
-
         if (type === 'unknown') continue;
 
         const metadata = await getMediaMetadata(file, type);
@@ -76,11 +73,10 @@ async function handleFiles(files) {
             width: metadata.width,
             height: metadata.height,
             format: type === 'image' ? (file.name.split('.').pop() || '').toUpperCase() : null,
+            url: metadata.url
         };
-
         state.assets.push(newAsset);
     }
-
     renderAssets();
     closeImportModal();
     updateStatus(`Imported ${files.length} file(s)`);
@@ -98,11 +94,9 @@ export function initImportModal() {
     if (importBtn) {
         importBtn.addEventListener('click', openImportModal);
     }
-
     if (closeImport) {
         closeImport.addEventListener('click', closeImportModal);
     }
-
     if (browseBtn && fileInput) {
         browseBtn.addEventListener('click', () => fileInput.click());
         fileInput.addEventListener('change', (e) => handleFiles(e.target.files));
@@ -118,11 +112,9 @@ export function initImportModal() {
             e.preventDefault();
             dropZoneBig.classList.add('drag-over');
         });
-
         dropZoneBig.addEventListener('dragleave', () => {
             dropZoneBig.classList.remove('drag-over');
         });
-
         dropZoneBig.addEventListener('drop', (e) => {
             e.preventDefault();
             dropZoneBig.classList.remove('drag-over');
@@ -138,11 +130,9 @@ export function initImportModal() {
             e.preventDefault();
             assetList.classList.add('drag-over');
         });
-
         assetList.addEventListener('dragleave', () => {
             assetList.classList.remove('drag-over');
         });
-
         assetList.addEventListener('drop', (e) => {
             e.preventDefault();
             assetList.classList.remove('drag-over');

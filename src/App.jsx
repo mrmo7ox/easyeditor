@@ -17,10 +17,8 @@ class ErrorBoundary extends React.Component {
     super(props);
     this.state = { hasError: false, error: null, errorInfo: null };
   }
-
   static getDerivedStateFromError(error) { return { hasError: true, error }; }
   componentDidCatch(error, errorInfo) { this.setState({ errorInfo }); }
-
   render() {
     if (this.state.hasError) {
       return (
@@ -47,7 +45,7 @@ function Divider({ direction = "horizontal", onDragStart }) {
         {[0, 1, 2].map(i => (<div key={i} className="w-1 h-1 rounded-full bg-white" />))}
       </div>
     </div>
-  )
+  );
 }
 
 function App() {
@@ -60,7 +58,6 @@ function App() {
   const setKeyframeEasing = useStore(state => state.setKeyframeEasing)
   const deleteSelection = useStore(state => state.deleteSelection)
   const revealTrackProperty = useStore(state => state.revealTrackProperty)
-
   const undo = useStore(state => state.undo)
   const redo = useStore(state => state.redo)
   const accentColor = useStore(state => state.accentColor)
@@ -116,7 +113,6 @@ function App() {
     if (showShortcutsModal) return;
     const handleKeyDown = (e) => {
       if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return
-
       // --- UNDO / REDO ---
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
         e.preventDefault();
@@ -139,6 +135,11 @@ function App() {
       else if (e.code === shortcuts.revealRotation) { e.preventDefault(); revealTrackProperty("rotation") }
       else if (e.code === shortcuts.revealOpacity) { e.preventDefault(); revealTrackProperty("opacity") }
       else if (e.code === shortcuts.revealAnimated) { e.preventDefault(); revealTrackProperty("animated") }
+      else if (e.code === shortcuts.splitLayer) {
+        e.preventDefault();
+        const state = useStore.getState();
+        if (state.selectedTrack) state.splitTrack(state.selectedTrack);
+      }
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)

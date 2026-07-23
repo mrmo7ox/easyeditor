@@ -10,8 +10,7 @@ export default function GlobalContextMenu() {
         if (!contextMenu) return;
 
         const handleClickOutside = (e) => {
-            // Only close on left-click outside (button 0). Right-click (button 2) opens the menu, don't close it.
-            if (e.button !== 0) return;
+            // Close on any click outside (left or right). Right-click (button 2) will then be able to open a new menu.
             if (menuRef.current && !menuRef.current.contains(e.target)) {
                 setContextMenu(null);
             }
@@ -24,16 +23,16 @@ export default function GlobalContextMenu() {
     if (!contextMenu) return null;
 
     return (
-        <div 
+        <div
             ref={menuRef}
             className="fixed z-[9999] bg-ae-panel border border-ae-border rounded shadow-xl py-1 min-w-[160px]"
-            style={{ 
-                left: Math.min(contextMenu.x, window.innerWidth - 160), 
-                top: Math.min(contextMenu.y, window.innerHeight - (contextMenu.options.length * 30 + 10)) 
+            style={{
+                left: Math.min(contextMenu.x, window.innerWidth - 160),
+                top: Math.min(contextMenu.y, window.innerHeight - (contextMenu.options.length * 30 + 10))
             }}
         >
             {contextMenu.options.map((opt, i) => (
-                <div 
+                <div
                     key={i}
                     className="px-4 py-1.5 text-xs text-ae-text hover:bg-ae-accent hover:text-white cursor-pointer transition-colors"
                     onClick={() => {

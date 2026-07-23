@@ -50,6 +50,7 @@ export default function AssetsPanel() {
                         <button className="text-ae-muted hover:text-ae-text text-xs"> </button>
                     </div>
                 </div>
+
                 <div className="p-2">
                     <div className="flex items-center bg-ae-dark rounded px-2 h-6 mb-2">
                         <svg className="w-3 h-3 text-ae-muted mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">

@@ -1,0 +1,345 @@
+/**
+ * useTimelineHandlers.js
+ * Custom hook that encapsulates all mouse/drag/drop interaction logic for the Timeline.
+ * Keeps Timeline.jsx focused on layout rather than event handling.
+ */
+import { useCallback } from 'react'
+import useStore from '../../store/useStore'
+import { LAYER_TYPES } from '../../layers/LayerTypes'
+
+export function useTimelineHandlers({
+    activeComp,
+    zoom,
+    workArea,
+    selectedKeyframes,
+    trackAreaRef,
+    rulerRef,
+    trackRefs,
+}) {
+    const setCurrentTime        = useStore(s => s.setCurrentTime)
+    const setWorkArea           = useStore(s => s.setWorkArea)
+    const setSelectedClip       = useStore(s => s.setSelectedClip)
+    const setSelectedTrack      = useStore(s => s.setSelectedTrack)
+    const setSelectedKeyframes  = useStore(s => s.setSelectedKeyframes)
+    const setContextMenu        = useStore(s => s.setContextMenu)
+    const updateActiveComposition = useStore(s => s.updateActiveComposition)
+    const commitHistory         = useStore(s => s.commitHistory)
+    const deleteSelection       = useStore(s => s.deleteSelection)
+    const splitTrack            = useStore(s => s.splitTrack)
+    const addSpecialLayer       = useStore(s => s.addSpecialLayer)
+    const assets                = useStore(s => s.assets)
+
+    // ── Ruler click/drag ────────────────────────────────────────────────────
+    const handleRulerMouseDown = useCallback((e) => {
+        if (!activeComp) return
+        const rect = rulerRef.current.getBoundingClientRect()
+        const calculate = (evt) => {
+            const x = evt.clientX - rect.left + rulerRef.current.scrollLeft
+            let t = Math.max(0, x / zoom)
+            if (evt.shiftKey) {
+                // Snap to nearest keyframe
+                const threshold = 10 / zoom
+                let best = t, minD = threshold
+                activeComp.tracks?.forEach(track => {
+                    Object.values(track.transform || {}).forEach(prop => {
+                        prop?.keyframes?.forEach(kf => {
+                            const d = Math.abs(kf.time - t)
+                            if (d > 0.001 && d < minD) { minD = d; best = kf.time }
+                        })
+                    })
+                })
+                t = best
+            }
+            setCurrentTime(Math.min(activeComp.duration, t))
+        }
+        calculate(e)
+        const onMove = (ev) => calculate(ev)
+        const onUp   = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp) }
+        document.addEventListener('mousemove', onMove)
+        document.addEventListener('mouseup', onUp)
+    }, [activeComp, zoom, setCurrentTime, rulerRef])
+
+    // ── Work-area drag ──────────────────────────────────────────────────────
+    const handleWorkAreaInteraction = useCallback((e, side) => {
+        e.stopPropagation()
+        if (!activeComp) return
+        const startX = e.clientX
+        const iStart = workArea[0]
+        const iEnd   = workArea[1] > activeComp.duration ? activeComp.duration : workArea[1]
+        const onMove = (evt) => {
+            const ds = (evt.clientX - startX) / zoom
+            if (side === 'start') {
+                setWorkArea(Math.min(iEnd - 0.1, Math.max(0, iStart + ds)), iEnd)
+            } else if (side === 'end') {
+                setWorkArea(iStart, Math.min(activeComp.duration, Math.max(iStart + 0.1, iEnd + ds)))
+            } else {
+                const dur = iEnd - iStart
+                let ns = iStart + ds, ne = iEnd + ds
+                if (ns < 0) { ns = 0; ne = dur }
+                if (ne > activeComp.duration) { ne = activeComp.duration; ns = activeComp.duration - dur }
+                setWorkArea(ns, ne)
+            }
+        }
+        const onUp = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp) }
+        document.addEventListener('mousemove', onMove)
+        document.addEventListener('mouseup', onUp)
+    }, [activeComp, zoom, workArea, setWorkArea])
+
+    // ── Clip interaction (move / resize) ────────────────────────────────────
+    const handleClipInteraction = useCallback((e, track, clip, type) => {
+        e.stopPropagation()
+        if (track.locked) return
+        commitHistory()
+        setSelectedClip({ trackId: track.id, clipId: clip.id })
+        setSelectedTrack(track.id)
+
+        const startX     = e.clientX
+        const iStart     = clip.start
+        const iDuration  = clip.duration
+        const spx        = 1 / zoom
+        const snapThr    = 10 / zoom
+        let   curTrackId = track.id
+        let   spawnedNew = false
+        const iTx        = JSON.parse(JSON.stringify(track.transform))
+
+        const onMove = (evt) => {
+            const dx = evt.clientX - startX
+            const dy = evt.clientY - startY   // eslint-disable-line no-use-before-define
+            const ds = dx * spx
+            const currentTime = useStore.getState().currentTime
+            let ns = iStart, nd = iDuration
+            const snaps = [0, currentTime]
+            activeComp.tracks.forEach(t => t.clips?.forEach(c => {
+                if (c.id !== clip.id) { snaps.push(c.start); snaps.push(c.start + c.duration) }
+            }))
+
+            const snap = (val) => {
+                if (evt.ctrlKey) return val
+                let best = val, minD = snapThr
+                snaps.forEach(sp => { if (Math.abs(sp - val) < minD) { minD = Math.abs(sp - val); best = sp } })
+                return best
+            }
+
+            if (type === 'resizeLeft') {
+                ns = Math.max(0, snap(iStart + ds))
+                nd = iStart + iDuration - ns
+                if (nd < 0.1) { nd = 0.1; ns = iStart + iDuration - 0.1 }
+            } else if (type === 'resizeRight') {
+                nd = Math.max(0.1, snap(iStart + iDuration + ds) - iStart)
+            } else {
+                ns = Math.max(0, snap(iStart + ds))
+
+                // Vertical track change
+                const trackEls = Object.entries(trackRefs.current).filter(([, el]) => el)
+                let hoverId = curTrackId, minDist = Infinity
+                trackEls.forEach(([id, el]) => {
+                    const r = el.getBoundingClientRect()
+                    const d = Math.abs(evt.clientY - (r.top + r.height / 2))
+                    if (d < minDist) { minDist = d; hoverId = id }
+                })
+                const lastEl = trackEls[trackEls.length - 1]?.[1]
+                if (!spawnedNew && lastEl && evt.clientY > lastEl.getBoundingClientRect().bottom + 20) {
+                    spawnedNew = true
+                    useStore.getState().moveClipToNewTrack(curTrackId, clip.id, ns, iTx)
+                    document.removeEventListener('mousemove', onMove)
+                    document.removeEventListener('mouseup', onUp)  // eslint-disable-line no-use-before-define
+                    return
+                }
+                if (hoverId !== curTrackId && minDist < 40) {
+                    useStore.getState().moveClip(curTrackId, clip.id, hoverId, ns, iTx)
+                    curTrackId = hoverId
+                    setSelectedClip({ trackId: hoverId, clipId: clip.id })
+                    setSelectedTrack(hoverId)
+                    return
+                }
+            }
+
+            // Shift keyframes along
+            const dt = ns - iStart
+            const shiftedTx = JSON.parse(JSON.stringify(iTx))
+            if (type === 'move' && dt !== 0) {
+                Object.keys(shiftedTx).forEach(k => {
+                    shiftedTx[k]?.keyframes?.forEach(kf => { kf.time += dt })
+                })
+            }
+
+            updateActiveComposition(comp => ({
+                ...comp,
+                tracks: comp.tracks.map(t => {
+                    if (t.id !== curTrackId) return t
+                    return {
+                        ...t,
+                        transform: type === 'move' ? shiftedTx : t.transform,
+                        clips: t.clips.map(c => c.id === clip.id ? { ...c, start: ns, duration: nd } : c)
+                    }
+                })
+            }))
+        }
+        const startY = e.clientY
+        const onUp   = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp) }
+        document.addEventListener('mousemove', onMove)
+        document.addEventListener('mouseup', onUp)
+    }, [activeComp, zoom, commitHistory, setSelectedClip, setSelectedTrack, updateActiveComposition, trackRefs])
+
+    // ── Keyframe drag ───────────────────────────────────────────────────────
+    const handleKeyframeInteraction = useCallback((e, track, propKey, kf) => {
+        e.stopPropagation()
+        if (track.locked) return
+        commitHistory()
+        if (e.shiftKey) {
+            if (selectedKeyframes.some(sk => sk.keyframeId === kf.id))
+                setSelectedKeyframes(selectedKeyframes.filter(sk => sk.keyframeId !== kf.id))
+            else
+                setSelectedKeyframes([...selectedKeyframes, { trackId: track.id, propKey, keyframeId: kf.id }])
+        } else {
+            if (!selectedKeyframes.some(sk => sk.keyframeId === kf.id))
+                setSelectedKeyframes([{ trackId: track.id, propKey, keyframeId: kf.id }])
+        }
+        const startX = e.clientX
+        const iTime  = kf.time
+        const onMove = (evt) => {
+            const newTime = Math.max(0, iTime + (evt.clientX - startX) / zoom)
+            updateActiveComposition(comp => ({
+                ...comp,
+                tracks: comp.tracks.map(t => {
+                    if (t.id !== track.id) return t
+                    const prop = t.transform[propKey]
+                    if (!prop?.keyframes) return t
+                    return { ...t, transform: { ...t.transform, [propKey]: { ...prop, keyframes: prop.keyframes.map(k => k.id === kf.id ? { ...k, time: newTime } : k).sort((a, b) => a.time - b.time) } } }
+                })
+            }))
+        }
+        const onUp = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp) }
+        document.addEventListener('mousemove', onMove)
+        document.addEventListener('mouseup', onUp)
+    }, [zoom, commitHistory, selectedKeyframes, setSelectedKeyframes, updateActiveComposition])
+
+    // ── Marquee selection ───────────────────────────────────────────────────
+    const handleMarqueeStart = useCallback((e, setMarquee) => {
+        if (e.button !== 0) return
+        const rect   = trackAreaRef.current.getBoundingClientRect()
+        const startX = e.clientX - rect.left + trackAreaRef.current.scrollLeft
+        const startY = e.clientY - rect.top  + trackAreaRef.current.scrollTop
+        const sxS    = e.clientX, syS = e.clientY
+        setMarquee({ left: startX, top: startY, width: 0, height: 0 })
+        const onMove = (evt) => {
+            const cx = evt.clientX - rect.left + trackAreaRef.current.scrollLeft
+            const cy = evt.clientY - rect.top  + trackAreaRef.current.scrollTop
+            setMarquee({ left: Math.min(startX, cx), top: Math.min(startY, cy), width: Math.abs(cx - startX), height: Math.abs(cy - startY) })
+        }
+        const onUp = (evt) => {
+            document.removeEventListener('mousemove', onMove)
+            document.removeEventListener('mouseup', onUp)
+            setMarquee(prev => {
+                if (prev?.width > 5 && prev?.height > 5) {
+                    const box = { left: Math.min(sxS, evt.clientX), right: Math.max(sxS, evt.clientX), top: Math.min(syS, evt.clientY), bottom: Math.max(syS, evt.clientY) }
+                    const sel = []
+                    document.querySelectorAll('.kf-diamond').forEach(el => {
+                        const r = el.getBoundingClientRect()
+                        if (!(r.left > box.right || r.right < box.left || r.top > box.bottom || r.bottom < box.top))
+                            sel.push({ trackId: el.dataset.track, propKey: el.dataset.prop, keyframeId: el.dataset.id })
+                    })
+                    if (evt.shiftKey) {
+                        const ex = [...selectedKeyframes]
+                        sel.forEach(ns => { if (!ex.some(e => e.keyframeId === ns.keyframeId)) ex.push(ns) })
+                        setSelectedKeyframes(ex)
+                    } else setSelectedKeyframes(sel)
+                }
+                return null
+            })
+        }
+        document.addEventListener('mousemove', onMove)
+        document.addEventListener('mouseup', onUp)
+    }, [trackAreaRef, selectedKeyframes, setSelectedKeyframes])
+
+    // ── Asset drop ──────────────────────────────────────────────────────────
+    const handleAssetDrop = useCallback((e, targetTrackId = null) => {
+        e.preventDefault(); e.stopPropagation()
+        if (!activeComp) return
+        try {
+            const data = JSON.parse(e.dataTransfer.getData('application/json'))
+            if (data.type !== 'asset') return
+            const asset = assets.find(a => a.id === data.assetId)
+            if (!asset) return
+            commitHistory()
+            const rect = trackAreaRef.current.getBoundingClientRect()
+            const x    = e.clientX - rect.left + trackAreaRef.current.scrollLeft
+            const startTime = Math.max(0, x / zoom)
+            let dur = asset.duration || 5
+            if (asset.type === 'composition' && asset.workArea) dur = asset.workArea[1] - asset.workArea[0]
+            else if (asset.type === 'image') dur = 5
+
+            if (targetTrackId) {
+                updateActiveComposition(comp => ({
+                    ...comp,
+                    tracks: comp.tracks.map(t => t.id !== targetTrackId ? t : {
+                        ...t,
+                        clips: [...t.clips, { id: 'c' + Date.now(), assetId: asset.id, start: startTime, duration: Math.max(0.1, dur) }]
+                    })
+                }))
+            } else {
+                const newTrack = {
+                    id: 't' + Date.now(), name: asset.name, type: asset.type,
+                    color: '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0'),
+                    visible: true, locked: false, expanded: false,
+                    motionBlur: false, blendMode: 'source-over', parentId: null,
+                    transform: {
+                        position: { value: [activeComp.width / 2 || 960, activeComp.height / 2 || 540], keyframes: [] },
+                        scale: { value: 100, keyframes: [] }, rotation: { value: 0, keyframes: [] }, opacity: { value: 100, keyframes: [] }
+                    },
+                    clips: [{ id: 'c' + Date.now(), assetId: asset.id, start: startTime, duration: Math.max(0.1, dur) }]
+                }
+                updateActiveComposition(comp => ({ ...comp, tracks: [newTrack, ...(comp.tracks || [])] }))
+            }
+            useStore.getState().setCurrentTime(startTime)
+            useStore.getState().setStatusMessage(`Added: ${asset.name}`)
+        } catch (_) {}
+    }, [activeComp, assets, zoom, commitHistory, updateActiveComposition, trackAreaRef])
+
+    // ── Track context menu ──────────────────────────────────────────────────
+    const handleTrackContextMenu = useCallback((e, track) => {
+        e.preventDefault(); e.stopPropagation()
+        setSelectedTrack(track.id)
+        setContextMenu({
+            x: e.clientX, y: e.clientY,
+            options: [
+                { label: '✂  Cut Layer (Split at Playhead)', onClick: () => splitTrack(track.id) },
+                { label: '🗑  Delete Layer',                 onClick: () => deleteSelection() },
+            ]
+        })
+    }, [setSelectedTrack, setContextMenu, splitTrack, deleteSelection])
+
+    // ── Empty area right-click — "New Layer" menu ───────────────────────────
+    const handleEmptyAreaContextMenu = useCallback((e) => {
+        e.preventDefault()
+        if (!activeComp) return
+        setContextMenu({
+            x: e.clientX, y: e.clientY,
+            options: [
+                {
+                    label: '🎛  Adjustment Layer',
+                    onClick: () => addSpecialLayer(LAYER_TYPES.ADJUSTMENT)
+                },
+                {
+                    label: '⬚  Null Object',
+                    onClick: () => addSpecialLayer(LAYER_TYPES.NULL)
+                },
+                {
+                    label: '📷  Camera',
+                    onClick: () => addSpecialLayer(LAYER_TYPES.CAMERA)
+                },
+            ]
+        })
+    }, [activeComp, setContextMenu, addSpecialLayer])
+
+    return {
+        handleRulerMouseDown,
+        handleWorkAreaInteraction,
+        handleClipInteraction,
+        handleKeyframeInteraction,
+        handleMarqueeStart,
+        handleAssetDrop,
+        handleTrackContextMenu,
+        handleEmptyAreaContextMenu,
+    }
+}

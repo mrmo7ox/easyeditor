@@ -18,7 +18,7 @@ export default function Modals() {
 
     const [compSettings, setCompSettings] = useState({
         name: 'Comp 1', width: 1920, height: 1080, fps: 30, duration: 60,
-        bgColor: '#000000', shutterAngle: 180, shutterSamples: 8
+        bgColor: '#000000', shutterAngle: 180, shutterSamples: 8, motionBlurEnabled: false
     });
 
     const [isDragging, setIsDragging] = useState(false)
@@ -34,11 +34,12 @@ export default function Modals() {
                         name: comp.name, width: comp.width, height: comp.height, fps: comp.fps, duration: comp.duration,
                         bgColor: comp.bgColor || '#000000',
                         shutterAngle: comp.shutterAngle ?? 180,
-                        shutterSamples: comp.shutterSamples ?? 8
+                        shutterSamples: comp.shutterSamples ?? 8,
+                        motionBlurEnabled: !!comp.motionBlurEnabled
                     });
                 }
             } else {
-                setCompSettings({ name: 'Comp 1', width: 1920, height: 1080, fps: 30, duration: 60, bgColor: '#000000', shutterAngle: 180, shutterSamples: 8 });
+                setCompSettings({ name: 'Comp 1', width: 1920, height: 1080, fps: 30, duration: 60, bgColor: '#000000', shutterAngle: 180, shutterSamples: 8, motionBlurEnabled: false });
             }
         }
     }, [showCompModal, editingCompId, assets]);
@@ -53,7 +54,8 @@ export default function Modals() {
                 duration: compSettings.duration,
                 bgColor: compSettings.bgColor,
                 shutterAngle: compSettings.shutterAngle,
-                shutterSamples: compSettings.shutterSamples
+                shutterSamples: compSettings.shutterSamples,
+                motionBlurEnabled: compSettings.motionBlurEnabled
             });
             setStatusMessage(`Updated Composition: ${compSettings.name}`);
         } else {
@@ -68,6 +70,7 @@ export default function Modals() {
                 bgColor: compSettings.bgColor,
                 shutterAngle: compSettings.shutterAngle,
                 shutterSamples: compSettings.shutterSamples,
+                motionBlurEnabled: compSettings.motionBlurEnabled,
                 workArea: [0, Math.min(10, compSettings.duration)],
                 tracks: []
             });
@@ -191,6 +194,17 @@ export default function Modals() {
                                             <input type="color" value={compSettings.bgColor} onChange={e => setCompSettings({ ...compSettings, bgColor: e.target.value })} className="w-8 h-8 rounded cursor-pointer border-none bg-transparent" />
                                             <span className="text-xs font-mono text-ae-muted uppercase">{compSettings.bgColor}</span>
                                         </div>
+                                    </div>
+                                    <div className="flex-1 flex items-center mt-4">
+                                        <label className="flex items-center gap-2 cursor-pointer text-xs text-ae-text">
+                                            <input 
+                                                type="checkbox" 
+                                                checked={compSettings.motionBlurEnabled} 
+                                                onChange={e => setCompSettings({ ...compSettings, motionBlurEnabled: e.target.checked })}
+                                                className="accent-ae-accent w-4 h-4 rounded border-ae-border bg-ae-dark"
+                                            />
+                                            Enable Motion Blur
+                                        </label>
                                     </div>
                                 </div>
 

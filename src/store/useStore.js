@@ -1,5 +1,10 @@
 import { create } from 'zustand'
 import { saveProjectToLocal } from './storage';
+import { createAdjustmentLayer } from '../layers/AdjustmentLayer';
+import { createNullLayer } from '../layers/NullLayer';
+import { createCameraLayer } from '../layers/CameraLayer';
+import { LAYER_TYPES } from '../layers/LayerTypes';
+import { getInterpolatedValue } from '../utils/interpolation';
 
 const generateId = () => Math.random().toString(36).slice(2, 6);
 const getRandomLightHex = () => {
@@ -38,7 +43,7 @@ const useStore = create((set, get) => ({
     contextMenu: null,
     showShortcutsModal: false,
     accentColor: '#007acc',
-    shortcuts: { playPause: 'Space', nextKeyframe: 'KeyK', prevKeyframe: 'KeyJ', easyEase: 'F9', deleteKeyframes: 'Delete', revealPosition: 'KeyP', revealScale: 'KeyS', revealRotation: 'KeyR', revealOpacity: 'KeyT', revealAnimated: 'KeyU' },
+    shortcuts: { playPause: 'Space', nextKeyframe: 'KeyK', prevKeyframe: 'KeyJ', easyEase: 'F9', deleteKeyframes: 'Delete', splitLayer: 'KeyB', revealPosition: 'KeyP', revealScale: 'KeyS', revealRotation: 'KeyR', revealOpacity: 'KeyT', revealAnimated: 'KeyU' },
     expandedGraphProps: [],
 
     // --- UNDO / REDO HISTORY ---
@@ -145,6 +150,31 @@ const useStore = create((set, get) => ({
     setShowShortcutsModal: (show) => set({ showShortcutsModal: show }),
     setAccentColor: (color) => set({ accentColor: color }),
     updateShortcut: (action, code) => set(state => ({ shortcuts: { ...state.shortcuts, [action]: code } })),
+
+    /** Add a special synthetic layer (adjustment, null, camera) to the active composition */
+    addSpecialLayer: (layerType) => {
+        const { getActiveComposition, updateActiveComposition, commitHistory } = get();
+        const comp = getActiveComposition();
+        if (!comp) return;
+        commitHistory();
+        let track;
+        if (layerType === LAYER_TYPES.ADJUSTMENT) track = createAdjustmentLayer(comp);
+        else if (layerType === LAYER_TYPES.NULL) track = createNullLayer(comp);
+        else if (layerType === LAYER_TYPES.CAMERA) track = createCameraLayer(comp);
+        else return;
+        updateActiveComposition(c => ({ ...c, tracks: [track, ...(c.tracks || [])] }));
+    },
+
+    /** Set the parent of a track (layer parenting). Pass null to clear. */
+    setTrackParent: (trackId, parentId) => {
+        get().commitHistory();
+        get().updateActiveComposition(comp => ({
+            ...comp,
+            tracks: comp.tracks.map(t =>
+                t.id === trackId ? { ...t, parentId: parentId || null } : t
+            )
+        }));
+    },
     toggleGraphProp: (trackId, propKey, idx = null) => set(state => {
         const id = `${trackId}-${propKey}-${idx}`;
         if (state.expandedGraphProps.includes(id)) {
@@ -154,6 +184,47 @@ const useStore = create((set, get) => ({
         }
     }),
 
+    toggleTrackProperty: (trackId, prop) => {
+        get().updateActiveComposition(comp => ({
+            ...comp,
+            tracks: comp.tracks.map(t => t.id === trackId ? { ...t, [prop]: !t[prop] } : t)
+        }));
+    },
+
+    updateTrackProperty: (trackId, prop, value) => {
+        get().updateActiveComposition(comp => ({
+            ...comp,
+            tracks: comp.tracks.map(t => t.id === trackId ? { ...t, [prop]: value } : t)
+        }));
+    },
+
+    toggleKeyframe: (trackId, propKey) => {
+        get().commitHistory();
+        const { currentTime, updateActiveComposition } = get();
+        updateActiveComposition(comp => ({
+            ...comp,
+            tracks: comp.tracks.map(t => {
+                if (t.id === trackId) {
+                    const oldProp = t.transform[propKey];
+                    const newProp = typeof oldProp === 'number' || Array.isArray(oldProp) ? { value: oldProp, keyframes: [] } : { ...oldProp };
+                    newProp.keyframes = newProp.keyframes || [];
+                    const time = currentTime;
+                    const existingIdx = newProp.keyframes.findIndex(k => Math.abs(k.time - time) < 0.01);
+
+                    if (existingIdx >= 0) {
+                        newProp.keyframes = newProp.keyframes.filter((_, i) => i !== existingIdx);
+                    } else {
+                        const valAtTime = getInterpolatedValue(newProp, time);
+                        newProp.keyframes = [...newProp.keyframes, {
+                            id: 'k' + Date.now(), time: time, value: Array.isArray(valAtTime) ? [...valAtTime] : valAtTime, easing: 'linear'
+                        }].sort((a, b) => a.time - b.time);
+                    }
+                    return { ...t, transform: { ...t.transform, [propKey]: newProp } };
+                }
+                return t;
+            })
+        }));
+    },
     reorderTrack: (dragIndex, hoverIndex) => {
         get().commitHistory();
         set(state => {

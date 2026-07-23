@@ -225,14 +225,42 @@ export default function Viewport() {
         if (!comp || comp.type !== 'composition') return
 
         const tracks = comp.tracks || []
+
+        // Helper to recursively resolve parent transforms
+        const resolveAbsoluteTransform = (trackId, timeOffset, visited = new Set()) => {
+          const track = tracks.find(t => t.id === trackId)
+          if (!track) return getInterpolatedTransform({}, timeOffset)
+          const local = getInterpolatedTransform(track.transform, timeOffset)
+          
+          if (!track.parentId || visited.has(track.parentId)) return local
+          visited.add(track.id)
+          
+          const parentAbsolute = resolveAbsoluteTransform(track.parentId, timeOffset, visited)
+          
+          return {
+            ...local,
+            // Simple additive positioning for 2D parenting (relative to comp center)
+            position: [
+              (parentAbsolute.position?.[0] ?? 0) + (local.position?.[0] ?? 0) - (comp.width / 2 || 960),
+              (parentAbsolute.position?.[1] ?? 0) + (local.position?.[1] ?? 0) - (comp.height / 2 || 540)
+            ],
+            rotation: (parentAbsolute.rotation ?? 0) + (local.rotation ?? 0),
+            scale: ((parentAbsolute.scale ?? 100) / 100) * (local.scale ?? 100),
+            opacity: ((parentAbsolute.opacity ?? 100) / 100) * (local.opacity ?? 100)
+          }
+        }
+
         for (let i = tracks.length - 1; i >= 0; i--) {
           const track = tracks[i]
           if (track.visible === false) continue
           const clip = track.clips?.find(c => timeOffset >= c.start && timeOffset < c.start + c.duration)
           if (!clip) continue
 
+          // Skip invisible helper layers from rendering to canvas
+          if (clip.isNull || clip.isCamera) continue
+
           const asset = currentAssets.find(a => a.id === clip.assetId)
-          const transform = getInterpolatedTransform(track.transform, timeOffset)
+          const transform = resolveAbsoluteTransform(track.id, timeOffset)
           const opacity = (transform.opacity ?? 100) / 100
 
           let mediaEl = null;
@@ -336,10 +364,14 @@ export default function Viewport() {
             ctx.rotate(rotation);
             ctx.scale(scale, scale);
 
-            if (!asset) {
-              ctx.fillStyle = track.color || '#2D8CFF'
-              ctx.fillRect(-w / 2, -h / 2, w, h)
-            } else if (asset.type === 'composition') {
+            if (clip.isAdjustment) {
+                // Draw Adjustment Layer as a color overlay for now (simulate color grade)
+                ctx.fillStyle = track.color || '#fff176';
+                ctx.fillRect(-w/2, -h/2, w, h);
+            } else if (!asset) {
+                ctx.fillStyle = track.color || '#2D8CFF';
+                ctx.fillRect(-w/2, -h/2, w, h);
+            } else if (comp.type === 'composition' && clip.assetId === activeComp.id) {
               ctx.translate(-w / 2, -h / 2)
               renderDepth++
               drawComposition(asset.id, timeOffset - clip.start)
@@ -375,7 +407,7 @@ export default function Viewport() {
 
     render()
     return () => { if (animationFrameId) cancelAnimationFrame(animationFrameId) }
-  }, [activeComp?.id])
+  }, [activeComp ? activeComp.id : null])
 
   const gizmoTrack = activeComp?.tracks?.find(t => t.id === selectedTrack)
   const gizmoTransform = gizmoTrack ? getInterpolatedTransform(gizmoTrack?.transform, currentTime) : null
