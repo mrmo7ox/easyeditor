@@ -9,13 +9,19 @@ const getRandomLightHex = () => {
     return `#${r}${g}${b}`;
 };
 
+// Deep clone assets to break reference chains, but keep top-level File objects intact
+const cloneAssets = (assets) => assets.map(a => ({
+    ...a,
+    tracks: a.tracks ? JSON.parse(JSON.stringify(a.tracks)) : []
+}));
+
 const useStore = create((set, get) => ({
     projectId: null,
     projectName: 'Untitled Project',
     assets: [],
     openCompositions: [],
     activeCompositionId: null,
-    editingCompId: null, // NEW: Tracks which comp is being edited
+    editingCompId: null,
     selectedAsset: null,
     selectedClip: null,
     selectedTrack: null,
@@ -34,27 +40,59 @@ const useStore = create((set, get) => ({
     shortcuts: { playPause: 'Space', nextKeyframe: 'KeyK', prevKeyframe: 'KeyJ', easyEase: 'F9', deleteKeyframes: 'Delete', revealPosition: 'KeyP', revealScale: 'KeyS', revealRotation: 'KeyR', revealOpacity: 'KeyT', revealAnimated: 'KeyU' },
     expandedGraphProps: [],
 
+    // --- UNDO / REDO HISTORY ---
+    past: [],
+    future: [],
+
+    commitHistory: () => {
+        const state = get();
+        set({
+            past: [...state.past.slice(-50), cloneAssets(state.assets)], // Limit to 50 undos to prevent memory leaks
+            future: []
+        });
+    },
+
+    undo: () => set(state => {
+        if (state.past.length === 0) return state;
+        const newPast = [...state.past];
+        const previous = newPast.pop();
+        const current = cloneAssets(state.assets);
+        return { past: newPast, future: [current, ...state.future], assets: previous };
+    }),
+
+    redo: () => set(state => {
+        if (state.future.length === 0) return state;
+        const newFuture = [...state.future];
+        const next = newFuture.shift();
+        const current = cloneAssets(state.assets);
+        return { past: [...state.past, current], future: newFuture, assets: next };
+    }),
+    // ---------------------------
+
     setStatusMessage: (msg) => set({ statusMessage: msg }),
     setAssets: (assets) => set({ assets }),
-    addAsset: (asset) => set((state) => ({ assets: [...state.assets, asset] })),
+    addAsset: (asset) => { get().commitHistory(); set((state) => ({ assets: [...state.assets, asset] })) },
 
-    // NEW: Update an existing asset (used for composition editing)
-    updateAsset: (id, updates) => set(state => ({
-        assets: state.assets.map(a => a.id === id ? { ...a, ...updates } : a)
-    })),
+    updateAsset: (id, updates) => {
+        get().commitHistory();
+        set(state => ({ assets: state.assets.map(a => a.id === id ? { ...a, ...updates } : a) }));
+    },
 
-    removeAsset: (id) => set((state) => {
-        const asset = state.assets.find(a => a.id === id);
-        if (asset && asset.url && asset.url.startsWith('blob:')) {
-            try { URL.revokeObjectURL(asset.url); } catch (e) { }
-        }
-        return {
-            assets: state.assets.filter(a => a.id !== id),
-            activeCompositionId: state.activeCompositionId === id ? null : state.activeCompositionId,
-            selectedAsset: state.selectedAsset === id ? null : state.selectedAsset,
-            openCompositions: state.openCompositions.filter(c => c !== id)
-        };
-    }),
+    removeAsset: (id) => {
+        get().commitHistory();
+        set((state) => {
+            const asset = state.assets.find(a => a.id === id);
+            if (asset && asset.url && asset.url.startsWith('blob:')) {
+                try { URL.revokeObjectURL(asset.url); } catch (e) { }
+            }
+            return {
+                assets: state.assets.filter(a => a.id !== id),
+                activeCompositionId: state.activeCompositionId === id ? null : state.activeCompositionId,
+                selectedAsset: state.selectedAsset === id ? null : state.selectedAsset,
+                openCompositions: state.openCompositions.filter(c => c !== id)
+            };
+        })
+    },
 
     setEditingCompId: (id) => set({ editingCompId: id, showCompModal: !!id }),
     setSelectedKeyframes: (kfs) => set({ selectedKeyframes: kfs }),
@@ -114,17 +152,20 @@ const useStore = create((set, get) => ({
         }
     }),
 
-    reorderTrack: (dragIndex, hoverIndex) => set(state => {
-        if (!state.activeCompositionId) return state;
-        const comp = state.assets.find(a => a.id === state.activeCompositionId);
-        if (!comp) return state;
-        const tracks = [...(comp.tracks || [])];
-        const [dragged] = tracks.splice(dragIndex, 1);
-        tracks.splice(hoverIndex, 0, dragged);
-        return { assets: state.assets.map(a => a.id === comp.id ? { ...a, tracks } : a) };
-    }),
+    reorderTrack: (dragIndex, hoverIndex) => {
+        get().commitHistory();
+        set(state => {
+            if (!state.activeCompositionId) return state;
+            const comp = state.assets.find(a => a.id === state.activeCompositionId);
+            if (!comp) return state;
+            const tracks = [...(comp.tracks || [])];
+            const [dragged] = tracks.splice(dragIndex, 1);
+            tracks.splice(hoverIndex, 0, dragged);
+            return { assets: state.assets.map(a => a.id === comp.id ? { ...a, tracks } : a) };
+        })
+    },
 
-    moveClip: (oldTrackId, clipId, newTrackId, newStart) => set(state => {
+    moveClip: (oldTrackId, clipId, newTrackId, newStart, shiftedTransform = null) => set(state => {
         if (!state.activeCompositionId || oldTrackId === newTrackId) return state;
         const comp = state.assets.find(a => a.id === state.activeCompositionId);
         if (!comp) return state;
@@ -142,11 +183,15 @@ const useStore = create((set, get) => ({
         clip.start = newStart;
         newTrack.clips.push(clip);
 
+        if (shiftedTransform) {
+            newTrack.transform = shiftedTransform;
+        }
+
         const finalTracks = newTracks.filter(t => t.clips.length > 0);
         return { assets: state.assets.map(a => a.id === comp.id ? { ...a, tracks: finalTracks } : a) };
     }),
 
-    moveClipToNewTrack: (oldTrackId, clipId, newStart) => set(state => {
+    moveClipToNewTrack: (oldTrackId, clipId, newStart, shiftedTransform = null) => set(state => {
         if (!state.activeCompositionId) return state;
         const comp = state.assets.find(a => a.id === state.activeCompositionId);
         if (!comp) return state;
@@ -171,7 +216,7 @@ const useStore = create((set, get) => ({
             expanded: false,
             motionBlur: oldTrack.motionBlur || false,
             blendMode: oldTrack.blendMode || 'source-over',
-            transform: JSON.parse(JSON.stringify(oldTrack.transform)),
+            transform: shiftedTransform || JSON.parse(JSON.stringify(oldTrack.transform)),
             clips: [clip]
         };
 
@@ -222,6 +267,7 @@ const useStore = create((set, get) => ({
         if (prevTime !== -Infinity) setCurrentTime(prevTime);
     },
     setKeyframeEasing: (easingType) => {
+        get().commitHistory();
         const { selectedKeyframes, updateActiveComposition } = get();
         updateActiveComposition(comp => ({
             ...comp,
@@ -256,6 +302,7 @@ const useStore = create((set, get) => ({
         }));
     },
     deleteSelectedKeyframes: () => {
+        get().commitHistory();
         const { selectedKeyframes, updateActiveComposition } = get();
         if (selectedKeyframes.length === 0) return;
         updateActiveComposition(comp => ({
@@ -281,6 +328,7 @@ const useStore = create((set, get) => ({
         set({ selectedKeyframes: [] });
     },
     deleteSelection: () => {
+        get().commitHistory();
         const { selectedKeyframes, selectedTrack, selectedClip, selectedAsset, deleteSelectedKeyframes, removeAsset, updateActiveComposition } = get();
 
         if (selectedKeyframes.length > 0) { deleteSelectedKeyframes(); return; }
@@ -305,6 +353,7 @@ const useStore = create((set, get) => ({
         if (selectedAsset) { removeAsset(selectedAsset); set({ selectedAsset: null }); return; }
     },
     centerTrack: (trackId) => {
+        get().commitHistory();
         const { updateActiveComposition, getActiveComposition } = get();
         const comp = getActiveComposition();
         if (!comp) return;
@@ -319,6 +368,7 @@ const useStore = create((set, get) => ({
         }));
     },
     splitTrack: (trackId) => {
+        get().commitHistory();
         const { currentTime, updateActiveComposition } = get();
         updateActiveComposition(comp => {
             const trackIndex = comp.tracks.findIndex(t => t.id === trackId);
@@ -387,7 +437,7 @@ const useStore = create((set, get) => ({
     resetProjectState: (id, name) => set({
         projectId: id, projectName: name, assets: [], openCompositions: [],
         activeCompositionId: null, editingCompId: null, selectedAsset: null, selectedClip: null, selectedTrack: null,
-        currentTime: 0, zoom: 100, selectedKeyframes: []
+        currentTime: 0, zoom: 100, selectedKeyframes: [], past: [], future: []
     })
 }));
 

@@ -22,6 +22,12 @@ export default function Viewport() {
   const [viewZoom, setViewZoom] = useState(1)
   const [viewPan, setViewPan] = useState({ x: 0, y: 0 })
   const [showGizmo, setShowGizmo] = useState(true)
+
+  // NEW: Alpha & Grid States
+  const [showAlpha, setShowAlpha] = useState(false)
+  const showAlphaRef = useRef(false)
+  const [showGrid, setShowGrid] = useState(false)
+
   const [isPanning, setIsPanning] = useState(false)
   const panStartRef = useRef(null)
 
@@ -207,8 +213,14 @@ export default function Viewport() {
       if (!currentComp) return
 
       const ctx = canvas.getContext('2d')
-      ctx.fillStyle = currentComp.bgColor || '#000000'
-      ctx.fillRect(0, 0, canvas.width, canvas.height)
+
+      // NEW: Support for Alpha Channel Rendering
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (!showAlphaRef.current) {
+        ctx.fillStyle = currentComp.bgColor || '#000000'
+        ctx.fillRect(0, 0, canvas.width, canvas.height)
+      }
+
       renderDepth = 0
 
       const drawComposition = (compId, timeOffset) => {
@@ -217,7 +229,6 @@ export default function Viewport() {
         if (!comp || comp.type !== 'composition') return
 
         const tracks = comp.tracks || []
-
         // Render from bottom layer up
         for (let i = tracks.length - 1; i >= 0; i--) {
           const track = tracks[i]
@@ -277,7 +288,7 @@ export default function Viewport() {
             const shutterSamples = currentComp.shutterSamples ?? 8;
             const blurDuration = (shutterAngle / 360) * (1 / (currentComp.fps || 30));
 
-            // Check if the layer is actually moving so we don't accidentally blur static objects
+            // Determine if moving by looking back in time slightly
             const timeA = Math.max(0, timeOffset - blurDuration / 2);
             const timeB = timeOffset + blurDuration / 2;
             const transA = getInterpolatedTransform(track.transform, timeA);
@@ -291,6 +302,7 @@ export default function Viewport() {
 
             if (isMoving) {
               renderedWithBlur = true;
+              // Draw multiple faded samples to build the blur
               for (let s = 1; s <= shutterSamples; s++) {
                 const phaseOffset = (s / shutterSamples) - 0.5; // Centers the blur around the playhead
                 const blurTime = Math.max(0, timeOffset + phaseOffset * blurDuration);
@@ -324,7 +336,7 @@ export default function Viewport() {
             }
           }
 
-          // Render the Primary Frame (only if no blur occurred, to prevent a sharp edge on top of the blur trail)
+          // Render the Primary Frame (only if no blur occurred)
           if (!renderedWithBlur) {
             const x = transform.position?.[0] ?? comp.width / 2;
             const y = transform.position?.[1] ?? comp.height / 2;
@@ -504,12 +516,31 @@ export default function Viewport() {
           <button onClick={() => setViewZoom(z => Math.min(8, z * 1.25))} className="w-5 h-5 flex items-center justify-center rounded text-ae-muted hover:text-white hover:bg-ae-hover text-sm font-bold">+</button>
         </div>
         <button onClick={() => setViewZoom(1)} className="text-[10px] px-1.5 py-0.5 border border-ae-border/50 rounded text-ae-muted hover:text-white hover:bg-ae-hover">100%</button>
+
         <div className="w-px h-4 bg-ae-border mx-1" />
+
+        {/* NEW: Alpha Channel & Grid Overlay Buttons */}
         <button
           onClick={() => setShowGizmo(g => !g)}
           className={`text-[10px] px-2 py-0.5 border rounded transition-colors ${showGizmo ? 'border-ae-accent text-ae-accent bg-ae-accent/10' : 'border-ae-border text-ae-muted hover:text-white hover:bg-ae-hover'}`}
           title="Toggle Transform Gizmo (select a layer first)"
         >Gizmo</button>
+
+        <button
+          onClick={() => {
+            showAlphaRef.current = !showAlphaRef.current;
+            setShowAlpha(showAlphaRef.current);
+          }}
+          className={`text-[10px] px-2 py-0.5 border rounded transition-colors ${showAlpha ? 'border-ae-accent text-ae-accent bg-ae-accent/10' : 'border-ae-border text-ae-muted hover:text-white hover:bg-ae-hover'}`}
+          title="Toggle Transparency Grid"
+        >Alpha</button>
+
+        <button
+          onClick={() => setShowGrid(g => !g)}
+          className={`text-[10px] px-2 py-0.5 border rounded transition-colors ${showGrid ? 'border-ae-accent text-ae-accent bg-ae-accent/10' : 'border-ae-border text-ae-muted hover:text-white hover:bg-ae-hover'}`}
+          title="Toggle Proportional Grid & Safe Zones"
+        >Grid</button>
+
         <div className="flex-1" />
         {activeComp && (
           <span className="text-[10px] text-ae-muted/60">{activeComp.width} x {activeComp.height}</span>
@@ -557,10 +588,12 @@ export default function Viewport() {
               height: compH,
             }}
           >
+            {/* Checkerboard background (Always renders under the canvas) */}
             <div
-              className="absolute inset-0 opacity-20"
-              style={{ backgroundImage: 'linear-gradient(45deg,#444 25%,transparent 25%),linear-gradient(-45deg,#444 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#444 75%),linear-gradient(-45deg,transparent 75%,#444 75%)', backgroundSize: '16px 16px', backgroundPosition: '0 0,0 8px,8px -8px,-8px 0' }}
+              className="absolute inset-0 opacity-40"
+              style={{ backgroundImage: 'linear-gradient(45deg,#333 25%,transparent 25%),linear-gradient(-45deg,#333 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#333 75%),linear-gradient(-45deg,transparent 75%,#333 75%)', backgroundSize: '20px 20px', backgroundPosition: '0 0,0 10px,10px -10px,-10px 0' }}
             />
+
             <canvas
               ref={canvasRef}
               width={compW}
@@ -569,6 +602,19 @@ export default function Viewport() {
               style={{ display: 'block', width: compW, height: compH, pointerEvents: 'none' }}
             />
             <div className="absolute inset-0 border border-white/20 pointer-events-none" />
+
+            {/* NEW: Action Safe, Title Safe, and Proportional Grid Overlay */}
+            {showGrid && (
+              <div className="absolute inset-0 pointer-events-none" style={{
+                backgroundImage: 'linear-gradient(to right, rgba(255,255,255,0.05) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.05) 1px, transparent 1px)',
+                backgroundSize: '10% 10%'
+              }}>
+                <div className="absolute top-1/2 left-0 w-full h-px bg-[#4fc3f7] opacity-60" />
+                <div className="absolute top-0 left-1/2 w-px h-full bg-[#4fc3f7] opacity-60" />
+                <div className="absolute top-[10%] left-[10%] right-[10%] bottom-[10%] border border-[#4fc3f7] opacity-60" />
+                <div className="absolute top-[5%] left-[5%] right-[5%] bottom-[5%] border border-[#4fc3f7] opacity-30" />
+              </div>
+            )}
 
             {showGizmo && gizmoTransform && (() => {
               const px = gizmoTransform.position?.[0] ?? compW / 2

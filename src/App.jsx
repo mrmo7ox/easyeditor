@@ -60,6 +60,10 @@ function App() {
   const setKeyframeEasing = useStore(state => state.setKeyframeEasing)
   const deleteSelection = useStore(state => state.deleteSelection)
   const revealTrackProperty = useStore(state => state.revealTrackProperty)
+
+  const undo = useStore(state => state.undo)
+  const redo = useStore(state => state.redo)
+
   const [leftWidth, setLeftWidth] = useState(220)
   const [rightWidth, setRightWidth] = useState(240)
   const [timelineH, setTimelineH] = useState(220)
@@ -96,6 +100,19 @@ function App() {
     if (showShortcutsModal) return;
     const handleKeyDown = (e) => {
       if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return
+
+      // --- UNDO / REDO ---
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
+        e.preventDefault();
+        if (e.shiftKey) redo(); else undo();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') {
+        e.preventDefault();
+        redo();
+        return;
+      }
+
       if (e.code === shortcuts.playPause) { e.preventDefault(); setIsPlaying(!isPlaying) }
       else if (e.code === shortcuts.nextKeyframe) { e.preventDefault(); jumpToNextKeyframe() }
       else if (e.code === shortcuts.prevKeyframe) { e.preventDefault(); jumpToPrevKeyframe() }
@@ -109,7 +126,7 @@ function App() {
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [isPlaying, setIsPlaying, shortcuts, jumpToNextKeyframe, jumpToPrevKeyframe, showShortcutsModal, setKeyframeEasing, deleteSelection, revealTrackProperty])
+  }, [isPlaying, setIsPlaying, shortcuts, jumpToNextKeyframe, jumpToPrevKeyframe, showShortcutsModal, setKeyframeEasing, deleteSelection, revealTrackProperty, undo, redo])
 
   useEffect(() => {
     const handleContextMenu = (e) => {
@@ -131,7 +148,6 @@ function App() {
           <Divider direction="horizontal" onDragStart={(e) => startResize(e, "left")} />
           <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
             <div className="flex flex-row flex-1 min-h-0 overflow-hidden">
-              {/* FIXED CSS: Added w-full h-full flex flex-col to force Viewport growth */}
               <div className="flex-1 min-w-0 flex flex-col w-full h-full overflow-hidden">
                 <Viewport />
               </div>

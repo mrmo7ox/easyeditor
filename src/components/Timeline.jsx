@@ -4,13 +4,6 @@ import ScrubbableInput from './ScrubbableInput'
 import { getInterpolatedValue } from '../utils/interpolation'
 import InlineGraphEditor from './GraphEditor'
 
-const getRandomLightHex = () => {
-    const r = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0');
-    const g = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0');
-    const b = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0');
-    return `#${r}${g}${b}`;
-};
-
 export default function Timeline() {
     const activeCompositionId = useStore(state => state.activeCompositionId)
     const assets = useStore(state => state.assets)
@@ -41,6 +34,7 @@ export default function Timeline() {
     const setWorkArea = useStore(state => state.setWorkArea)
     const deleteSelection = useStore(state => state.deleteSelection)
     const splitTrack = useStore(state => state.splitTrack)
+    const commitHistory = useStore(state => state.commitHistory)
 
     const [marquee, setMarquee] = useState(null)
     const [scrollLeft, setScrollLeft] = useState(0)
@@ -176,6 +170,7 @@ export default function Timeline() {
             if (data.type === 'asset') {
                 const asset = assets.find(a => a.id === data.assetId);
                 if (asset) {
+                    commitHistory();
                     const rect = trackAreaRef.current.getBoundingClientRect();
                     const x = e.clientX - rect.left + trackAreaRef.current.scrollLeft;
                     const startTime = Math.max(0, x / zoom);
@@ -202,7 +197,7 @@ export default function Timeline() {
                             id: 't' + Date.now(),
                             name: asset.name,
                             type: asset.type,
-                            color: getRandomLightHex(),
+                            color: `#2D8CFF`,
                             visible: true,
                             locked: false,
                             expanded: false,
@@ -226,14 +221,17 @@ export default function Timeline() {
     };
 
     const updateTrackProperty = (trackId, prop, value) => {
+        commitHistory();
         updateActiveComposition(comp => ({ ...comp, tracks: comp.tracks.map(t => t.id === trackId ? { ...t, [prop]: value } : t) }));
     };
 
     const toggleTrackProperty = (trackId, prop) => {
+        commitHistory();
         updateActiveComposition(comp => ({ ...comp, tracks: comp.tracks.map(t => t.id === trackId ? { ...t, [prop]: !t[prop] } : t) }));
     };
 
     const toggleKeyframe = (trackId, propKey) => {
+        commitHistory();
         updateActiveComposition(comp => ({
             ...comp,
             tracks: comp.tracks.map(t => {
@@ -259,42 +257,11 @@ export default function Timeline() {
         }));
     };
 
-    const updateTrackTransform = (trackId, key, value, idx = null) => {
-        updateActiveComposition(comp => ({
-            ...comp,
-            tracks: comp.tracks.map(t => {
-                if (t.id === trackId) {
-                    const oldProp = t.transform[key];
-                    const newProp = typeof oldProp === 'number' || Array.isArray(oldProp) ? { value: oldProp, keyframes: [] } : { ...oldProp };
-                    newProp.keyframes = newProp.keyframes || [];
-
-                    const existingIdx = newProp.keyframes.findIndex(k => Math.abs(k.time - currentTime) < 0.01);
-                    let targetObj = newProp;
-
-                    if (existingIdx >= 0) targetObj = newProp.keyframes[existingIdx];
-                    else if (newProp.keyframes.length > 0) {
-                        const interpolated = getInterpolatedValue(newProp, currentTime);
-                        const newKf = { id: 'k' + Date.now(), time: currentTime, value: Array.isArray(interpolated) ? [...interpolated] : interpolated, easing: 'linear' };
-                        newProp.keyframes.push(newKf);
-                        newProp.keyframes.sort((a, b) => a.time - b.time);
-                        targetObj = newKf;
-                    }
-
-                    if (idx !== null) {
-                        targetObj.value = [...(targetObj.value || [0, 0])];
-                        targetObj.value[idx] = Number(value);
-                    } else targetObj.value = Number(value);
-                    return { ...t, transform: { ...t.transform, [key]: newProp } };
-                }
-                return t;
-            })
-        }));
-    };
-
     const handleClipInteraction = (e, track, clip, interactionType) => {
         e.stopPropagation();
         if (track.locked) return;
 
+        commitHistory();
         setSelectedClip({ trackId: track.id, clipId: clip.id });
         setSelectedTrack(track.id);
 
@@ -307,7 +274,6 @@ export default function Timeline() {
         let currentTrackId = track.id;
         let hasSpawnedNewTrack = false;
 
-        // DEEP COPY INITIAL TRANSFORM TO SHIFT KEYFRAMES
         const initialTransform = JSON.parse(JSON.stringify(track.transform));
 
         const onMouseMove = (evt) => {
@@ -375,23 +341,7 @@ export default function Timeline() {
                     targetStart = bestSnap;
                 }
                 newStart = Math.max(0, targetStart);
-            }
 
-            // CALCULATE KEYFRAME TIME SHIFT
-            const timeShift = newStart - initialStart;
-            const shiftedTransform = JSON.parse(JSON.stringify(initialTransform));
-
-            if (interactionType === 'move' && timeShift !== 0) {
-                Object.keys(shiftedTransform).forEach(key => {
-                    if (shiftedTransform[key].keyframes) {
-                        shiftedTransform[key].keyframes.forEach(kf => {
-                            kf.time += timeShift;
-                        });
-                    }
-                });
-            }
-
-            if (interactionType === 'move') {
                 let hoverTrackId = currentTrackId;
                 let createNewTrack = false;
                 let minVertDist = Infinity;
@@ -419,19 +369,32 @@ export default function Timeline() {
 
                 if (createNewTrack) {
                     hasSpawnedNewTrack = true;
-                    useStore.getState().moveClipToNewTrack(currentTrackId, clip.id, newStart, shiftedTransform);
+                    useStore.getState().moveClipToNewTrack(currentTrackId, clip.id, newStart, initialTransform);
                     document.removeEventListener('mousemove', onMouseMove);
                     document.removeEventListener('mouseup', onMouseUp);
                     return;
                 }
 
                 if (hoverTrackId !== currentTrackId) {
-                    useStore.getState().moveClip(currentTrackId, clip.id, hoverTrackId, newStart, shiftedTransform);
+                    useStore.getState().moveClip(currentTrackId, clip.id, hoverTrackId, newStart, initialTransform);
                     currentTrackId = hoverTrackId;
                     setSelectedClip({ trackId: hoverTrackId, clipId: clip.id });
                     setSelectedTrack(hoverTrackId);
                     return;
                 }
+            }
+
+            const timeShift = newStart - initialStart;
+            const shiftedTransform = JSON.parse(JSON.stringify(initialTransform));
+
+            if (interactionType === 'move' && timeShift !== 0) {
+                Object.keys(shiftedTransform).forEach(key => {
+                    if (shiftedTransform[key].keyframes) {
+                        shiftedTransform[key].keyframes.forEach(kf => {
+                            kf.time += timeShift;
+                        });
+                    }
+                });
             }
 
             updateActiveComposition(comp => ({
@@ -463,6 +426,8 @@ export default function Timeline() {
     const handleKeyframeInteraction = (e, track, propKey, kf) => {
         e.stopPropagation();
         if (track.locked) return;
+
+        commitHistory();
 
         if (e.shiftKey) {
             if (selectedKeyframes.some(sk => sk.keyframeId === kf.id)) setSelectedKeyframes(selectedKeyframes.filter(sk => sk.keyframeId !== kf.id));
@@ -624,7 +589,39 @@ export default function Timeline() {
                 </button>
                 <span className="w-16 cursor-pointer hover:text-white transition-colors" onClick={() => handlePropertyClick(trackId, propKey, propData)}>{propName}</span>
                 <div className="flex-1 flex gap-1 items-center justify-end mr-2">
-                    <ScrubbableInput className={`font-mono min-w-[32px] text-right ${hasKeyframes ? 'text-red-400' : 'text-ae-accent'}`} value={displayValue} onChange={(val) => updateTrackTransform(trackId, propKey, val, idx)} />
+                    <ScrubbableInput
+                        className={`font-mono min-w-[32px] text-right ${hasKeyframes ? 'text-red-400' : 'text-ae-accent'}`}
+                        value={displayValue}
+                        onStart={() => commitHistory()}
+                        onChange={(val) => {
+                            updateActiveComposition(comp => ({
+                                ...comp,
+                                tracks: comp.tracks.map(t => {
+                                    if (t.id === trackId) {
+                                        const oldProp = t.transform[propKey];
+                                        const newProp = typeof oldProp === 'number' || Array.isArray(oldProp) ? { value: oldProp, keyframes: [] } : { ...oldProp };
+                                        newProp.keyframes = newProp.keyframes || [];
+                                        const existingIdx = newProp.keyframes.findIndex(k => Math.abs(k.time - currentTime) < 0.01);
+                                        let targetObj = newProp;
+                                        if (existingIdx >= 0) targetObj = newProp.keyframes[existingIdx];
+                                        else if (newProp.keyframes.length > 0) {
+                                            const interpolated = getInterpolatedValue(newProp, currentTime);
+                                            const newKf = { id: 'k' + Date.now(), time: currentTime, value: Array.isArray(interpolated) ? [...interpolated] : interpolated, easing: 'linear' };
+                                            newProp.keyframes.push(newKf);
+                                            newProp.keyframes.sort((a, b) => a.time - b.time);
+                                            targetObj = newKf;
+                                        }
+                                        if (idx !== null) {
+                                            targetObj.value = [...(targetObj.value || [0, 0])];
+                                            targetObj.value[idx] = Number(val);
+                                        } else targetObj.value = Number(val);
+                                        return { ...t, transform: { ...t.transform, [propKey]: newProp } };
+                                    }
+                                    return t;
+                                })
+                            }));
+                        }}
+                    />
                     <span className="text-ae-muted/50 w-3 text-left">{suffix}</span>
                 </div>
             </div>
@@ -663,7 +660,7 @@ export default function Timeline() {
                         <div className="flex items-center px-2 text-[10px] text-ae-muted gap-2">
                             <button
                                 className={`p-1.5 rounded transition-colors border ${activeComp.motionBlurEnabled ? 'bg-[#2D8CFF] text-white border-[#2D8CFF]' : 'text-ae-muted border-transparent hover:bg-white/10 hover:text-white'}`}
-                                onClick={() => updateActiveComposition(c => ({ ...c, motionBlurEnabled: !c.motionBlurEnabled }))}
+                                onClick={() => { commitHistory(); updateActiveComposition(c => ({ ...c, motionBlurEnabled: !c.motionBlurEnabled })) }}
                                 title="Enable Global Motion Blur"
                             >
                                 <svg width="14" height="14" viewBox="0 0 24 24"><circle cx="8" cy="12" r="4" fill="currentColor" opacity="0.5" /><circle cx="12" cy="12" r="4" fill="currentColor" opacity="0.7" /><circle cx="16" cy="12" r="4" fill="currentColor" /></svg>
@@ -751,34 +748,28 @@ export default function Timeline() {
                                 onContextMenu={(e) => handleTrackContextMenu(e, track)}
                             >
                                 <button
-                                    className={`w-4 h-4 flex justify-center items-center rounded hover:bg-white/10 mr-1 text-ae-muted hover:text-white transition-transform ${track.expanded ? 'rotate-90' : ''}`}
+                                    className={`w-4 flex justify-center items-center text-center mr-1 text-ae-muted hover:text-white transition-transform ${track.expanded ? 'rotate-90' : ''}`}
                                     onClick={(e) => { e.stopPropagation(); toggleTrackProperty(track.id, 'expanded'); }}
                                 >
                                     <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6z" /></svg>
                                 </button>
                                 <div className="w-5 text-center flex items-center justify-center mr-1">
-                                    <button
-                                        className={`w-5 h-5 flex items-center justify-center rounded hover:bg-white/10 ${track.visible !== false ? 'text-white' : 'text-ae-muted opacity-40'}`}
-                                        onClick={(e) => { e.stopPropagation(); toggleTrackProperty(track.id, 'visible'); }}
-                                    >
+                                    <button className="text-ae-muted hover:text-white" onClick={(e) => { e.stopPropagation(); toggleTrackProperty(track.id, 'visible'); }}>
                                         {track.visible !== false ? (
                                             <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5 5zM12 9c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z" /></svg>
                                         ) : (
-                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46C3.08 8.3 1.78 10.02 1 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z" /></svg>
+                                            <div className="w-1.5 h-1.5 rounded-full bg-ae-muted/50 mx-auto"></div>
                                         )}
                                     </button>
                                 </div>
                                 <div className="w-5 text-center flex items-center justify-center mr-1 text-ae-muted">
-                                    <button
-                                        className="w-5 h-5 flex items-center justify-center rounded hover:bg-white/10 text-ae-muted hover:text-white"
-                                        onClick={(e) => { e.stopPropagation(); }}
-                                    >
+                                    <button className="hover:text-white" onClick={(e) => { e.stopPropagation(); }}>
                                         <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" /></svg>
                                     </button>
                                 </div>
                                 <div className="w-5 text-center flex items-center justify-center mr-1.5">
                                     <button
-                                        className={`w-5 h-5 flex items-center justify-center rounded hover:bg-white/10 ${track.locked ? 'text-white' : 'text-ae-muted opacity-40'}`}
+                                        className={`hover:text-white flex items-center justify-center ${track.locked ? 'text-ae-text' : 'text-ae-muted opacity-30'}`}
                                         onClick={(e) => { e.stopPropagation(); toggleTrackProperty(track.id, 'locked'); }}
                                     >
                                         {track.locked ? (
