@@ -4,6 +4,13 @@ import ScrubbableInput from './ScrubbableInput'
 import { getInterpolatedValue } from '../utils/interpolation'
 import InlineGraphEditor from './GraphEditor'
 
+const getRandomLightHex = () => {
+    const r = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0');
+    const g = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0');
+    const b = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0');
+    return `#${r}${g}${b}`;
+};
+
 export default function Timeline() {
     const activeCompositionId = useStore(state => state.activeCompositionId)
     const assets = useStore(state => state.assets)
@@ -197,7 +204,7 @@ export default function Timeline() {
                             id: 't' + Date.now(),
                             name: asset.name,
                             type: asset.type,
-                            color: `#2D8CFF`,
+                            color: getRandomLightHex(),
                             visible: true,
                             locked: false,
                             expanded: false,
@@ -257,6 +264,38 @@ export default function Timeline() {
         }));
     };
 
+    const updateTrackTransform = (trackId, key, value, idx = null) => {
+        updateActiveComposition(comp => ({
+            ...comp,
+            tracks: comp.tracks.map(t => {
+                if (t.id === trackId) {
+                    const oldProp = t.transform[key];
+                    const newProp = typeof oldProp === 'number' || Array.isArray(oldProp) ? { value: oldProp, keyframes: [] } : { ...oldProp };
+                    newProp.keyframes = newProp.keyframes || [];
+
+                    const existingIdx = newProp.keyframes.findIndex(k => Math.abs(k.time - currentTime) < 0.01);
+                    let targetObj = newProp;
+
+                    if (existingIdx >= 0) targetObj = newProp.keyframes[existingIdx];
+                    else if (newProp.keyframes.length > 0) {
+                        const interpolated = getInterpolatedValue(newProp, currentTime);
+                        const newKf = { id: 'k' + Date.now(), time: currentTime, value: Array.isArray(interpolated) ? [...interpolated] : interpolated, easing: 'linear' };
+                        newProp.keyframes.push(newKf);
+                        newProp.keyframes.sort((a, b) => a.time - b.time);
+                        targetObj = newKf;
+                    }
+
+                    if (idx !== null) {
+                        targetObj.value = [...(targetObj.value || [0, 0])];
+                        targetObj.value[idx] = Number(value);
+                    } else targetObj.value = Number(value);
+                    return { ...t, transform: { ...t.transform, [key]: newProp } };
+                }
+                return t;
+            })
+        }));
+    };
+
     const handleClipInteraction = (e, track, clip, interactionType) => {
         e.stopPropagation();
         if (track.locked) return;
@@ -266,6 +305,7 @@ export default function Timeline() {
         setSelectedTrack(track.id);
 
         const startX = e.clientX;
+        const startY = e.clientY;
         const initialStart = clip.start;
         const initialDuration = clip.duration;
         const secondsPerPixel = 1 / zoom;
@@ -273,12 +313,23 @@ export default function Timeline() {
 
         let currentTrackId = track.id;
         let hasSpawnedNewTrack = false;
-
         const initialTransform = JSON.parse(JSON.stringify(track.transform));
 
         const onMouseMove = (evt) => {
-            const deltaX = evt.clientX - startX;
-            const deltaSeconds = deltaX * secondsPerPixel;
+            let rawDx = evt.clientX - startX;
+            let rawDy = evt.clientY - startY;
+            let allowTrackChange = true;
+
+            // ORTHOGONAL SNAPPING
+            if (evt.shiftKey && interactionType === 'move') {
+                if (Math.abs(rawDx) > Math.abs(rawDy)) {
+                    allowTrackChange = false; // Horizontal lock
+                } else {
+                    rawDx = 0; // Vertical lock
+                }
+            }
+
+            const deltaSeconds = rawDx * secondsPerPixel;
 
             let newStart = initialStart;
             let newDuration = initialDuration;
@@ -342,45 +393,47 @@ export default function Timeline() {
                 }
                 newStart = Math.max(0, targetStart);
 
-                let hoverTrackId = currentTrackId;
-                let createNewTrack = false;
-                let minVertDist = Infinity;
+                if (allowTrackChange) {
+                    let hoverTrackId = currentTrackId;
+                    let createNewTrack = false;
+                    let minVertDist = Infinity;
 
-                const trackEls = Object.entries(trackRefs.current).filter(([_, el]) => el !== null);
+                    const trackEls = Object.entries(trackRefs.current).filter(([_, el]) => el !== null);
 
-                if (trackEls.length > 0) {
-                    trackEls.forEach(([id, el]) => {
-                        const rect = el.getBoundingClientRect();
-                        const center = rect.top + rect.height / 2;
-                        const dist = Math.abs(evt.clientY - center);
-                        if (dist < minVertDist) {
-                            minVertDist = dist;
-                            hoverTrackId = id;
+                    if (trackEls.length > 0) {
+                        trackEls.forEach(([id, el]) => {
+                            const rect = el.getBoundingClientRect();
+                            const center = rect.top + rect.height / 2;
+                            const dist = Math.abs(evt.clientY - center);
+                            if (dist < minVertDist) {
+                                minVertDist = dist;
+                                hoverTrackId = id;
+                            }
+                        });
+
+                        const lastRect = trackEls[trackEls.length - 1][1].getBoundingClientRect();
+                        if (!hasSpawnedNewTrack && evt.clientY > lastRect.bottom + 20) {
+                            createNewTrack = true;
+                        } else if (minVertDist > 40) {
+                            hoverTrackId = currentTrackId;
                         }
-                    });
-
-                    const lastRect = trackEls[trackEls.length - 1][1].getBoundingClientRect();
-                    if (!hasSpawnedNewTrack && evt.clientY > lastRect.bottom + 20) {
-                        createNewTrack = true;
-                    } else if (minVertDist > 40) {
-                        hoverTrackId = currentTrackId;
                     }
-                }
 
-                if (createNewTrack) {
-                    hasSpawnedNewTrack = true;
-                    useStore.getState().moveClipToNewTrack(currentTrackId, clip.id, newStart, initialTransform);
-                    document.removeEventListener('mousemove', onMouseMove);
-                    document.removeEventListener('mouseup', onMouseUp);
-                    return;
-                }
+                    if (createNewTrack) {
+                        hasSpawnedNewTrack = true;
+                        useStore.getState().moveClipToNewTrack(currentTrackId, clip.id, newStart, initialTransform);
+                        document.removeEventListener('mousemove', onMouseMove);
+                        document.removeEventListener('mouseup', onMouseUp);
+                        return;
+                    }
 
-                if (hoverTrackId !== currentTrackId) {
-                    useStore.getState().moveClip(currentTrackId, clip.id, hoverTrackId, newStart, initialTransform);
-                    currentTrackId = hoverTrackId;
-                    setSelectedClip({ trackId: hoverTrackId, clipId: clip.id });
-                    setSelectedTrack(hoverTrackId);
-                    return;
+                    if (hoverTrackId !== currentTrackId) {
+                        useStore.getState().moveClip(currentTrackId, clip.id, hoverTrackId, newStart, initialTransform);
+                        currentTrackId = hoverTrackId;
+                        setSelectedClip({ trackId: hoverTrackId, clipId: clip.id });
+                        setSelectedTrack(hoverTrackId);
+                        return;
+                    }
                 }
             }
 
@@ -589,39 +642,7 @@ export default function Timeline() {
                 </button>
                 <span className="w-16 cursor-pointer hover:text-white transition-colors" onClick={() => handlePropertyClick(trackId, propKey, propData)}>{propName}</span>
                 <div className="flex-1 flex gap-1 items-center justify-end mr-2">
-                    <ScrubbableInput
-                        className={`font-mono min-w-[32px] text-right ${hasKeyframes ? 'text-red-400' : 'text-ae-accent'}`}
-                        value={displayValue}
-                        onStart={() => commitHistory()}
-                        onChange={(val) => {
-                            updateActiveComposition(comp => ({
-                                ...comp,
-                                tracks: comp.tracks.map(t => {
-                                    if (t.id === trackId) {
-                                        const oldProp = t.transform[propKey];
-                                        const newProp = typeof oldProp === 'number' || Array.isArray(oldProp) ? { value: oldProp, keyframes: [] } : { ...oldProp };
-                                        newProp.keyframes = newProp.keyframes || [];
-                                        const existingIdx = newProp.keyframes.findIndex(k => Math.abs(k.time - currentTime) < 0.01);
-                                        let targetObj = newProp;
-                                        if (existingIdx >= 0) targetObj = newProp.keyframes[existingIdx];
-                                        else if (newProp.keyframes.length > 0) {
-                                            const interpolated = getInterpolatedValue(newProp, currentTime);
-                                            const newKf = { id: 'k' + Date.now(), time: currentTime, value: Array.isArray(interpolated) ? [...interpolated] : interpolated, easing: 'linear' };
-                                            newProp.keyframes.push(newKf);
-                                            newProp.keyframes.sort((a, b) => a.time - b.time);
-                                            targetObj = newKf;
-                                        }
-                                        if (idx !== null) {
-                                            targetObj.value = [...(targetObj.value || [0, 0])];
-                                            targetObj.value[idx] = Number(val);
-                                        } else targetObj.value = Number(val);
-                                        return { ...t, transform: { ...t.transform, [propKey]: newProp } };
-                                    }
-                                    return t;
-                                })
-                            }));
-                        }}
-                    />
+                    <ScrubbableInput className={`font-mono min-w-[32px] text-right ${hasKeyframes ? 'text-red-400' : 'text-ae-accent'}`} value={displayValue} onChange={(val) => updateTrackTransform(trackId, propKey, val, idx)} />
                     <span className="text-ae-muted/50 w-3 text-left">{suffix}</span>
                 </div>
             </div>

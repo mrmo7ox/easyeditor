@@ -9,6 +9,7 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
     if (!activeComp || !track || !propKey) return null;
 
     const propData = track.transform[propKey];
+
     if (!propData || !propData.keyframes || propData.keyframes.length === 0) {
         return (
             <div className="absolute inset-0 z-10 flex items-center justify-center text-ae-muted text-xs text-center p-4">
@@ -18,8 +19,8 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
     }
 
     const kfs = [...propData.keyframes].sort((a, b) => a.time - b.time);
-
     let minVal = Infinity, maxVal = -Infinity;
+
     kfs.forEach(kf => {
         let v;
         if (Array.isArray(kf.value)) {
@@ -35,6 +36,7 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
         minVal -= 10;
         maxVal += 10;
     }
+
     const range = maxVal - minVal;
 
     const getX = (time) => (time / activeComp.duration) * 1000;
@@ -52,8 +54,6 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
 
     const handleNodeInteraction = (e, kf) => {
         e.stopPropagation();
-
-        // Select the keyframe on click!
         setSelectedKeyframes([{ trackId: track.id, propKey, keyframeId: kf.id }]);
 
         const startX = e.clientX;
@@ -61,20 +61,30 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
         const initialTime = kf.time;
         const initialValue = Array.isArray(kf.value) ? kf.value[0] : kf.value;
 
-        // Approximate scaling
         const graphContainer = e.currentTarget.parentElement;
         const rect = graphContainer.getBoundingClientRect();
 
         const secondsPerPixel = 1 / zoom;
-        // The Y axis is 80% of the height for the full range
         const valuePerPixel = range / (rect.height * 0.8);
 
         const onMouseMove = (evt) => {
-            const deltaX = evt.clientX - startX;
-            const deltaY = evt.clientY - startY; // negative deltaY means moving up, which increases value!
+            let rawDx = evt.clientX - startX;
+            let rawDy = evt.clientY - startY;
 
-            const newTime = Math.max(0, initialTime + (deltaX * secondsPerPixel));
-            const newValue = initialValue - (deltaY * valuePerPixel);
+            // ORTHOGONAL SNAPPING
+            if (evt.shiftKey) {
+                if (Math.abs(rawDx) > Math.abs(rawDy)) {
+                    rawDy = 0;
+                } else {
+                    rawDx = 0;
+                }
+            }
+
+            const deltaX = rawDx * secondsPerPixel;
+            const deltaY = rawDy * valuePerPixel;
+
+            const newTime = Math.max(0, initialTime + deltaX);
+            const newValue = initialValue - deltaY;
 
             updateActiveComposition(comp => ({
                 ...comp,
@@ -84,7 +94,6 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
                         if (prop && prop.keyframes) {
                             const newKeyframes = prop.keyframes.map(k => {
                                 if (k.id === kf.id) {
-                                    // If it's an array (like position), just update the specific index
                                     let finalVal = Array.isArray(k.value) ? [...k.value] : k.value;
                                     if (Array.isArray(finalVal)) {
                                         finalVal[idx !== null ? idx : 0] = newValue;
@@ -148,23 +157,33 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
 
     const handleBezierDrag = (e, kfId, handleType, dx, dy, originX, originY) => {
         e.stopPropagation();
-
         const container = e.currentTarget.parentElement;
         const startX = e.clientX;
         const startY = e.clientY;
 
         const kfToEdit = track.transform[propKey].keyframes.find(k => k.id === kfId);
-        let currentHandle = kfToEdit[handleType] || (handleType === 'handleOut' ? {x:0.33,y:0} : {x:-0.33,y:0});
+        let currentHandle = kfToEdit[handleType] || (handleType === 'handleOut' ? { x: 0.33, y: 0 } : { x: -0.33, y: 0 });
 
         const rect = container.getBoundingClientRect();
         const svgUnitsPerPixelX = 1000 / rect.width;
         const svgUnitsPerPixelY = 100 / rect.height;
 
         const onMouseMove = (evt) => {
-            const deltaX = (evt.clientX - startX) * svgUnitsPerPixelX;
-            const deltaY = (evt.clientY - startY) * svgUnitsPerPixelY;
+            let rawDx = evt.clientX - startX;
+            let rawDy = evt.clientY - startY;
 
-            const safeDy = dy !== 0 ? dy : -20; // fallback scale when dy is 0 so handles still move
+            // ORTHOGONAL SNAPPING
+            if (evt.shiftKey) {
+                if (Math.abs(rawDx) > Math.abs(rawDy)) {
+                    rawDy = 0;
+                } else {
+                    rawDx = 0;
+                }
+            }
+
+            const deltaX = rawDx * svgUnitsPerPixelX;
+            const deltaY = rawDy * svgUnitsPerPixelY;
+            const safeDy = dy !== 0 ? dy : -20;
 
             let newX = dx === 0 ? 0 : currentHandle.x + (deltaX / dx);
             let newY = currentHandle.y + (deltaY / safeDy);
@@ -214,11 +233,12 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
                 const hOut = kf.handleOut || { x: 0.33, y: 0 };
                 const hIn = next.handleIn || { x: 0.67, y: 1 };
                 const safeDy = dy !== 0 ? dy : -20;
-                
+
                 const cx1 = x1 + hOut.x * dx;
                 const cy1 = y1 + hOut.y * safeDy;
                 const cx2 = x1 + hIn.x * dx;
                 const cy2 = y1 + hIn.y * safeDy;
+
                 d += ` C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`;
             } else {
                 d += ` L ${x2} ${y2}`;
@@ -243,7 +263,7 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
                 const dx = getX(next.time) - x;
                 const dy = getY(next.value) - y;
                 const safeDy = dy !== 0 ? dy : -20;
-                
+
                 const hOut = kf.handleOut || { x: 0.33, y: 0 };
                 const hx = x + hOut.x * dx;
                 const hy = y + hOut.y * safeDy;
@@ -251,12 +271,11 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
                 svgLines.push(
                     <line key={`out-line-${kf.id}`} x1={x} y1={y} x2={hx} y2={hy} stroke="#FFCC00" strokeWidth="1" vectorEffect="non-scaling-stroke" />
                 );
-
                 domDots.push(
                     <div key={`out-dot-${kf.id}`}
-                         className="absolute w-2 h-2 -ml-1 -mt-1 rounded-full bg-[#FFCC00] cursor-pointer hover:bg-white z-20 shadow pointer-events-auto"
-                         style={{ left: `${hx / 10}%`, top: `${hy}%` }}
-                         onMouseDown={(e) => handleBezierDrag(e, kf.id, 'handleOut', dx, dy, x, y)}
+                        className="absolute w-2 h-2 -ml-1 -mt-1 rounded-full bg-[#FFCC00] cursor-pointer hover:bg-white z-20 shadow pointer-events-auto"
+                        style={{ left: `${hx / 10}%`, top: `${hy}%` }}
+                        onMouseDown={(e) => handleBezierDrag(e, kf.id, 'handleOut', dx, dy, x, y)}
                     ></div>
                 );
             }
@@ -268,7 +287,7 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
                 const dx = x - prevX;
                 const dy = y - prevY;
                 const safeDy = dy !== 0 ? dy : -20;
-                
+
                 const hIn = kf.handleIn || { x: 0.67, y: 1 };
                 const hx = prevX + hIn.x * dx;
                 const hy = prevY + hIn.y * safeDy;
@@ -276,12 +295,11 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
                 svgLines.push(
                     <line key={`in-line-${kf.id}`} x1={x} y1={y} x2={hx} y2={hy} stroke="#FFCC00" strokeWidth="1" vectorEffect="non-scaling-stroke" />
                 );
-
                 domDots.push(
                     <div key={`in-dot-${kf.id}`}
-                         className="absolute w-2 h-2 -ml-1 -mt-1 rounded-full bg-[#FFCC00] cursor-pointer hover:bg-white z-20 shadow pointer-events-auto"
-                         style={{ left: `${hx / 10}%`, top: `${hy}%` }}
-                         onMouseDown={(e) => handleBezierDrag(e, kf.id, 'handleIn', dx, dy, prevX, prevY)}
+                        className="absolute w-2 h-2 -ml-1 -mt-1 rounded-full bg-[#FFCC00] cursor-pointer hover:bg-white z-20 shadow pointer-events-auto"
+                        style={{ left: `${hx / 10}%`, top: `${hy}%` }}
+                        onMouseDown={(e) => handleBezierDrag(e, kf.id, 'handleIn', dx, dy, prevX, prevY)}
                     ></div>
                 );
             }
@@ -296,7 +314,6 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
             <svg className="w-full h-full overflow-visible absolute top-0 left-0 pointer-events-none" viewBox="0 0 1000 100" preserveAspectRatio="none">
                 <line x1="0" y1="10" x2="1000" y2="10" stroke="rgba(255,255,255,0.05)" strokeWidth="1" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
                 <line x1="0" y1="90" x2="1000" y2="90" stroke="rgba(255,255,255,0.05)" strokeWidth="1" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
-
                 <path
                     d={d}
                     fill="none"
@@ -304,12 +321,9 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
                     strokeWidth="2"
                     vectorEffect="non-scaling-stroke"
                 />
-
                 {svgLines}
             </svg>
-
             {domDots}
-
             {kfs.map(kf => {
                 const isSelected = selectedKeyframes.some(sk => sk.keyframeId === kf.id);
                 const x = (kf.time / activeComp.duration) * 100;

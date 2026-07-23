@@ -14,6 +14,7 @@ export default function Viewport() {
   const selectedTrack = useStore(state => state.selectedTrack)
   const currentTime = useStore(state => state.currentTime)
   const updateActiveComposition = useStore(state => state.updateActiveComposition)
+  const commitHistory = useStore(state => state.commitHistory)
 
   const canvasRef = useRef(null)
   const containerRef = useRef(null)
@@ -22,12 +23,9 @@ export default function Viewport() {
   const [viewZoom, setViewZoom] = useState(1)
   const [viewPan, setViewPan] = useState({ x: 0, y: 0 })
   const [showGizmo, setShowGizmo] = useState(true)
-
-  // NEW: Alpha & Grid States
   const [showAlpha, setShowAlpha] = useState(false)
   const showAlphaRef = useRef(false)
   const [showGrid, setShowGrid] = useState(false)
-
   const [isPanning, setIsPanning] = useState(false)
   const panStartRef = useRef(null)
 
@@ -151,6 +149,7 @@ export default function Viewport() {
       if (data.type === 'asset') {
         const asset = assets.find(a => a.id === data.assetId);
         if (asset) {
+          commitHistory();
           const rect = containerRef.current.getBoundingClientRect();
           const dropX = e.clientX - rect.left;
           const dropY = e.clientY - rect.top;
@@ -213,14 +212,11 @@ export default function Viewport() {
       if (!currentComp) return
 
       const ctx = canvas.getContext('2d')
-
-      // NEW: Support for Alpha Channel Rendering
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       if (!showAlphaRef.current) {
         ctx.fillStyle = currentComp.bgColor || '#000000'
         ctx.fillRect(0, 0, canvas.width, canvas.height)
       }
-
       renderDepth = 0
 
       const drawComposition = (compId, timeOffset) => {
@@ -229,7 +225,6 @@ export default function Viewport() {
         if (!comp || comp.type !== 'composition') return
 
         const tracks = comp.tracks || []
-        // Render from bottom layer up
         for (let i = tracks.length - 1; i >= 0; i--) {
           const track = tracks[i]
           if (track.visible === false) continue
@@ -276,19 +271,15 @@ export default function Viewport() {
           }
 
           ctx.save();
-
-          // Apply Blend Mode globally to the track context
           const blendMode = track.blendMode || 'source-over';
           ctx.globalCompositeOperation = blendMode;
 
-          // Process DYNAMIC Motion Blur Based on Comp Settings
           let renderedWithBlur = false;
           if (currentComp.motionBlurEnabled && track.motionBlur) {
             const shutterAngle = currentComp.shutterAngle ?? 180;
             const shutterSamples = currentComp.shutterSamples ?? 8;
             const blurDuration = (shutterAngle / 360) * (1 / (currentComp.fps || 30));
 
-            // Determine if moving by looking back in time slightly
             const timeA = Math.max(0, timeOffset - blurDuration / 2);
             const timeB = timeOffset + blurDuration / 2;
             const transA = getInterpolatedTransform(track.transform, timeA);
@@ -302,9 +293,8 @@ export default function Viewport() {
 
             if (isMoving) {
               renderedWithBlur = true;
-              // Draw multiple faded samples to build the blur
               for (let s = 1; s <= shutterSamples; s++) {
-                const phaseOffset = (s / shutterSamples) - 0.5; // Centers the blur around the playhead
+                const phaseOffset = (s / shutterSamples) - 0.5;
                 const blurTime = Math.max(0, timeOffset + phaseOffset * blurDuration);
 
                 const bTrans = getInterpolatedTransform(track.transform, blurTime);
@@ -330,13 +320,11 @@ export default function Viewport() {
                     ctx.drawImage(mediaEl, -w / 2, -h / 2, w, h);
                   }
                 } catch (e) { }
-
                 ctx.restore();
               }
             }
           }
 
-          // Render the Primary Frame (only if no blur occurred)
           if (!renderedWithBlur) {
             const x = transform.position?.[0] ?? comp.width / 2;
             const y = transform.position?.[1] ?? comp.height / 2;
@@ -377,7 +365,7 @@ export default function Viewport() {
               }
             }
           }
-          ctx.restore(); // Restore master track context (Blend Mode)
+          ctx.restore();
         }
       }
 
@@ -415,6 +403,8 @@ export default function Viewport() {
     e.stopPropagation()
     e.preventDefault()
     if (!gizmoTrack) return
+
+    commitHistory();
     const startX = e.clientX
     const startY = e.clientY
     const startTransform = getInterpolatedTransform(gizmoTrack.transform, currentTime)
@@ -432,8 +422,20 @@ export default function Viewport() {
     const initialDist = Math.hypot(startX - screenCX, startY - screenCY)
 
     const onMove = (evt) => {
-      const dx = (evt.clientX - startX) / viewZoom
-      const dy = (evt.clientY - startY) / viewZoom
+      let rawDx = evt.clientX - startX;
+      let rawDy = evt.clientY - startY;
+
+      // ORTHOGONAL SNAPPING: Shift key logic for locking movement axis
+      if (evt.shiftKey && mode === 'move') {
+        if (Math.abs(rawDx) > Math.abs(rawDy)) {
+          rawDy = 0;
+        } else {
+          rawDx = 0;
+        }
+      }
+
+      const dx = rawDx / viewZoom;
+      const dy = rawDy / viewZoom;
 
       updateActiveComposition(comp => ({
         ...comp,
@@ -498,7 +500,7 @@ export default function Viewport() {
 
     document.addEventListener('mousemove', onMove)
     document.addEventListener('mouseup', onUp)
-  }, [gizmoTrack, currentTime, compW, compH, viewZoom, viewPan, updateActiveComposition])
+  }, [gizmoTrack, currentTime, compW, compH, viewZoom, viewPan, updateActiveComposition, commitHistory])
 
   const zoomPct = Math.round(viewZoom * 100)
 
@@ -519,7 +521,6 @@ export default function Viewport() {
 
         <div className="w-px h-4 bg-ae-border mx-1" />
 
-        {/* NEW: Alpha Channel & Grid Overlay Buttons */}
         <button
           onClick={() => setShowGizmo(g => !g)}
           className={`text-[10px] px-2 py-0.5 border rounded transition-colors ${showGizmo ? 'border-ae-accent text-ae-accent bg-ae-accent/10' : 'border-ae-border text-ae-muted hover:text-white hover:bg-ae-hover'}`}
@@ -588,7 +589,6 @@ export default function Viewport() {
               height: compH,
             }}
           >
-            {/* Checkerboard background (Always renders under the canvas) */}
             <div
               className="absolute inset-0 opacity-40"
               style={{ backgroundImage: 'linear-gradient(45deg,#333 25%,transparent 25%),linear-gradient(-45deg,#333 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#333 75%),linear-gradient(-45deg,transparent 75%,#333 75%)', backgroundSize: '20px 20px', backgroundPosition: '0 0,0 10px,10px -10px,-10px 0' }}
@@ -603,7 +603,6 @@ export default function Viewport() {
             />
             <div className="absolute inset-0 border border-white/20 pointer-events-none" />
 
-            {/* NEW: Action Safe, Title Safe, and Proportional Grid Overlay */}
             {showGrid && (
               <div className="absolute inset-0 pointer-events-none" style={{
                 backgroundImage: 'linear-gradient(to right, rgba(255,255,255,0.05) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.05) 1px, transparent 1px)',
