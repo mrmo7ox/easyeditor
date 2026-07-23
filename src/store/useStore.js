@@ -1,233 +1,417 @@
 import { create } from 'zustand'
+import { saveProjectToLocal } from './storage';
+
+const generateId = () => Math.random().toString(36).slice(2, 6);
+const getRandomLightHex = () => {
+    const r = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0');
+    const g = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0');
+    const b = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0');
+    return `#${r}${g}${b}`;
+};
 
 const useStore = create((set, get) => ({
-  assets: [],
-  openCompositions: [],
-  activeCompositionId: null,
-  selectedAsset: null,
-  selectedClip: null,
-  selectedTrack: null,
-  currentTime: 0,
-  workArea: [0, 10], // [start, end] in seconds
-  zoom: 100, // Pixels per second
-  isPlaying: false,
-  drag: null,
-  statusMessage: 'Ready',
-  showImportModal: false,
-  showCompModal: false,
-  lastTimeUpdate: 0,
-  selectedKeyframes: [],
-  contextMenu: null,
-  showShortcutsModal: false,
-  shortcuts: { playPause: 'Space', nextKeyframe: 'KeyK', prevKeyframe: 'KeyJ', easyEase: 'F9', deleteKeyframes: 'Delete', revealPosition: 'KeyP', revealScale: 'KeyS', revealRotation: 'KeyR', revealOpacity: 'KeyT', revealAnimated: 'KeyU' },
-  expandedGraphProps: [], // Array of "trackId-propKey"
+    projectId: null,
+    projectName: 'Untitled Project',
+    assets: [],
+    openCompositions: [],
+    activeCompositionId: null,
+    editingCompId: null, // NEW: Tracks which comp is being edited
+    selectedAsset: null,
+    selectedClip: null,
+    selectedTrack: null,
+    currentTime: 0,
+    workArea: [0, 10],
+    zoom: 100,
+    isPlaying: false,
+    drag: null,
+    statusMessage: 'Ready',
+    showImportModal: false,
+    showCompModal: false,
+    lastTimeUpdate: 0,
+    selectedKeyframes: [],
+    contextMenu: null,
+    showShortcutsModal: false,
+    shortcuts: { playPause: 'Space', nextKeyframe: 'KeyK', prevKeyframe: 'KeyJ', easyEase: 'F9', deleteKeyframes: 'Delete', revealPosition: 'KeyP', revealScale: 'KeyS', revealRotation: 'KeyR', revealOpacity: 'KeyT', revealAnimated: 'KeyU' },
+    expandedGraphProps: [],
 
-  // Actions
-  setStatusMessage: (msg) => set({ statusMessage: msg }),
-  setAssets: (assets) => set({ assets }),
-  addAsset: (asset) => set((state) => ({ assets: [...state.assets, asset] })),
-  removeAsset: (id) => set((state) => ({
-      assets: state.assets.filter(a => a.id !== id),
-      activeCompositionId: state.activeCompositionId === id ? null : state.activeCompositionId,
-      selectedAsset: state.selectedAsset === id ? null : state.selectedAsset,
-      openCompositions: state.openCompositions.filter(c => c !== id)
-  })),
-  setSelectedKeyframes: (kfs) => set({ selectedKeyframes: kfs }),
-  setShowGraphEditor: (show) => set({ showGraphEditor: show }),
-  setActiveCompositionId: (id) => set((state) => ({ 
-      activeCompositionId: id,
-      openCompositions: state.openCompositions.includes(id) ? state.openCompositions : [...state.openCompositions, id]
-  })),
-  closeComposition: (id) => set((state) => {
-      const newOpen = state.openCompositions.filter(c => c !== id);
-      return {
-          openCompositions: newOpen,
-          activeCompositionId: state.activeCompositionId === id 
-              ? (newOpen.length > 0 ? newOpen[newOpen.length - 1] : null) 
-              : state.activeCompositionId
-      }
-  }),
-  setSelectedAsset: (id) => set({ selectedAsset: id }),
-  setSelectedClip: (id) => set({ selectedClip: id }),
-  setSelectedTrack: (id) => set({ selectedTrack: id }),
-  setCurrentTime: (time) => set({ currentTime: time }),
-  setZoom: (zoom) => set({ zoom }),
-  setIsPlaying: (isPlaying) => set({ isPlaying, lastTimeUpdate: performance.now() }),
-  tickTime: () => set((state) => {
-      if (!state.isPlaying) return state;
-      const now = performance.now();
-      const delta = (now - state.lastTimeUpdate) / 1000;
-      let newTime = state.currentTime + delta;
-      
-      const activeComp = get().getActiveComposition();
-      if (activeComp && newTime >= activeComp.duration) {
-          newTime = 0; // loop or stop
-      }
-      return { currentTime: newTime, lastTimeUpdate: now };
-  }),
-  setDrag: (drag) => set({ drag }),
-  setContextMenu: (menu) => set({ contextMenu: menu }),
-  setShowImportModal: (show) => set({ showImportModal: show }),
-  setWorkArea: (start, end) => set({ workArea: [start, end] }),
-  setShowCompModal: (show) => set({ showCompModal: show }),
-  setShowShortcutsModal: (show) => set({ showShortcutsModal: show }),
-  updateShortcut: (action, code) => set(state => ({ shortcuts: { ...state.shortcuts, [action]: code } })),
-  toggleGraphProp: (trackId, propKey, idx = null) => set(state => {
-      const id = `${trackId}-${propKey}-${idx}`;
-      if (state.expandedGraphProps.includes(id)) {
-          return { expandedGraphProps: state.expandedGraphProps.filter(x => x !== id) };
-      } else {
-          return { expandedGraphProps: [...state.expandedGraphProps, id] };
-      }
-  }),
+    setStatusMessage: (msg) => set({ statusMessage: msg }),
+    setAssets: (assets) => set({ assets }),
+    addAsset: (asset) => set((state) => ({ assets: [...state.assets, asset] })),
 
-  jumpToNextKeyframe: () => {
-    const { activeCompositionId, assets, currentTime, setCurrentTime } = get();
-    if (!activeCompositionId) return;
-    const comp = assets.find(a => a.id === activeCompositionId);
-    if (!comp) return;
+    // NEW: Update an existing asset (used for composition editing)
+    updateAsset: (id, updates) => set(state => ({
+        assets: state.assets.map(a => a.id === id ? { ...a, ...updates } : a)
+    })),
 
-    let nextTime = Infinity;
-    comp.tracks?.forEach(track => {
-        if (!track.transform) return;
-        Object.values(track.transform).forEach(prop => {
-            if (prop && prop.keyframes) {
-                prop.keyframes.forEach(kf => {
-                    if (kf.time > currentTime + 0.01 && kf.time < nextTime) {
-                        nextTime = kf.time;
+    removeAsset: (id) => set((state) => {
+        const asset = state.assets.find(a => a.id === id);
+        if (asset && asset.url && asset.url.startsWith('blob:')) {
+            try { URL.revokeObjectURL(asset.url); } catch (e) { }
+        }
+        return {
+            assets: state.assets.filter(a => a.id !== id),
+            activeCompositionId: state.activeCompositionId === id ? null : state.activeCompositionId,
+            selectedAsset: state.selectedAsset === id ? null : state.selectedAsset,
+            openCompositions: state.openCompositions.filter(c => c !== id)
+        };
+    }),
+
+    setEditingCompId: (id) => set({ editingCompId: id, showCompModal: !!id }),
+    setSelectedKeyframes: (kfs) => set({ selectedKeyframes: kfs }),
+    setShowGraphEditor: (show) => set({ showGraphEditor: show }),
+    setActiveCompositionId: (id) => set((state) => ({
+        activeCompositionId: id,
+        openCompositions: state.openCompositions.includes(id) ? state.openCompositions : [...state.openCompositions, id]
+    })),
+    closeComposition: (id) => set((state) => {
+        const newOpen = state.openCompositions.filter(c => c !== id);
+        return {
+            openCompositions: newOpen,
+            activeCompositionId: state.activeCompositionId === id
+                ? (newOpen.length > 0 ? newOpen[newOpen.length - 1] : null)
+                : state.activeCompositionId
+        }
+    }),
+    setSelectedAsset: (id) => set({ selectedAsset: id }),
+    setSelectedClip: (id) => set({ selectedClip: id }),
+    setSelectedTrack: (id) => set({ selectedTrack: id }),
+    setCurrentTime: (time) => set({ currentTime: time }),
+    setZoom: (zoom) => set({ zoom }),
+    setIsPlaying: (isPlaying) => set({ isPlaying, lastTimeUpdate: performance.now() }),
+    tickTime: () => set((state) => {
+        if (!state.isPlaying) return state;
+        const now = performance.now();
+        const delta = (now - state.lastTimeUpdate) / 1000;
+        let newTime = state.currentTime + delta;
+
+        const activeComp = get().getActiveComposition();
+        const workEnd = state.workArea[1];
+        const workStart = state.workArea[0];
+
+        if (newTime >= workEnd) { newTime = workStart; }
+        if (activeComp && newTime >= activeComp.duration) { newTime = workStart; }
+
+        return { currentTime: newTime, lastTimeUpdate: now };
+    }),
+    setDrag: (drag) => set({ drag }),
+    setContextMenu: (menu) => set({ contextMenu: menu }),
+    setShowImportModal: (show) => set({ showImportModal: show }),
+    setWorkArea: (start, end) => set({ workArea: [start, end] }),
+
+    setShowCompModal: (show) => set(state => {
+        if (!show) return { showCompModal: false, editingCompId: null };
+        return { showCompModal: true };
+    }),
+
+    setShowShortcutsModal: (show) => set({ showShortcutsModal: show }),
+    updateShortcut: (action, code) => set(state => ({ shortcuts: { ...state.shortcuts, [action]: code } })),
+    toggleGraphProp: (trackId, propKey, idx = null) => set(state => {
+        const id = `${trackId}-${propKey}-${idx}`;
+        if (state.expandedGraphProps.includes(id)) {
+            return { expandedGraphProps: state.expandedGraphProps.filter(x => x !== id) };
+        } else {
+            return { expandedGraphProps: [...state.expandedGraphProps, id] };
+        }
+    }),
+
+    reorderTrack: (dragIndex, hoverIndex) => set(state => {
+        if (!state.activeCompositionId) return state;
+        const comp = state.assets.find(a => a.id === state.activeCompositionId);
+        if (!comp) return state;
+        const tracks = [...(comp.tracks || [])];
+        const [dragged] = tracks.splice(dragIndex, 1);
+        tracks.splice(hoverIndex, 0, dragged);
+        return { assets: state.assets.map(a => a.id === comp.id ? { ...a, tracks } : a) };
+    }),
+
+    moveClip: (oldTrackId, clipId, newTrackId, newStart) => set(state => {
+        if (!state.activeCompositionId || oldTrackId === newTrackId) return state;
+        const comp = state.assets.find(a => a.id === state.activeCompositionId);
+        if (!comp) return state;
+
+        const newTracks = JSON.parse(JSON.stringify(comp.tracks));
+        const oldTrack = newTracks.find(t => t.id === oldTrackId);
+        const newTrack = newTracks.find(t => t.id === newTrackId);
+
+        if (!oldTrack || !newTrack) return state;
+
+        const clipIndex = oldTrack.clips.findIndex(c => c.id === clipId);
+        if (clipIndex === -1) return state;
+
+        const [clip] = oldTrack.clips.splice(clipIndex, 1);
+        clip.start = newStart;
+        newTrack.clips.push(clip);
+
+        const finalTracks = newTracks.filter(t => t.clips.length > 0);
+        return { assets: state.assets.map(a => a.id === comp.id ? { ...a, tracks: finalTracks } : a) };
+    }),
+
+    moveClipToNewTrack: (oldTrackId, clipId, newStart) => set(state => {
+        if (!state.activeCompositionId) return state;
+        const comp = state.assets.find(a => a.id === state.activeCompositionId);
+        if (!comp) return state;
+
+        const newTracks = JSON.parse(JSON.stringify(comp.tracks));
+        const oldTrack = newTracks.find(t => t.id === oldTrackId);
+        if (!oldTrack) return state;
+
+        const clipIndex = oldTrack.clips.findIndex(c => c.id === clipId);
+        if (clipIndex === -1) return state;
+
+        const [clip] = oldTrack.clips.splice(clipIndex, 1);
+        clip.start = newStart;
+
+        const newTrack = {
+            id: 't' + Date.now(),
+            name: oldTrack.name + ' (Moved)',
+            type: oldTrack.type,
+            color: getRandomLightHex(),
+            visible: true,
+            locked: false,
+            expanded: false,
+            motionBlur: oldTrack.motionBlur || false,
+            blendMode: oldTrack.blendMode || 'source-over',
+            transform: JSON.parse(JSON.stringify(oldTrack.transform)),
+            clips: [clip]
+        };
+
+        newTracks.push(newTrack);
+        const finalTracks = newTracks.filter(t => t.clips.length > 0);
+
+        return {
+            assets: state.assets.map(a => a.id === comp.id ? { ...a, tracks: finalTracks } : a),
+            selectedTrack: newTrack.id,
+            selectedClip: { trackId: newTrack.id, clipId: clip.id }
+        };
+    }),
+
+    jumpToNextKeyframe: () => {
+        const { activeCompositionId, assets, currentTime, setCurrentTime } = get();
+        if (!activeCompositionId) return;
+        const comp = assets.find(a => a.id === activeCompositionId);
+        if (!comp) return;
+        let nextTime = Infinity;
+        comp.tracks?.forEach(track => {
+            if (!track.transform) return;
+            Object.values(track.transform).forEach(prop => {
+                if (prop && prop.keyframes) {
+                    prop.keyframes.forEach(kf => {
+                        if (kf.time > currentTime + 0.01 && kf.time < nextTime) nextTime = kf.time;
+                    });
+                }
+            });
+        });
+        if (nextTime !== Infinity) setCurrentTime(nextTime);
+    },
+    jumpToPrevKeyframe: () => {
+        const { activeCompositionId, assets, currentTime, setCurrentTime } = get();
+        if (!activeCompositionId) return;
+        const comp = assets.find(a => a.id === activeCompositionId);
+        if (!comp) return;
+        let prevTime = -Infinity;
+        comp.tracks?.forEach(track => {
+            if (!track.transform) return;
+            Object.values(track.transform).forEach(prop => {
+                if (prop && prop.keyframes) {
+                    prop.keyframes.forEach(kf => {
+                        if (kf.time < currentTime - 0.01 && kf.time > prevTime) prevTime = kf.time;
+                    });
+                }
+            });
+        });
+        if (prevTime !== -Infinity) setCurrentTime(prevTime);
+    },
+    setKeyframeEasing: (easingType) => {
+        const { selectedKeyframes, updateActiveComposition } = get();
+        updateActiveComposition(comp => ({
+            ...comp,
+            tracks: comp.tracks.map(t => {
+                let trackUpdated = false;
+                const newTransform = { ...t.transform };
+                Object.keys(newTransform).forEach(propKey => {
+                    if (newTransform[propKey] && newTransform[propKey].keyframes) {
+                        const newKeyframes = newTransform[propKey].keyframes.map(k => {
+                            if (selectedKeyframes.some(sk => sk.trackId === t.id && sk.propKey === propKey && sk.keyframeId === k.id)) {
+                                trackUpdated = true;
+                                let newEasing = easingType;
+                                if (k.easing === 'bezier' && easingType === 'bezier') newEasing = 'linear';
+                                const newKf = { ...k, easing: newEasing };
+
+                                if (newEasing === 'bezier') {
+                                    newKf.handleOut = { x: 0.33, y: 0 };
+                                    newKf.handleIn = { x: -0.33, y: 0 };
+                                } else {
+                                    delete newKf.handleOut;
+                                    delete newKf.handleIn;
+                                }
+                                return newKf;
+                            }
+                            return k;
+                        });
+                        newTransform[propKey] = { ...newTransform[propKey], keyframes: newKeyframes };
                     }
                 });
-            }
-        });
-    });
-
-    if (nextTime !== Infinity) setCurrentTime(nextTime);
-  },
-  
-  jumpToPrevKeyframe: () => {
-    const { activeCompositionId, assets, currentTime, setCurrentTime } = get();
-    if (!activeCompositionId) return;
-    const comp = assets.find(a => a.id === activeCompositionId);
-    if (!comp) return;
-
-    let prevTime = -Infinity;
-    comp.tracks?.forEach(track => {
-        if (!track.transform) return;
-        Object.values(track.transform).forEach(prop => {
-            if (prop && prop.keyframes) {
-                prop.keyframes.forEach(kf => {
-                    if (kf.time < currentTime - 0.01 && kf.time > prevTime) {
-                        prevTime = kf.time;
+                return trackUpdated ? { ...t, transform: newTransform } : t;
+            })
+        }));
+    },
+    deleteSelectedKeyframes: () => {
+        const { selectedKeyframes, updateActiveComposition } = get();
+        if (selectedKeyframes.length === 0) return;
+        updateActiveComposition(comp => ({
+            ...comp,
+            tracks: comp.tracks.map(t => {
+                let trackUpdated = false;
+                const newTransform = { ...t.transform };
+                Object.keys(newTransform).forEach(propKey => {
+                    if (newTransform[propKey] && newTransform[propKey].keyframes) {
+                        const initialLength = newTransform[propKey].keyframes.length;
+                        const newKeyframes = newTransform[propKey].keyframes.filter(k =>
+                            !selectedKeyframes.some(sk => sk.trackId === t.id && sk.propKey === propKey && sk.keyframeId === k.id)
+                        );
+                        if (newKeyframes.length !== initialLength) {
+                            trackUpdated = true;
+                            newTransform[propKey] = { ...newTransform[propKey], keyframes: newKeyframes };
+                        }
                     }
                 });
+                return trackUpdated ? { ...t, transform: newTransform } : t;
+            })
+        }));
+        set({ selectedKeyframes: [] });
+    },
+    deleteSelection: () => {
+        const { selectedKeyframes, selectedTrack, selectedClip, selectedAsset, deleteSelectedKeyframes, removeAsset, updateActiveComposition } = get();
+
+        if (selectedKeyframes.length > 0) { deleteSelectedKeyframes(); return; }
+
+        if (selectedClip) {
+            updateActiveComposition(comp => {
+                const newTracks = comp.tracks.map(t => ({
+                    ...t,
+                    clips: t.clips.filter(c => c.id !== selectedClip.clipId)
+                })).filter(t => t.clips.length > 0);
+                return { ...comp, tracks: newTracks };
+            });
+            set({ selectedClip: null });
+            return;
+        }
+
+        if (selectedTrack) {
+            updateActiveComposition(comp => ({ ...comp, tracks: comp.tracks.filter(t => t.id !== selectedTrack) }));
+            set({ selectedTrack: null }); return;
+        }
+
+        if (selectedAsset) { removeAsset(selectedAsset); set({ selectedAsset: null }); return; }
+    },
+    centerTrack: (trackId) => {
+        const { updateActiveComposition, getActiveComposition } = get();
+        const comp = getActiveComposition();
+        if (!comp) return;
+        updateActiveComposition(c => ({
+            ...c,
+            tracks: c.tracks.map(t => {
+                if (t.id === trackId) {
+                    return { ...t, transform: { ...t.transform, position: { ...t.transform.position, value: [comp.width / 2 || 960, comp.height / 2 || 540] } } };
+                }
+                return t;
+            })
+        }));
+    },
+    splitTrack: (trackId) => {
+        const { currentTime, updateActiveComposition } = get();
+        updateActiveComposition(comp => {
+            const trackIndex = comp.tracks.findIndex(t => t.id === trackId);
+            if (trackIndex === -1) return comp;
+
+            const track = comp.tracks[trackIndex];
+            const newTrack = JSON.parse(JSON.stringify(track));
+            newTrack.id = 't' + generateId();
+            newTrack.name = track.name + ' (Split)';
+            newTrack.color = getRandomLightHex();
+
+            if (track.clips && track.clips.length > 0) {
+                const clip = track.clips[0];
+                const clipEnd = clip.start + clip.duration;
+                if (currentTime > clip.start && currentTime < clipEnd) {
+                    const newDuration = currentTime - clip.start;
+                    newTrack.clips[0].id = 'c' + generateId();
+                    newTrack.clips[0].start = currentTime;
+                    newTrack.clips[0].duration = clipEnd - currentTime;
+
+                    const newTracks = [...comp.tracks];
+                    newTracks[trackIndex] = { ...track, clips: [{ ...clip, duration: newDuration }] };
+                    newTracks.splice(trackIndex, 0, newTrack);
+                    return { ...comp, tracks: newTracks };
+                }
             }
+            return comp;
         });
-    });
+    },
+    revealTrackProperty: (propKey) => {
+        const { selectedClip, selectedTrack, updateActiveComposition } = get();
+        const targetTrackId = selectedTrack || selectedClip?.trackId;
+        if (!targetTrackId) return;
+        updateActiveComposition(comp => ({
+            ...comp,
+            tracks: comp.tracks.map(t => {
+                if (t.id === targetTrackId) {
+                    let newVisible = [];
+                    if (propKey === 'animated') {
+                        newVisible = Object.keys(t.transform).filter(k => t.transform[k]?.keyframes?.length > 0);
+                        if (newVisible.length === 0) return t;
+                    } else {
+                        if (t.expanded && t.visibleProps && t.visibleProps.length === 1 && t.visibleProps[0] === propKey) {
+                            return { ...t, expanded: false, visibleProps: [] };
+                        }
+                        newVisible = [propKey];
+                    }
+                    return { ...t, expanded: true, visibleProps: newVisible };
+                }
+                return t;
+            })
+        }));
+    },
+    getActiveComposition: () => {
+        const { activeCompositionId, assets } = get();
+        if (!activeCompositionId) return null;
+        return assets.find(a => a.id === activeCompositionId) || null;
+    },
+    updateActiveComposition: (updater) => set((state) => {
+        if (!state.activeCompositionId) return state;
+        const newAssets = state.assets.map(a => a.id === state.activeCompositionId ? updater(a) : a);
+        return { assets: newAssets };
+    }),
+    setProjectDetails: (id, name) => set({ projectId: id, projectName: name }),
+    loadProjectState: (projectData) => set({ projectId: projectData.id, projectName: projectData.name, ...projectData.data }),
+    resetProjectState: (id, name) => set({
+        projectId: id, projectName: name, assets: [], openCompositions: [],
+        activeCompositionId: null, editingCompId: null, selectedAsset: null, selectedClip: null, selectedTrack: null,
+        currentTime: 0, zoom: 100, selectedKeyframes: []
+    })
+}));
 
-    if (prevTime !== -Infinity) setCurrentTime(prevTime);
-  },
+let saveTimeout = null;
+useStore.subscribe((state, prevState) => {
+    if (!state.projectId) return;
+    if (
+        state.isPlaying !== prevState.isPlaying ||
+        state.currentTime !== prevState.currentTime ||
+        state.drag !== prevState.drag ||
+        state.statusMessage !== prevState.statusMessage ||
+        state.showImportModal !== prevState.showImportModal ||
+        state.showCompModal !== prevState.showCompModal ||
+        state.showShortcutsModal !== prevState.showShortcutsModal ||
+        state.lastTimeUpdate !== prevState.lastTimeUpdate ||
+        state.editingCompId !== prevState.editingCompId
+    ) return;
 
-  setKeyframeEasing: (easingType) => {
-      const { selectedKeyframes, updateActiveComposition } = get();
-      updateActiveComposition(comp => ({
-          ...comp,
-          tracks: comp.tracks.map(t => {
-              let trackUpdated = false;
-              const newTransform = { ...t.transform };
-              
-              Object.keys(newTransform).forEach(propKey => {
-                  if (newTransform[propKey] && newTransform[propKey].keyframes) {
-                      const newKeyframes = newTransform[propKey].keyframes.map(k => {
-                          if (selectedKeyframes.some(sk => sk.trackId === t.id && sk.propKey === propKey && sk.keyframeId === k.id)) {
-                              trackUpdated = true;
-                              const newKf = { ...k, easing: easingType };
-                              if (easingType === 'bezier') {
-                                  newKf.handleOut = newKf.handleOut || { x: 0.33, y: 0 };
-                                  newKf.handleIn = newKf.handleIn || { x: -0.33, y: 0 };
-                              }
-                              return newKf;
-                          }
-                          return k;
-                      });
-                      newTransform[propKey] = { ...newTransform[propKey], keyframes: newKeyframes };
-                  }
-              });
-              
-              return trackUpdated ? { ...t, transform: newTransform } : t;
-          })
-      }));
-  },
+    if (saveTimeout) clearTimeout(saveTimeout);
+    saveTimeout = setTimeout(() => {
+        const { assets, openCompositions, activeCompositionId, workArea, zoom } = state;
+        saveProjectToLocal(state.projectId, state.projectName, { assets, openCompositions, activeCompositionId, workArea, zoom })
+            .catch(err => console.error("Auto-save failed:", err));
+    }, 1000);
+});
 
-  deleteSelectedKeyframes: () => {
-      const { selectedKeyframes, updateActiveComposition } = get();
-      if (selectedKeyframes.length === 0) return;
-      
-      updateActiveComposition(comp => ({
-          ...comp,
-          tracks: comp.tracks.map(t => {
-              let trackUpdated = false;
-              const newTransform = { ...t.transform };
-              
-              Object.keys(newTransform).forEach(propKey => {
-                  if (newTransform[propKey] && newTransform[propKey].keyframes) {
-                      const initialLength = newTransform[propKey].keyframes.length;
-                      const newKeyframes = newTransform[propKey].keyframes.filter(k => 
-                          !selectedKeyframes.some(sk => sk.trackId === t.id && sk.propKey === propKey && sk.keyframeId === k.id)
-                      );
-                      
-                      if (newKeyframes.length !== initialLength) {
-                          trackUpdated = true;
-                          newTransform[propKey] = { ...newTransform[propKey], keyframes: newKeyframes };
-                      }
-                  }
-              });
-              
-              return trackUpdated ? { ...t, transform: newTransform } : t;
-          })
-      }));
-      set({ selectedKeyframes: [] });
-  },
-
-  revealTrackProperty: (propKey) => {
-      const { selectedClip, selectedTrack, updateActiveComposition } = get();
-      const targetTrackId = selectedTrack || selectedClip?.trackId;
-      if (!targetTrackId) return;
-
-      updateActiveComposition(comp => ({
-          ...comp,
-          tracks: comp.tracks.map(t => {
-              if (t.id === targetTrackId) {
-                  let newVisible = [];
-                  if (propKey === 'animated') {
-                      newVisible = Object.keys(t.transform).filter(k => t.transform[k]?.keyframes?.length > 0);
-                      if (newVisible.length === 0) return t; // Do nothing if no animated props
-                  } else {
-                      // Toggle logic: if already showing exactly this property, close it
-                      if (t.expanded && t.visibleProps && t.visibleProps.length === 1 && t.visibleProps[0] === propKey) {
-                          return { ...t, expanded: false, visibleProps: [] };
-                      }
-                      newVisible = [propKey];
-                  }
-                  return { ...t, expanded: true, visibleProps: newVisible };
-              }
-              return t;
-          })
-      }));
-  },
-
-  // Computed / Helper
-  getActiveComposition: () => {
-    const { activeCompositionId, assets } = get();
-    if (!activeCompositionId) return null;
-    return assets.find(a => a.id === activeCompositionId) || null;
-  },
-  updateActiveComposition: (updater) => set((state) => {
-    if (!state.activeCompositionId) return state;
-    const newAssets = state.assets.map(a => 
-        a.id === state.activeCompositionId ? updater(a) : a
-    );
-    return { assets: newAssets };
-  })
-}))
-
-export default useStore
+export default useStore;

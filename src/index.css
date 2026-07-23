@@ -2,22 +2,31 @@
 @tailwind components;
 @tailwind utilities;
 
-/* Custom Utilities that might have been in styles.css */
+/* Custom Utilities */
 @layer utilities {
     .resizer-x {
         width: 4px;
         cursor: col-resize;
         z-index: 50;
     }
-    
+
     .resizer-y {
         height: 4px;
         cursor: row-resize;
         z-index: 50;
     }
-    
+
     .asset-item.selected {
         background-color: theme('colors.ae.active');
+    }
+
+    /* Fixed filename to match your assets folder */
+    .cursor-rotate-custom {
+        cursor: url("./assets/rotate-cursor.png") 12 12, crosshair !important;
+    }
+
+    .cursor-scrub-custom {
+        cursor: url("data:image/svg+xml;charset=utf-8,%3Csvg width='24' height='24' viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Cg stroke='white' stroke-width='1.5' stroke-linejoin='round'%3E%3Crect x='11' y='6' width='2' height='12' fill='black'/%3E%3Crect x='6' y='11' width='12' height='2' fill='black'/%3E%3Cpolygon points='1,12 7,6 7,18' fill='black'/%3E%3Cpolygon points='23,12 17,6 17,18' fill='black'/%3E%3C/g%3E%3C/svg%3E") 12 12, ew-resize !important;
     }
 }
 
@@ -26,20 +35,24 @@
     width: 10px;
     height: 10px;
 }
+
 ::-webkit-scrollbar-track {
     background: transparent;
 }
+
 ::-webkit-scrollbar-thumb {
     background: rgba(255, 255, 255, 0.1);
     border-radius: 5px;
     border: 2px solid transparent;
     background-clip: padding-box;
 }
+
 ::-webkit-scrollbar-thumb:hover {
     background: rgba(255, 255, 255, 0.2);
     border: 2px solid transparent;
     background-clip: padding-box;
 }
+
 ::-webkit-scrollbar-corner {
     background: transparent;
 }

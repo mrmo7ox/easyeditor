@@ -5,7 +5,6 @@ export default function ScrubbableInput({ value, onChange, className = '', suffi
     const [tempValue, setTempValue] = useState(value);
     const inputRef = useRef(null);
 
-    // Sync external value when not editing
     useEffect(() => {
         if (!isEditing) setTempValue(value);
     }, [value, isEditing]);
@@ -13,24 +12,24 @@ export default function ScrubbableInput({ value, onChange, className = '', suffi
     const handleMouseDown = (e) => {
         if (isEditing) return;
         e.preventDefault();
-        
+
         const startX = e.clientX;
         const startValue = Number(value) || 0;
-        // Shift key multiplies drag speed by 10
-        const multiplier = e.shiftKey ? 10 : 1;
+        const multiplier = e.shiftKey ? 2 : 0.2;
+
+        // Force body cursor while dragging
+        document.body.classList.add('cursor-scrub-custom');
 
         const onMouseMove = (evt) => {
             const deltaX = evt.clientX - startX;
-            // 1 pixel = 1 unit of change
             let newValue = startValue + (deltaX * multiplier);
-            
-            // Round to 1 decimal place to avoid float precision issues
             newValue = Math.round(newValue * 10) / 10;
-            
+
             onChange(newValue);
         };
 
         const onMouseUp = () => {
+            document.body.classList.remove('cursor-scrub-custom');
             document.removeEventListener('mousemove', onMouseMove);
             document.removeEventListener('mouseup', onMouseUp);
         };
@@ -79,8 +78,8 @@ export default function ScrubbableInput({ value, onChange, className = '', suffi
     }
 
     return (
-        <span 
-            className={`cursor-ew-resize hover:text-white transition-colors select-none ${className}`}
+        <span
+            className={`cursor-scrub-custom hover:text-white transition-colors select-none ${className}`}
             onMouseDown={handleMouseDown}
             onDoubleClick={handleDoubleClick}
         >

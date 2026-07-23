@@ -1,219 +1,639 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useState, useCallback } from 'react'
 import useStore from '../store/useStore'
 import { getInterpolatedTransform } from '../utils/interpolation'
+
+const HANDLE_SIZE = 8
 
 export default function Viewport() {
   const activeCompositionId = useStore(state => state.activeCompositionId)
   const activeComp = useStore(state => state.assets.find(a => a.id === activeCompositionId))
+  const assets = useStore(state => state.assets)
   const setIsPlaying = useStore(state => state.setIsPlaying)
   const isPlaying = useStore(state => state.isPlaying)
   const setShowCompModal = useStore(state => state.setShowCompModal)
-  
+  const selectedTrack = useStore(state => state.selectedTrack)
+  const currentTime = useStore(state => state.currentTime)
+  const updateActiveComposition = useStore(state => state.updateActiveComposition)
+
   const canvasRef = useRef(null)
+  const containerRef = useRef(null)
   const mediaElementsRef = useRef(new Map())
 
-  useEffect(() => {
-    if (!activeComp || !canvasRef.current) return;
+  const [viewZoom, setViewZoom] = useState(1)
+  const [viewPan, setViewPan] = useState({ x: 0, y: 0 })
+  const [showGizmo, setShowGizmo] = useState(true)
+  const [isPanning, setIsPanning] = useState(false)
+  const panStartRef = useRef(null)
 
-    let animationFrameId;
-    let renderDepth = 0;
+  const fitToScreen = useCallback(() => {
+    if (!containerRef.current || !activeComp) return
+    const { clientWidth: cw, clientHeight: ch } = containerRef.current
+    if (cw < 100 || ch < 100) return
+    const compW = activeComp.width || 1920
+    const compH = activeComp.height || 1080
+    const fitZoom = Math.max(0.05, Math.min((cw - 32) / compW, (ch - 32) / compH))
+    if (fitZoom > 0) {
+      setViewZoom(fitZoom)
+      setViewPan({ x: 0, y: 0 })
+    }
+  }, [activeComp])
+
+  useEffect(() => {
+    fitToScreen()
+    if (!containerRef.current) return
+    const ro = new ResizeObserver(() => fitToScreen())
+    ro.observe(containerRef.current)
+    return () => ro.disconnect()
+  }, [activeComp?.id, fitToScreen])
+
+  const handleWheel = useCallback((e) => {
+    e.preventDefault()
+    const delta = e.deltaY < 0 ? 1.1 : 0.9
+    setViewZoom(z => Math.max(0.05, Math.min(8, z * delta)))
+  }, [])
+
+  const handleCanvasClick = useCallback((e) => {
+    if (!activeComp || !containerRef.current) return;
+
+    const rect = containerRef.current.getBoundingClientRect();
+    const clickX = e.clientX - rect.left;
+    const clickY = e.clientY - rect.top;
+
+    const compW = activeComp.width || 1920;
+    const compH = activeComp.height || 1080;
+
+    const cx = (clickX - (rect.width / 2 + viewPan.x)) / viewZoom + compW / 2;
+    const cy = (clickY - (rect.height / 2 + viewPan.y)) / viewZoom + compH / 2;
+
+    let clickedTrackId = null;
+    let clickedClipId = null;
+
+    for (let i = 0; i < activeComp.tracks.length; i++) {
+      const track = activeComp.tracks[i];
+      if (track.visible === false || track.locked) continue;
+
+      const clip = track.clips?.find(c => currentTime >= c.start && currentTime < c.start + c.duration);
+      if (!clip) continue;
+
+      const asset = assets.find(a => a.id === clip.assetId);
+      if (!asset) continue;
+
+      const transform = getInterpolatedTransform(track.transform, currentTime);
+      const x = transform.position?.[0] ?? compW / 2;
+      const y = transform.position?.[1] ?? compH / 2;
+      const scale = (transform.scale ?? 100) / 100;
+      const rotation = ((transform.rotation ?? 0) * Math.PI) / 180;
+
+      const dx = cx - x;
+      const dy = cy - y;
+      const cos = Math.cos(-rotation);
+      const sin = Math.sin(-rotation);
+      const localX = (dx * cos - dy * sin) / scale;
+      const localY = (dx * sin + dy * cos) / scale;
+
+      let w = asset.width || (asset.type === 'composition' ? 1920 : 400);
+      let h = asset.height || (asset.type === 'composition' ? 1080 : 300);
+
+      const mediaEl = mediaElementsRef.current.get(asset.id);
+      if (mediaEl) {
+        w = mediaEl.naturalWidth || mediaEl.videoWidth || w;
+        h = mediaEl.naturalHeight || mediaEl.videoHeight || h;
+      }
+
+      if (localX >= -w / 2 && localX <= w / 2 && localY >= -h / 2 && localY <= h / 2) {
+        clickedTrackId = track.id;
+        clickedClipId = clip.id;
+        break;
+      }
+    }
+
+    useStore.getState().setSelectedTrack(clickedTrackId);
+    if (clickedTrackId) {
+      useStore.getState().setSelectedClip({ trackId: clickedTrackId, clipId: clickedClipId });
+    } else {
+      useStore.getState().setSelectedClip(null);
+    }
+  }, [activeComp, currentTime, viewZoom, viewPan, assets]);
+
+  const handleMouseDown = useCallback((e) => {
+    if (e.button === 1 || e.button === 2) {
+      e.preventDefault()
+      setIsPanning(true)
+      panStartRef.current = { x: e.clientX - viewPan.x, y: e.clientY - viewPan.y }
+    } else if (e.button === 0) {
+      handleCanvasClick(e)
+    }
+  }, [viewPan, handleCanvasClick])
+
+  useEffect(() => {
+    if (!isPanning) return
+    const onMove = (e) => {
+      if (!panStartRef.current) return
+      setViewPan({ x: e.clientX - panStartRef.current.x, y: e.clientY - panStartRef.current.y })
+    }
+    const onUp = () => setIsPanning(false)
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+    return () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp) }
+  }, [isPanning])
+
+  const handleDrop = (e) => {
+    e.preventDefault();
+    if (!activeComp) return;
+    try {
+      const data = JSON.parse(e.dataTransfer.getData('application/json'));
+      if (data.type === 'asset') {
+        const asset = assets.find(a => a.id === data.assetId);
+        if (asset) {
+          const rect = containerRef.current.getBoundingClientRect();
+          const dropX = e.clientX - rect.left;
+          const dropY = e.clientY - rect.top;
+
+          const compW = activeComp.width || 1920;
+          const compH = activeComp.height || 1080;
+          const compX = (dropX - viewPan.x - rect.width / 2) / viewZoom + compW / 2;
+          const compY = (dropY - viewPan.y - rect.height / 2) / viewZoom + compH / 2;
+
+          let duration = asset.duration || 5;
+          if (asset.type === 'composition' && asset.workArea) duration = asset.workArea[1] - asset.workArea[0];
+          else if (asset.type === 'image') duration = 5;
+
+          const r = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0');
+          const g = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0');
+          const b = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0');
+
+          const newTrack = {
+            id: 't' + Date.now(),
+            name: asset.name,
+            type: asset.type,
+            color: `#${r}${g}${b}`,
+            visible: true,
+            locked: false,
+            expanded: false,
+            motionBlur: false,
+            blendMode: 'source-over',
+            transform: {
+              position: { value: [compX, compY], keyframes: [] },
+              scale: { value: 100, keyframes: [] },
+              rotation: { value: 0, keyframes: [] },
+              opacity: { value: 100, keyframes: [] }
+            },
+            clips: [{
+              id: 'c' + Date.now(),
+              assetId: asset.id,
+              start: currentTime,
+              duration: Math.max(0.1, duration),
+            }]
+          };
+          updateActiveComposition(comp => ({ ...comp, tracks: [newTrack, ...(comp.tracks || [])] }));
+        }
+      }
+    } catch (err) { }
+  };
+
+  useEffect(() => {
+    if (!activeComp || !canvasRef.current) return
+    let animationFrameId
+    let renderDepth = 0
 
     const render = () => {
-        const canvas = canvasRef.current;
-        if (!canvas) return;
-        
-        const state = useStore.getState();
-        const currentAssets = state.assets;
-        const currentComp = currentAssets.find(a => a.id === activeComp.id);
-        const currentTime = state.currentTime;
-        const isPlaying = state.isPlaying;
+      const canvas = canvasRef.current
+      if (!canvas) return
+      const state = useStore.getState()
+      const currentAssets = state.assets
+      const currentComp = currentAssets.find(a => a.id === activeComp.id)
+      const currentTime = state.currentTime
+      const isPlaying = state.isPlaying
+      if (!currentComp) return
 
-        if (!currentComp) return;
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = currentComp.bgColor || '#000000'
+      ctx.fillRect(0, 0, canvas.width, canvas.height)
+      renderDepth = 0
 
-        const ctx = canvas.getContext('2d');
-        ctx.fillStyle = currentComp.bgColor || '#000000';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      const drawComposition = (compId, timeOffset) => {
+        if (renderDepth > 10) return
+        const comp = currentAssets.find(a => a.id === compId)
+        if (!comp || comp.type !== 'composition') return
 
-        renderDepth = 0;
+        const tracks = comp.tracks || []
 
-        const drawComposition = (compId, timeOffset) => {
-            if (renderDepth > 10) {
-                console.warn("Max render depth exceeded. Cyclic composition detected?");
-                return;
+        // Render from bottom layer up
+        for (let i = tracks.length - 1; i >= 0; i--) {
+          const track = tracks[i]
+          if (track.visible === false) continue
+          const clip = track.clips?.find(c => timeOffset >= c.start && timeOffset < c.start + c.duration)
+          if (!clip) continue
+
+          const asset = currentAssets.find(a => a.id === clip.assetId)
+          const transform = getInterpolatedTransform(track.transform, timeOffset)
+          const opacity = (transform.opacity ?? 100) / 100
+
+          let mediaEl = null;
+          let w = track.width || 400;
+          let h = track.height || 300;
+          let isVideoReady = false;
+          let isImageReady = false;
+
+          if (asset) {
+            mediaEl = mediaElementsRef.current.get(asset.id)
+            if (!mediaEl) {
+              if (asset.type === 'video') {
+                mediaEl = document.createElement('video');
+                mediaEl.src = asset.url;
+                mediaEl.muted = true;
+                mediaEl.playsInline = true;
+                mediaEl.preload = "auto";
+                mediaEl.load();
+              }
+              else if (asset.type === 'image') { mediaEl = new Image(); mediaEl.src = asset.url; }
+              if (mediaEl) mediaElementsRef.current.set(asset.id, mediaEl)
             }
 
-            const comp = currentAssets.find(a => a.id === compId);
-            if (!comp || comp.type !== 'composition') return;
+            w = mediaEl?.naturalWidth || mediaEl?.videoWidth || asset.width || comp.width || 1920
+            h = mediaEl?.naturalHeight || mediaEl?.videoHeight || asset.height || comp.height || 1080
 
-            const tracks = comp.tracks || [];
-            for (let i = tracks.length - 1; i >= 0; i--) {
-                const track = tracks[i];
-                if (!track.visible) continue;
+            isVideoReady = asset.type === 'video' && mediaEl?.readyState >= 2;
+            isImageReady = asset.type === 'image' && mediaEl?.complete && mediaEl.naturalWidth > 0;
 
-                const clip = track.clips?.find(c => timeOffset >= c.start && timeOffset < c.start + c.duration);
-                if (!clip) continue;
+            if (mediaEl && asset.type === 'video') {
+              const targetTime = timeOffset - clip.start
+              if (Math.abs(mediaEl.currentTime - targetTime) > 0.1 || !isPlaying) mediaEl.currentTime = targetTime
+              if (isPlaying && mediaEl.paused) mediaEl.play().catch(() => { })
+              else if (!isPlaying && !mediaEl.paused) mediaEl.pause()
+            }
+          }
 
-                const asset = currentAssets.find(a => a.id === clip.assetId);
-                if (!asset) continue;
+          ctx.save();
 
-                const transform = getInterpolatedTransform(track.transform, timeOffset);
+          // Apply Blend Mode globally to the track context
+          const blendMode = track.blendMode || 'source-over';
+          ctx.globalCompositeOperation = blendMode;
+
+          // Process DYNAMIC Motion Blur Based on Comp Settings
+          let renderedWithBlur = false;
+          if (currentComp.motionBlurEnabled && track.motionBlur) {
+            const shutterAngle = currentComp.shutterAngle ?? 180;
+            const shutterSamples = currentComp.shutterSamples ?? 8;
+            const blurDuration = (shutterAngle / 360) * (1 / (currentComp.fps || 30));
+
+            // Check if the layer is actually moving so we don't accidentally blur static objects
+            const timeA = Math.max(0, timeOffset - blurDuration / 2);
+            const timeB = timeOffset + blurDuration / 2;
+            const transA = getInterpolatedTransform(track.transform, timeA);
+            const transB = getInterpolatedTransform(track.transform, timeB);
+
+            const isMoving =
+              Math.abs((transA.position?.[0] ?? 0) - (transB.position?.[0] ?? 0)) > 0.1 ||
+              Math.abs((transA.position?.[1] ?? 0) - (transB.position?.[1] ?? 0)) > 0.1 ||
+              Math.abs((transA.scale ?? 100) - (transB.scale ?? 100)) > 0.1 ||
+              Math.abs((transA.rotation ?? 0) - (transB.rotation ?? 0)) > 0.1;
+
+            if (isMoving) {
+              renderedWithBlur = true;
+              for (let s = 1; s <= shutterSamples; s++) {
+                const phaseOffset = (s / shutterSamples) - 0.5; // Centers the blur around the playhead
+                const blurTime = Math.max(0, timeOffset + phaseOffset * blurDuration);
+
+                const bTrans = getInterpolatedTransform(track.transform, blurTime);
+                const bx = bTrans.position?.[0] ?? comp.width / 2;
+                const by = bTrans.position?.[1] ?? comp.height / 2;
+                const bScale = (bTrans.scale ?? 100) / 100;
+                const bRot = ((bTrans.rotation ?? 0) * Math.PI) / 180;
 
                 ctx.save();
+                ctx.globalAlpha = opacity * (2.5 / shutterSamples);
+                ctx.translate(bx, by);
+                ctx.rotate(bRot);
+                ctx.scale(bScale, bScale);
 
-                const x = transform.position[0] ?? comp.width / 2;
-                const y = transform.position[1] ?? comp.height / 2;
-                const scale = (transform.scale ?? 100) / 100;
-                const rotation = ((transform.rotation ?? 0) * Math.PI) / 180;
-                const opacity = (transform.opacity ?? 100) / 100;
+                try {
+                  if (!asset) {
+                    ctx.fillStyle = track.color || '#2D8CFF';
+                    ctx.fillRect(-w / 2, -h / 2, w, h);
+                  } else if (asset.type === 'composition') {
+                    ctx.translate(-w / 2, -h / 2);
+                    drawComposition(asset.id, blurTime - clip.start);
+                  } else if (isVideoReady || isImageReady) {
+                    ctx.drawImage(mediaEl, -w / 2, -h / 2, w, h);
+                  }
+                } catch (e) { }
 
-                ctx.translate(x, y);
-                ctx.rotate(rotation);
-                ctx.scale(scale, scale);
-                ctx.globalAlpha *= opacity;
-
-                const w = asset.width || (asset.type === 'composition' ? 1920 : 0);
-                const h = asset.height || (asset.type === 'composition' ? 1080 : 0);
-
-                if (asset.type === 'composition') {
-                    ctx.translate(-w/2, -h/2);
-                    renderDepth++;
-                    drawComposition(asset.id, timeOffset - clip.start);
-                    renderDepth--;
-                } else {
-                    let mediaEl = mediaElementsRef.current.get(asset.id);
-                    if (!mediaEl) {
-                        if (asset.type === 'video') {
-                            mediaEl = document.createElement('video');
-                            mediaEl.src = asset.url;
-                            mediaEl.muted = true;
-                            mediaEl.playsInline = true;
-                            mediaEl.loop = false; // Add explicit loop/play handling later if needed
-                        } else if (asset.type === 'image') {
-                            mediaEl = new Image();
-                            mediaEl.src = asset.url;
-                        }
-                        if (mediaEl) {
-                            mediaElementsRef.current.set(asset.id, mediaEl);
-                        }
-                    }
-
-                    if (mediaEl) {
-                        if (asset.type === 'video') {
-                            const targetTime = timeOffset - clip.start;
-                            if (Math.abs(mediaEl.currentTime - targetTime) > 0.1 || !isPlaying) {
-                                mediaEl.currentTime = targetTime;
-                            }
-                            if (isPlaying && mediaEl.paused) mediaEl.play().catch(e => console.error(e));
-                            else if (!isPlaying && !mediaEl.paused) mediaEl.pause();
-                        }
-
-                        try {
-                            if (asset.type === 'video' && mediaEl.readyState >= 2) {
-                                ctx.drawImage(mediaEl, -w/2, -h/2, w, h);
-                            } else if (asset.type === 'image') {
-                                ctx.drawImage(mediaEl, -w/2, -h/2, w, h);
-                            }
-                        } catch (e) {
-                            // Ignored
-                        }
-                    }
-                }
                 ctx.restore();
+              }
             }
+          }
+
+          // Render the Primary Frame (only if no blur occurred, to prevent a sharp edge on top of the blur trail)
+          if (!renderedWithBlur) {
+            const x = transform.position?.[0] ?? comp.width / 2;
+            const y = transform.position?.[1] ?? comp.height / 2;
+            const scale = (transform.scale ?? 100) / 100;
+            const rotation = ((transform.rotation ?? 0) * Math.PI / 180);
+
+            ctx.globalAlpha = opacity;
+            ctx.translate(x, y);
+            ctx.rotate(rotation);
+            ctx.scale(scale, scale);
+
+            if (!asset) {
+              ctx.fillStyle = track.color || '#2D8CFF'
+              ctx.fillRect(-w / 2, -h / 2, w, h)
+            } else if (asset.type === 'composition') {
+              ctx.translate(-w / 2, -h / 2)
+              renderDepth++
+              drawComposition(asset.id, timeOffset - clip.start)
+              renderDepth--
+            } else {
+              let drawn = false;
+              try {
+                if (isVideoReady || isImageReady) {
+                  ctx.drawImage(mediaEl, -w / 2, -h / 2, w, h)
+                  drawn = true;
+                }
+              } catch (e) { drawn = false; }
+
+              if (!drawn) {
+                ctx.fillStyle = 'rgba(80, 80, 80, 0.8)';
+                ctx.fillRect(-w / 2, -h / 2, w, h);
+                ctx.strokeStyle = '#fff';
+                ctx.strokeRect(-w / 2, -h / 2, w, h);
+                ctx.fillStyle = '#fff';
+                ctx.font = '14px Arial';
+                ctx.textAlign = 'center';
+                ctx.fillText(asset.name + ' (Loading...)', 0, 0);
+              }
+            }
+          }
+          ctx.restore(); // Restore master track context (Blend Mode)
         }
+      }
 
-        drawComposition(currentComp.id, currentTime);
-        
-        animationFrameId = requestAnimationFrame(render);
-    };
+      drawComposition(currentComp.id, currentTime)
+      animationFrameId = requestAnimationFrame(render)
+    }
 
-    render();
+    render()
+    return () => { if (animationFrameId) cancelAnimationFrame(animationFrameId) }
+  }, [activeComp?.id])
 
-    return () => {
-        if (animationFrameId) {
-            cancelAnimationFrame(animationFrameId);
-        }
-    };
-  }, [activeComp?.id]);
+  const gizmoTrack = activeComp?.tracks?.find(t => t.id === selectedTrack)
+  const gizmoTransform = gizmoTrack ? getInterpolatedTransform(gizmoTrack?.transform, currentTime) : null
+  const compW = activeComp?.width || 1920
+  const compH = activeComp?.height || 1080
+
+  let gizmoW = 200, gizmoH = 200
+  if (gizmoTrack) {
+    const clip = gizmoTrack.clips?.find(c => currentTime >= c.start && currentTime < c.start + c.duration)
+    const asset = clip ? assets.find(a => a.id === clip.assetId) : null
+    if (asset) {
+      const mediaEl = mediaElementsRef.current.get(asset.id);
+      gizmoW = mediaEl?.naturalWidth || mediaEl?.videoWidth || asset.width || 200;
+      gizmoH = mediaEl?.naturalHeight || mediaEl?.videoHeight || asset.height || 200;
+    }
+  }
+
+  const getScaleCursor = (x, y) => {
+    if (x === 0) return 'cursor-ns-resize';
+    if (y === 0) return 'cursor-ew-resize';
+    return Math.sign(x) === Math.sign(y) ? 'cursor-nwse-resize' : 'cursor-nesw-resize';
+  };
+
+  const handleGizmoDrag = useCallback((e, mode, customCursor = null) => {
+    e.stopPropagation()
+    e.preventDefault()
+    if (!gizmoTrack) return
+    const startX = e.clientX
+    const startY = e.clientY
+    const startTransform = getInterpolatedTransform(gizmoTrack.transform, currentTime)
+    const startPos = [...(startTransform.position || [compW / 2, compH / 2])]
+    const startScale = startTransform.scale ?? 100
+    const startRot = startTransform.rotation ?? 0
+
+    const containerRect = containerRef.current?.getBoundingClientRect()
+    const canvasLeft = containerRect ? containerRect.left + containerRect.width / 2 - (compW * viewZoom) / 2 + viewPan.x : 0
+    const canvasTop = containerRect ? containerRect.top + containerRect.height / 2 - (compH * viewZoom) / 2 + viewPan.y : 0
+    const screenCX = canvasLeft + startPos[0] * viewZoom
+    const screenCY = canvasTop + startPos[1] * viewZoom
+
+    const initialAngle = Math.atan2(startY - screenCY, startX - screenCX)
+    const initialDist = Math.hypot(startX - screenCX, startY - screenCY)
+
+    const onMove = (evt) => {
+      const dx = (evt.clientX - startX) / viewZoom
+      const dy = (evt.clientY - startY) / viewZoom
+
+      updateActiveComposition(comp => ({
+        ...comp,
+        tracks: comp.tracks.map(t => {
+          if (t.id !== gizmoTrack.id) return t
+          const newTransform = { ...t.transform }
+
+          const setPropValue = (key, val) => {
+            const oldProp = newTransform[key];
+            const newProp = typeof oldProp === 'number' || Array.isArray(oldProp) ? { value: oldProp, keyframes: [] } : { ...oldProp };
+            newProp.keyframes = newProp.keyframes || [];
+
+            const existingIdx = newProp.keyframes.findIndex(k => Math.abs(k.time - currentTime) < 0.01);
+
+            if (existingIdx >= 0) {
+              const newKfs = [...newProp.keyframes];
+              newKfs[existingIdx] = { ...newKfs[existingIdx], value: val };
+              newProp.keyframes = newKfs;
+            } else if (newProp.keyframes.length > 0) {
+              const newKf = { id: 'k' + Date.now() + Math.random(), time: currentTime, value: val, easing: 'linear' };
+              newProp.keyframes = [...newProp.keyframes, newKf].sort((a, b) => a.time - b.time);
+            } else {
+              newProp.value = val;
+            }
+            newTransform[key] = newProp;
+          };
+
+          if (mode === 'move') {
+            setPropValue('position', [startPos[0] + dx, startPos[1] + dy]);
+          } else if (mode === 'scale') {
+            const currentDist = Math.hypot(evt.clientX - screenCX, evt.clientY - screenCY)
+            const scaleMultiplier = initialDist === 0 ? 1 : currentDist / initialDist
+            setPropValue('scale', Math.max(1, startScale * scaleMultiplier));
+          } else if (mode === 'rotate') {
+            const currentAngle = Math.atan2(evt.clientY - screenCY, evt.clientX - screenCX);
+            const deltaAngle = (currentAngle - initialAngle) * (180 / Math.PI);
+            let finalAngle = startRot + deltaAngle;
+
+            if (evt.shiftKey) {
+              finalAngle = Math.round(finalAngle / 45) * 45;
+            }
+
+            setPropValue('rotation', finalAngle);
+          }
+          return { ...t, transform: newTransform }
+        })
+      }))
+    }
+
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove)
+      document.removeEventListener('mouseup', onUp)
+      document.body.style.cursor = ''
+      document.body.classList.remove('cursor-rotate-custom')
+    }
+
+    if (mode === 'rotate') {
+      document.body.classList.add('cursor-rotate-custom');
+    } else {
+      document.body.style.cursor = mode === 'move' ? 'grabbing' : (customCursor || 'crosshair');
+    }
+
+    document.addEventListener('mousemove', onMove)
+    document.addEventListener('mouseup', onUp)
+  }, [gizmoTrack, currentTime, compW, compH, viewZoom, viewPan, updateActiveComposition])
+
+  const zoomPct = Math.round(viewZoom * 100)
 
   return (
-    <div className="flex-1 flex flex-col min-w-0">
-        <div className="flex-1 bg-ae-dark relative flex items-center justify-center overflow-hidden">
-            
-            {!activeComp ? (
-              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <div className="text-center pointer-events-auto">
-                      <div className="text-4xl font-bold text-white/80 mb-2">MOTION STUDIO</div>
-                      <div className="text-sm text-ae-muted mb-4">No Composition</div>
-                      <button 
-                        onClick={() => setShowCompModal(true)}
-                        className="px-4 py-2 bg-ae-accent hover:bg-ae-blue text-white rounded text-xs transition-colors cursor-pointer"
-                      >
-                        New Composition
-                      </button>
-                  </div>
-              </div>
-            ) : (
-              <div className="relative bg-black/50 border border-ae-border shadow-lg flex items-center justify-center overflow-hidden"
-                  style={{ width: '100%', height: '100%' }}>
-                  
-                  {/* Checkerboard background */}
-                  <div className="absolute inset-0 opacity-10"
-                      style={{ backgroundImage: 'linear-gradient(#fff 1px, transparent 1px), linear-gradient(90deg, #fff 1px, transparent 1px)', backgroundSize: '40px 40px' }}>
-                  </div>
-                  
-                  {/* Actual Canvas */}
-                  <div className="relative" style={{ 
-                      width: '100%', 
-                      height: '100%', 
-                      display: 'flex', 
-                      alignItems: 'center', 
-                      justifyContent: 'center' 
-                  }}>
-                      <div style={{ 
-                          position: 'relative',
-                          width: '100%',
-                          height: '100%',
-                          maxHeight: '100%',
-                          maxWidth: '100%',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center'
-                      }}>
-                         <canvas 
-                            ref={canvasRef}
-                            width={activeComp.width || 1920}
-                            height={activeComp.height || 1080}
-                            className="bg-black shadow-2xl"
-                            style={{
-                                maxHeight: '90%',
-                                maxWidth: '90%',
-                                objectFit: 'contain'
-                            }}
-                         />
-                      </div>
-                  </div>
-                  
-                  {/* Play controls overlay */}
-                  <div className="absolute bottom-3 right-3 flex items-center gap-2">
-                      <button 
-                        className="w-8 h-8 bg-ae-surface/80 rounded flex items-center justify-center text-ae-text hover:bg-ae-hover cursor-pointer"
-                        onClick={() => setIsPlaying(!isPlaying)}
-                      >
-                          {isPlaying ? (
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                                  <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
-                              </svg>
-                          ) : (
-                              <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                                  <path d="M8 5v14l11-7z" />
-                              </svg>
-                          )}
-                      </button>
-                  </div>
-              </div>
-            )}
+    <div className="flex flex-col w-full h-full min-w-0 min-h-0 overflow-hidden">
+      <div className="h-7 bg-ae-surface border-b border-ae-border flex items-center px-2 gap-2 shrink-0 z-10">
+        <button
+          onClick={fitToScreen}
+          className="text-[10px] px-2 py-0.5 border border-ae-border rounded text-ae-muted hover:text-white hover:bg-ae-hover transition-colors"
+          title="Fit to Screen (double-click canvas)"
+        >Fit</button>
+        <div className="flex items-center gap-1">
+          <button onClick={() => setViewZoom(z => Math.max(0.05, z / 1.25))} className="w-5 h-5 flex items-center justify-center rounded text-ae-muted hover:text-white hover:bg-ae-hover text-sm font-bold">-</button>
+          <span className="text-[10px] font-mono text-ae-muted w-10 text-center tabular-nums">{zoomPct}%</span>
+          <button onClick={() => setViewZoom(z => Math.min(8, z * 1.25))} className="w-5 h-5 flex items-center justify-center rounded text-ae-muted hover:text-white hover:bg-ae-hover text-sm font-bold">+</button>
         </div>
+        <button onClick={() => setViewZoom(1)} className="text-[10px] px-1.5 py-0.5 border border-ae-border/50 rounded text-ae-muted hover:text-white hover:bg-ae-hover">100%</button>
+        <div className="w-px h-4 bg-ae-border mx-1" />
+        <button
+          onClick={() => setShowGizmo(g => !g)}
+          className={`text-[10px] px-2 py-0.5 border rounded transition-colors ${showGizmo ? 'border-ae-accent text-ae-accent bg-ae-accent/10' : 'border-ae-border text-ae-muted hover:text-white hover:bg-ae-hover'}`}
+          title="Toggle Transform Gizmo (select a layer first)"
+        >Gizmo</button>
+        <div className="flex-1" />
+        {activeComp && (
+          <span className="text-[10px] text-ae-muted/60">{activeComp.width} x {activeComp.height}</span>
+        )}
+        <button
+          className="w-6 h-6 flex items-center justify-center rounded text-ae-muted hover:text-white hover:bg-ae-hover"
+          onClick={() => setIsPlaying(!isPlaying)}
+          title="Play/Pause"
+        >
+          {isPlaying ? (
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" /></svg>
+          ) : (
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+          )}
+        </button>
+      </div>
+
+      <div
+        ref={containerRef}
+        className="flex-1 bg-[#1a1a1a] relative overflow-hidden cursor-default w-full h-full"
+        onWheel={handleWheel}
+        onMouseDown={handleMouseDown}
+        onDoubleClick={fitToScreen}
+        onDragOver={e => e.preventDefault()}
+        onDrop={handleDrop}
+        style={{ cursor: isPanning ? 'grabbing' : 'default' }}
+      >
+        {!activeComp ? (
+          <div className="absolute inset-0 flex items-center justify-center">
+            <div className="text-center">
+              <div className="text-4xl font-bold text-white/80 mb-2">MOTION STUDIO</div>
+              <div className="text-sm text-ae-muted mb-4">No Composition Open</div>
+              <button onClick={() => setShowCompModal(true)} className="px-4 py-2 bg-ae-accent hover:bg-ae-blue text-white rounded text-xs transition-colors">New Composition</button>
+            </div>
+          </div>
+        ) : (
+          <div
+            className="absolute"
+            style={{
+              left: '50%',
+              top: '50%',
+              transform: `translate(calc(-50% + ${viewPan.x}px), calc(-50% + ${viewPan.y}px)) scale(${viewZoom})`,
+              transformOrigin: 'center center',
+              width: compW,
+              height: compH,
+            }}
+          >
+            <div
+              className="absolute inset-0 opacity-20"
+              style={{ backgroundImage: 'linear-gradient(45deg,#444 25%,transparent 25%),linear-gradient(-45deg,#444 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#444 75%),linear-gradient(-45deg,transparent 75%,#444 75%)', backgroundSize: '16px 16px', backgroundPosition: '0 0,0 8px,8px -8px,-8px 0' }}
+            />
+            <canvas
+              ref={canvasRef}
+              width={compW}
+              height={compH}
+              className="absolute inset-0 shadow-2xl"
+              style={{ display: 'block', width: compW, height: compH, pointerEvents: 'none' }}
+            />
+            <div className="absolute inset-0 border border-white/20 pointer-events-none" />
+
+            {showGizmo && gizmoTransform && (() => {
+              const px = gizmoTransform.position?.[0] ?? compW / 2
+              const py = gizmoTransform.position?.[1] ?? compH / 2
+              const sc = (gizmoTransform.scale ?? 100) / 100
+              const rot = gizmoTransform.rotation ?? 0
+              const hw = (gizmoW * sc) / 2
+              const hh = (gizmoH * sc) / 2
+
+              const strokeW = 1.5 / viewZoom
+              const hs = 10 / viewZoom
+              const pColor = "#2D8CFF"
+
+              return (
+                <svg
+                  className="absolute inset-0 overflow-visible pointer-events-none"
+                  width={compW}
+                  height={compH}
+                  style={{ position: 'absolute', top: 0, left: 0 }}
+                >
+                  <g transform={`translate(${px},${py}) rotate(${rot})`} style={{ pointerEvents: 'auto' }}>
+                    <rect
+                      x={-hw} y={-hh} width={gizmoW * sc} height={gizmoH * sc}
+                      fill="none" stroke={pColor} strokeWidth={strokeW}
+                      style={{ filter: 'drop-shadow(0px 1px 2px rgba(0,0,0,0.5))' }}
+                    />
+                    <rect
+                      x={-hw} y={-hh} width={gizmoW * sc} height={gizmoH * sc}
+                      fill="transparent"
+                      className="cursor-move"
+                      style={{ pointerEvents: 'all' }}
+                      onMouseDown={(e) => handleGizmoDrag(e, 'move')}
+                    />
+                    {[[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh], [0, -hh], [0, hh], [-hw, 0], [hw, 0]].map(([cx, cy], i) => {
+                      const scaleCursorClass = getScaleCursor(cx, cy);
+                      return (
+                        <g key={i}>
+                          {i < 4 && (
+                            <circle
+                              cx={cx + Math.sign(cx) * hs * 1.5} cy={cy + Math.sign(cy) * hs * 1.5} r={hs * 2}
+                              fill="transparent"
+                              className="cursor-rotate-custom"
+                              style={{ pointerEvents: 'all' }}
+                              onMouseDown={(e) => handleGizmoDrag(e, 'rotate', 'cursor-rotate-custom')}
+                            />
+                          )}
+                          <rect
+                            x={cx - hs / 2} y={cy - hs / 2} width={hs} height={hs} rx={2 / viewZoom}
+                            fill="#FFF" stroke={pColor} strokeWidth={strokeW}
+                            className={scaleCursorClass}
+                            style={{ pointerEvents: 'all', filter: 'drop-shadow(0px 1px 3px rgba(0,0,0,0.5))' }}
+                            onMouseDown={(e) => handleGizmoDrag(e, 'scale', scaleCursorClass)}
+                          />
+                        </g>
+                      )
+                    })}
+                    <circle cx={0} cy={0} r={hs * 0.4} fill="none" stroke={pColor} strokeWidth={strokeW * 1.5} style={{ filter: 'drop-shadow(0px 1px 2px rgba(0,0,0,0.5))' }} />
+                    <circle cx={0} cy={0} r={hs * 0.15} fill={pColor} />
+                  </g>
+                </svg>
+              )
+            })()}
+          </div>
+        )}
+      </div>
     </div>
   )
 }
