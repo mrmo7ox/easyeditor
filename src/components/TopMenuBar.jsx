@@ -12,10 +12,20 @@ export default function TopMenuBar() {
     const setEditingCompId = useStore(state => state.setEditingCompId)
     const activeCompositionId = useStore(state => state.activeCompositionId)
     const accentColor = useStore(state => state.accentColor)
+    const setIsExporting = useStore(state => state.setIsExporting)
 
     const [fileMenuOpen, setFileMenuOpen] = useState(false)
     const [compMenuOpen, setCompMenuOpen] = useState(false)
     const fileInputRef = useRef(null)
+
+    const handleExportVideo = () => {
+        setFileMenuOpen(false)
+        if (!activeCompositionId) {
+            alert('Please open a composition to export.')
+            return
+        }
+        setIsExporting(true)
+    }
 
     const handleExport = () => {
         setFileMenuOpen(false)
@@ -83,7 +93,11 @@ export default function TopMenuBar() {
                                 Import Project (.json)
                             </div>
                             <div className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer" onClick={handleExport}>
-                                Export Project (.json)
+                                Save Project Backup
+                            </div>
+                            <div className="h-px bg-ae-border my-1" />
+                            <div className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer" onClick={handleExportVideo}>
+                                Export Video (.webm)
                             </div>
                             <div className="h-px bg-ae-border my-1" />
                             <div className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer"

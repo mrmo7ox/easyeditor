@@ -20,17 +20,29 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
     }
 
     const kfs = [...propData.keyframes].sort((a, b) => a.time - b.time);
+    
+    const isArrayProperty = kfs.length > 0 && Array.isArray(kfs[0].value);
+    const dimensions = isArrayProperty ? (idx !== null ? 1 : kfs[0].value.length) : 1;
+    
     let minVal = Infinity, maxVal = -Infinity;
 
     kfs.forEach(kf => {
-        let v;
-        if (Array.isArray(kf.value)) {
-            v = idx !== null ? kf.value[idx] : kf.value[0];
+        if (isArrayProperty) {
+            if (idx !== null) {
+                const v = kf.value[idx];
+                if (v < minVal) minVal = v;
+                if (v > maxVal) maxVal = v;
+            } else {
+                kf.value.forEach(v => {
+                    if (v < minVal) minVal = v;
+                    if (v > maxVal) maxVal = v;
+                });
+            }
         } else {
-            v = kf.value;
+            const v = kf.value;
+            if (v < minVal) minVal = v;
+            if (v > maxVal) maxVal = v;
         }
-        if (v < minVal) minVal = v;
-        if (v > maxVal) maxVal = v;
     });
 
     if (minVal === maxVal) {
@@ -41,24 +53,30 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
     const range = maxVal - minVal;
 
     const getX = (time) => (time / activeComp.duration) * 1000;
-    const getY = (val) => {
+    const getY = (val, d) => {
         let v;
-        if (Array.isArray(val)) {
-            v = idx !== null ? val[idx] : val[0];
+        if (isArrayProperty) {
+            v = idx !== null ? val[idx] : val[d];
         } else {
             v = val;
         }
         return 100 - (((v - minVal) / range) * 80 + 10);
     }
 
-    const handleNodeInteraction = (e, kf) => {
+    const handleNodeInteraction = (e, kf, draggedDim) => {
         e.stopPropagation();
         setSelectedKeyframes([{ trackId: track.id, propKey, keyframeId: kf.id }]);
 
         const startX = e.clientX;
         const startY = e.clientY;
         const initialTime = kf.time;
-        const initialValue = Array.isArray(kf.value) ? kf.value[0] : kf.value;
+        
+        let initialValue;
+        if (isArrayProperty) {
+            initialValue = idx !== null ? kf.value[idx] : kf.value[draggedDim];
+        } else {
+            initialValue = kf.value;
+        }
 
         const graphContainer = e.currentTarget.parentElement;
         const rect = graphContainer.getBoundingClientRect();
@@ -95,7 +113,7 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
                                 if (k.id === kf.id) {
                                     let finalVal = Array.isArray(k.value) ? [...k.value] : k.value;
                                     if (Array.isArray(finalVal)) {
-                                        finalVal[idx !== null ? idx : 0] = newValue;
+                                        finalVal[idx !== null ? idx : draggedDim] = newValue;
                                     } else {
                                         finalVal = newValue;
                                     }
@@ -139,8 +157,13 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
                                 const newEasing = k.easing === 'bezier' ? 'linear' : 'bezier';
                                 const newKf = { ...k, easing: newEasing };
                                 if (newEasing === 'bezier') {
-                                    newKf.handleOut = newKf.handleOut || { x: 0.33, y: 0 };
-                                    newKf.handleIn = newKf.handleIn || { x: 0.67, y: 1 };
+                                    if (Array.isArray(k.value)) {
+                                        newKf.handleOut = newKf.handleOut || k.value.map(() => ({ x: 0.33, y: 0 }));
+                                        newKf.handleIn = newKf.handleIn || k.value.map(() => ({ x: -0.33, y: 0 }));
+                                    } else {
+                                        newKf.handleOut = newKf.handleOut || { x: 0.33, y: 0 };
+                                        newKf.handleIn = newKf.handleIn || { x: -0.33, y: 0 };
+                                    }
                                 }
                                 return newKf;
                             }
@@ -154,14 +177,21 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
         }));
     }
 
-    const handleBezierDrag = (e, kfId, handleType, dx, dy, originX, originY) => {
+    const handleBezierDrag = (e, kfId, handleType, dx, dy, originX, originY, draggedDim) => {
         e.stopPropagation();
         const container = e.currentTarget.parentElement;
         const startX = e.clientX;
         const startY = e.clientY;
 
         const kfToEdit = track.transform[propKey].keyframes.find(k => k.id === kfId);
-        let currentHandle = kfToEdit[handleType] || (handleType === 'handleOut' ? { x: 0.33, y: 0 } : { x: -0.33, y: 0 });
+        
+        let currentHandle;
+        if (Array.isArray(kfToEdit.value)) {
+            const hRaw = kfToEdit[handleType];
+            currentHandle = Array.isArray(hRaw) ? hRaw[draggedDim] : (hRaw || (handleType === 'handleOut' ? { x: 0.33, y: 0 } : { x: -0.33, y: 0 }));
+        } else {
+            currentHandle = kfToEdit[handleType] || (handleType === 'handleOut' ? { x: 0.33, y: 0 } : { x: -0.33, y: 0 });
+        }
 
         const rect = container.getBoundingClientRect();
         const svgUnitsPerPixelX = 1000 / rect.width;
@@ -200,7 +230,20 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
                         const prop = t.transform[propKey];
                         const newKeyframes = prop.keyframes.map(k => {
                             if (k.id === kfId) {
-                                return { ...k, [handleType]: { x: newX, y: newY } };
+                                if (Array.isArray(k.value)) {
+                                    let handles;
+                                    if (Array.isArray(k[handleType])) {
+                                        handles = [...k[handleType]];
+                                    } else if (k[handleType]) {
+                                        handles = k.value.map(() => ({ ...k[handleType] }));
+                                    } else {
+                                        handles = k.value.map(() => (handleType === 'handleOut' ? { x: 0.33, y: 0 } : { x: -0.33, y: 0 }));
+                                    }
+                                    handles[draggedDim] = { x: newX, y: newY };
+                                    return { ...k, [handleType]: handles };
+                                } else {
+                                    return { ...k, [handleType]: { x: newX, y: newY } };
+                                }
                             }
                             return k;
                         });
@@ -220,91 +263,117 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
         document.addEventListener('mouseup', onMouseUp);
     }
 
-    let d = '';
-    if (kfs.length > 0) {
-        d += `M ${getX(kfs[0].time)} ${getY(kfs[0].value)}`;
-        for (let i = 0; i < kfs.length - 1; i++) {
-            const kf = kfs[i];
-            const next = kfs[i + 1];
-            const x1 = getX(kf.time), y1 = getY(kf.value);
-            const x2 = getX(next.time), y2 = getY(next.value);
-            const dx = x2 - x1, dy = y2 - y1;
+    const paths = [];
+    const colors = ['#DEDEDE', '#FF5555', '#55FF55', '#5555FF']; // Default, Red(X), Green(Y), Blue(Z)
+    
+    for (let d = 0; d < dimensions; d++) {
+        let dStr = '';
+        if (kfs.length > 0) {
+            dStr += `M ${getX(kfs[0].time)} ${getY(kfs[0].value, d)}`;
+            for (let i = 0; i < kfs.length - 1; i++) {
+                const kf = kfs[i];
+                const next = kfs[i + 1];
+                const x1 = getX(kf.time), y1 = getY(kf.value, d);
+                const x2 = getX(next.time), y2 = getY(next.value, d);
+                const dx = x2 - x1, dy = y2 - y1;
 
-            if (kf.easing === 'hold') {
-                d += ` L ${x2} ${y1} L ${x2} ${y2}`;
-            } else if (kf.easing === 'bezier') {
-                const hOut = kf.handleOut || { x: 0.33, y: 0 };
-                const hIn = next.handleIn || { x: -0.33, y: 0 };
-                const safeDy = dy !== 0 ? dy : -20;
+                if (kf.easing === 'hold') {
+                    dStr += ` L ${x2} ${y1} L ${x2} ${y2}`;
+                } else if (kf.easing === 'bezier') {
+                    const hOutRaw = kf.handleOut || (Array.isArray(kf.value) ? kf.value.map(() => ({ x: 0.33, y: 0 })) : { x: 0.33, y: 0 });
+                    const hOut = Array.isArray(hOutRaw) ? hOutRaw[d] : hOutRaw;
+                    
+                    const hInRaw = next.handleIn || (Array.isArray(next.value) ? next.value.map(() => ({ x: -0.33, y: 0 })) : { x: -0.33, y: 0 });
+                    const hIn = Array.isArray(hInRaw) ? hInRaw[d] : hInRaw;
+                    
+                    const safeDy = dy !== 0 ? dy : -20;
 
-                const cx1 = x1 + hOut.x * dx;
-                const cy1 = y1 + hOut.y * safeDy;
-                const cx2 = x2 + hIn.x * dx;
-                const cy2 = y2 + hIn.y * safeDy;
+                    const cx1 = x1 + hOut.x * dx;
+                    const cy1 = y1 + hOut.y * safeDy;
+                    const cx2 = x2 + hIn.x * dx;
+                    const cy2 = y2 + hIn.y * safeDy;
 
-                d += ` C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`;
-            } else {
-                d += ` L ${x2} ${y2}`;
+                    dStr += ` C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`;
+                } else {
+                    dStr += ` L ${x2} ${y2}`;
+                }
             }
         }
+        
+        const strokeColor = (isArrayProperty && idx === null) ? colors[d + 1] : colors[0];
+        
+        paths.push(
+            <path
+                key={`path-${d}`}
+                d={dStr}
+                fill="none"
+                stroke={strokeColor}
+                strokeWidth="2"
+                vectorEffect="non-scaling-stroke"
+            />
+        );
     }
 
     const renderHandles = () => {
         const svgLines = [];
         const domDots = [];
 
-        for (let i = 0; i < kfs.length; i++) {
-            const kf = kfs[i];
-            const isSelected = selectedKeyframes.some(sk => sk.keyframeId === kf.id);
-            if (!isSelected) continue;
+        for (let d = 0; d < dimensions; d++) {
+            for (let i = 0; i < kfs.length; i++) {
+                const kf = kfs[i];
+                const isSelected = selectedKeyframes.some(sk => sk.keyframeId === kf.id);
+                if (!isSelected) continue;
 
-            const x = getX(kf.time);
-            const y = getY(kf.value);
+                const x = getX(kf.time);
+                const y = getY(kf.value, d);
 
-            if (i < kfs.length - 1 && kf.easing === 'bezier') {
-                const next = kfs[i + 1];
-                const dx = getX(next.time) - x;
-                const dy = getY(next.value) - y;
-                const safeDy = dy !== 0 ? dy : -20;
+                if (i < kfs.length - 1 && kf.easing === 'bezier') {
+                    const next = kfs[i + 1];
+                    const dx = getX(next.time) - x;
+                    const dy = getY(next.value, d) - y;
+                    const safeDy = dy !== 0 ? dy : -20;
 
-                const hOut = kf.handleOut || { x: 0.33, y: 0 };
-                const hx = x + hOut.x * dx;
-                const hy = y + hOut.y * safeDy;
+                    const hOutRaw = kf.handleOut || (Array.isArray(kf.value) ? kf.value.map(() => ({ x: 0.33, y: 0 })) : { x: 0.33, y: 0 });
+                    const hOut = Array.isArray(hOutRaw) ? hOutRaw[d] : hOutRaw;
+                    const hx = x + hOut.x * dx;
+                    const hy = y + hOut.y * safeDy;
 
-                svgLines.push(
-                    <line key={`out-line-${kf.id}`} x1={x} y1={y} x2={hx} y2={hy} stroke="#FFCC00" strokeWidth="1" vectorEffect="non-scaling-stroke" />
-                );
-                domDots.push(
-                    <div key={`out-dot-${kf.id}`}
-                        className="absolute w-2 h-2 -ml-1 -mt-1 rounded-full bg-[#FFCC00] cursor-pointer hover:bg-white z-20 shadow pointer-events-auto"
-                        style={{ left: `${hx / 10}%`, top: `${hy}%` }}
-                        onMouseDown={(e) => handleBezierDrag(e, kf.id, 'handleOut', dx, dy, x, y)}
-                    ></div>
-                );
-            }
+                    svgLines.push(
+                        <line key={`out-line-${kf.id}-${d}`} x1={x} y1={y} x2={hx} y2={hy} stroke="#FFCC00" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+                    );
+                    domDots.push(
+                        <div key={`out-dot-${kf.id}-${d}`}
+                            className="absolute w-2 h-2 -ml-1 -mt-1 rounded-full bg-[#FFCC00] cursor-pointer hover:bg-white z-20 shadow pointer-events-auto"
+                            style={{ left: `${hx / 10}%`, top: `${hy}%` }}
+                            onMouseDown={(e) => handleBezierDrag(e, kf.id, 'handleOut', dx, dy, x, y, d)}
+                        ></div>
+                    );
+                }
 
-            if (i > 0 && kfs[i - 1].easing === 'bezier') {
-                const prev = kfs[i - 1];
-                const prevX = getX(prev.time);
-                const prevY = getY(prev.value);
-                const dx = x - prevX;
-                const dy = y - prevY;
-                const safeDy = dy !== 0 ? dy : -20;
+                if (i > 0 && kfs[i - 1].easing === 'bezier') {
+                    const prev = kfs[i - 1];
+                    const prevX = getX(prev.time);
+                    const prevY = getY(prev.value, d);
+                    const dx = x - prevX;
+                    const dy = y - prevY;
+                    const safeDy = dy !== 0 ? dy : -20;
 
-                const hIn = kf.handleIn || { x: -0.33, y: 0 };
-                const hx = x + hIn.x * dx;
-                const hy = y + hIn.y * safeDy;
+                    const hInRaw = kf.handleIn || (Array.isArray(kf.value) ? kf.value.map(() => ({ x: -0.33, y: 0 })) : { x: -0.33, y: 0 });
+                    const hIn = Array.isArray(hInRaw) ? hInRaw[d] : hInRaw;
+                    const hx = x + hIn.x * dx;
+                    const hy = y + hIn.y * safeDy;
 
-                svgLines.push(
-                    <line key={`in-line-${kf.id}`} x1={x} y1={y} x2={hx} y2={hy} stroke="#FFCC00" strokeWidth="1" vectorEffect="non-scaling-stroke" />
-                );
-                domDots.push(
-                    <div key={`in-dot-${kf.id}`}
-                        className="absolute w-2 h-2 -ml-1 -mt-1 rounded-full bg-[#FFCC00] cursor-pointer hover:bg-white z-20 shadow pointer-events-auto"
-                        style={{ left: `${hx / 10}%`, top: `${hy}%` }}
-                        onMouseDown={(e) => handleBezierDrag(e, kf.id, 'handleIn', dx, dy, prevX, prevY)}
-                    ></div>
-                );
+                    svgLines.push(
+                        <line key={`in-line-${kf.id}-${d}`} x1={x} y1={y} x2={hx} y2={hy} stroke="#FFCC00" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+                    );
+                    domDots.push(
+                        <div key={`in-dot-${kf.id}-${d}`}
+                            className="absolute w-2 h-2 -ml-1 -mt-1 rounded-full bg-[#FFCC00] cursor-pointer hover:bg-white z-20 shadow pointer-events-auto"
+                            style={{ left: `${hx / 10}%`, top: `${hy}%` }}
+                            onMouseDown={(e) => handleBezierDrag(e, kf.id, 'handleIn', dx, dy, prevX, prevY, d)}
+                        ></div>
+                    );
+                }
             }
         }
         return { svgLines, domDots };
@@ -317,47 +386,63 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
             <svg className="w-full h-full overflow-visible absolute top-0 left-0 pointer-events-none" viewBox="0 0 1000 100" preserveAspectRatio="none">
                 <line x1="0" y1="10" x2="1000" y2="10" stroke="rgba(255,255,255,0.05)" strokeWidth="1" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
                 <line x1="0" y1="90" x2="1000" y2="90" stroke="rgba(255,255,255,0.05)" strokeWidth="1" strokeDasharray="4 4" vectorEffect="non-scaling-stroke" />
-                <path
-                    d={d}
-                    fill="none"
-                    stroke="#DEDEDE"
-                    strokeWidth="2"
-                    vectorEffect="non-scaling-stroke"
-                />
+                {paths}
                 {svgLines}
             </svg>
             {domDots}
             {kfs.map(kf => {
                 const isSelected = selectedKeyframes.some(sk => sk.keyframeId === kf.id);
                 const x = (kf.time / activeComp.duration) * 100;
-                const y = getY(kf.value);
                 const isBezier = kf.easing === 'bezier';
+                
+                const nodes = [];
+                
+                for (let d = 0; d < dimensions; d++) {
+                    const y = getY(kf.value, d);
+                    const nodeColor = (isArrayProperty && idx === null) ? colors[d + 1] : '#FFCC00';
+                    const outlineClass = (isArrayProperty && idx === null) ? 'border-black' : 'border-[#333]';
 
-                return (
-                    <React.Fragment key={kf.id}>
-                        {isSelected && (
-                            <div
+                    // Only draw the vertical dashed line once per time segment
+                    if (isSelected && d === 0) {
+                        nodes.push(
+                            <div key={`line-${kf.id}`}
                                 className="absolute pointer-events-none w-px border-l border-dashed border-[#888]"
-                                style={{ left: `${x}%`, top: `${y}%`, height: `${100 - y}%` }}
+                                style={{ left: `${x}%`, top: `0%`, height: `100%` }}
                             ></div>
-                        )}
-                        {isSelected && (
-                            <div
-                                className="absolute text-[#FFCC00] text-[10px] pointer-events-none drop-shadow-md whitespace-nowrap"
-                                style={{ left: `calc(${x}% + 8px)`, top: `calc(${y}% - 14px)` }}
+                        );
+                    }
+                    
+                    if (isSelected) {
+                        let valText = isArrayProperty ? 
+                            (idx !== null ? kf.value[idx].toFixed(1) : kf.value[d].toFixed(1)) : 
+                            kf.value.toFixed(1);
+                        
+                        nodes.push(
+                            <div key={`text-${kf.id}-${d}`}
+                                className="absolute text-[10px] pointer-events-none drop-shadow-md whitespace-nowrap z-30"
+                                style={{ left: `calc(${x}% + 8px)`, top: `calc(${y}% - 14px)`, color: nodeColor }}
                             >
-                                {Array.isArray(kf.value) ? kf.value[idx !== null ? idx : 0].toFixed(1) : kf.value.toFixed(1)} px/sec
+                                {valText} px/sec
                             </div>
-                        )}
-                        <div
-                            className={`absolute -ml-1.5 -mt-1.5 shadow cursor-pointer transition-transform ${isBezier || isSelected ? 'w-3 h-3 bg-[#FFCC00] border border-[#333] z-10 scale-100' : 'w-2.5 h-2.5 rounded-full bg-white border border-[#333] hover:bg-ae-accent scale-100'}`}
-                            style={{ left: `${x}%`, top: `${y}%` }}
-                            onMouseDown={(e) => handleNodeInteraction(e, kf)}
+                        );
+                    }
+                    
+                    nodes.push(
+                        <div key={`node-${kf.id}-${d}`}
+                            className={`absolute -ml-1.5 -mt-1.5 shadow cursor-pointer transition-transform ${isBezier || isSelected ? `w-3 h-3 border ${outlineClass} z-10 scale-100` : `w-2.5 h-2.5 rounded-full bg-white border ${outlineClass} scale-100 hover:scale-125`}`}
+                            style={{ 
+                                left: `${x}%`, 
+                                top: `${y}%`,
+                                backgroundColor: isBezier || isSelected ? nodeColor : undefined,
+                            }}
+                            onMouseDown={(e) => handleNodeInteraction(e, kf, d)}
                             onDoubleClick={(e) => handleDoubleClick(e, kf.id)}
                             title="Double-click to toggle bezier handles"
                         ></div>
-                    </React.Fragment>
-                )
+                    );
+                }
+                
+                return nodes;
             })}
         </div>
     )

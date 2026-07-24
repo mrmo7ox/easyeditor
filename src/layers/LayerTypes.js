@@ -14,7 +14,7 @@ export const LAYER_TYPES = {
 /** Default transform shape used by every layer */
 export const makeDefaultTransform = (compW = 1920, compH = 1080) => ({
     position: { value: [compW / 2, compH / 2], keyframes: [] },
-    scale:    { value: 100, keyframes: [] },
+    scale:    { value: [100, 100], keyframes: [] },
     rotation: { value: 0,   keyframes: [] },
     opacity:  { value: 100, keyframes: [] },
 })

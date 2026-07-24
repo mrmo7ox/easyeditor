@@ -18,11 +18,18 @@ export default function TimelineTrackHeader({
     const updateTrackProperty = useStore(s => s.updateTrackProperty)
     const reorderTrack = useStore(s => s.reorderTrack)
     const setTrackParent = useStore(s => s.setTrackParent)
+    const assets = useStore(s => s.assets)
 
     // Specialized component to prevent full header re-render on playback
-    const CurrentValue = ({ propData, isArray, idx, trackId, propKey }) => {
+    const CurrentValue = ({ propData, isArray, idx, trackId, propKey, locked }) => {
         const currentTime = useStore(s => s.currentTime)
-        const currentValue = getInterpolatedValue(propData, currentTime)
+        let currentValue = getInterpolatedValue(propData, currentTime)
+        
+        // Handle backwards compatibility for scale (number -> array)
+        if (isArray && typeof currentValue === 'number') {
+            currentValue = [currentValue, currentValue]
+        }
+        
         const displayValue = isArray ? (currentValue?.[idx] ?? 0) : (currentValue ?? 0)
         
         return (
@@ -41,8 +48,14 @@ export default function TimelineTrackHeader({
                                 const newProp = { ...t.transform[propKey] }
                                 if (!newProp.keyframes?.length) {
                                     if (isArray) {
-                                        newProp.value = [...(newProp.value || [0, 0, 0])]
+                                        const prevVals = [...(newProp.value || [0, 0, 0])]
+                                        const oldVal = prevVals[idx] || 1
+                                        newProp.value = prevVals
                                         newProp.value[idx] = val
+                                        if (locked && oldVal !== 0) {
+                                            const otherIdx = idx === 0 ? 1 : 0
+                                            newProp.value[otherIdx] *= (val / oldVal)
+                                        }
                                     } else {
                                         newProp.value = val
                                     }
@@ -50,8 +63,14 @@ export default function TimelineTrackHeader({
                                     const kfIdx = newProp.keyframes.findIndex(k => Math.abs(k.time - time) < 0.01)
                                     if (kfIdx >= 0) {
                                         if (isArray) {
-                                            newProp.keyframes[kfIdx].value = [...newProp.keyframes[kfIdx].value]
+                                            const prevVals = [...newProp.keyframes[kfIdx].value]
+                                            const oldVal = prevVals[idx] || 1
+                                            newProp.keyframes[kfIdx].value = prevVals
                                             newProp.keyframes[kfIdx].value[idx] = val
+                                            if (locked && oldVal !== 0) {
+                                                const otherIdx = idx === 0 ? 1 : 0
+                                                newProp.keyframes[kfIdx].value[otherIdx] *= (val / oldVal)
+                                            }
                                         } else {
                                             newProp.keyframes[kfIdx].value = val
                                         }
@@ -61,7 +80,12 @@ export default function TimelineTrackHeader({
                                         let newKfValue = val
                                         if (isArray) {
                                             newKfValue = [...(interpolated || [0, 0, 0])]
+                                            const oldVal = newKfValue[idx] || 1
                                             newKfValue[idx] = val
+                                            if (locked && oldVal !== 0) {
+                                                const otherIdx = idx === 0 ? 1 : 0
+                                                newKfValue[otherIdx] *= (val / oldVal)
+                                            }
                                         }
                                         const newKf = { id: 'k' + Date.now() + Math.random(), time: time, value: newKfValue, easing: 'linear' }
                                         newProp.keyframes = [...newProp.keyframes, newKf].sort((a, b) => a.time - b.time)
@@ -76,6 +100,8 @@ export default function TimelineTrackHeader({
             />
         )
     }
+
+    const [propLocks, setPropLocks] = React.useState({});
 
     // Helper for rendering expanded transform properties
     const renderInlineProperty = (trackId, transform, propName, propKey, isArray = false, idx = null, suffix = '') => {
@@ -109,6 +135,59 @@ export default function TimelineTrackHeader({
         )
     }
 
+    const renderVectorProperty = (trackId, transform, propName, propKey, hasLock = false, suffix = '') => {
+        const propData = transform[propKey]
+        const hasKeyframes = propData?.keyframes?.length > 0
+        const toggleKeyframe = useStore.getState().toggleKeyframe
+        const toggleGraphProp = useStore.getState().toggleGraphProp
+        const expandedGraphProps = useStore.getState().expandedGraphProps
+        const isLocked = propLocks[`${trackId}-${propKey}`] ?? hasLock
+
+        return (
+            <div className="h-6 flex items-center pl-10 pr-2 border-b border-white/5 text-2xs text-ae-muted group">
+                <button
+                    className={`mr-1 flex items-center justify-center w-4 h-4 rounded hover:text-ae-accent hover:bg-white/10 ${hasKeyframes ? 'text-ae-accent opacity-100' : 'opacity-50 group-hover:opacity-100'}`}
+                    onClick={() => toggleKeyframe(trackId, propKey)}
+                >
+                    <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L2 12l10 10 10-10L12 2zm0 14.5c-2.48 0-4.5-2.02-4.5-4.5S9.52 7.5 12 7.5s4.5 2.02 4.5 4.5-2.02 4.5-4.5 4.5z" /></svg>
+                </button>
+                <button
+                    className={`mr-1 flex items-center justify-center w-4 h-4 rounded hover:text-ae-accent hover:bg-white/10 ${expandedGraphProps.includes(`${trackId}-${propKey}-null`) ? 'text-ae-accent' : 'opacity-50 group-hover:opacity-100'}`}
+                    onClick={() => toggleGraphProp(trackId, propKey, null)}
+                    title="Toggle Graph Mode"
+                >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z" /></svg>
+                </button>
+                <span className="w-16 cursor-pointer hover:text-white transition-colors" onClick={() => useStore.getState().handlePropertyClick?.(trackId, propKey, propData)}>{propName}</span>
+                <div className="flex-1 flex gap-2 items-center justify-end mr-2">
+                    <div className="flex items-center">
+                        <span className="text-ae-muted/30 mr-1">X</span>
+                        <CurrentValue propData={propData} isArray={true} idx={0} trackId={trackId} propKey={propKey} locked={isLocked} />
+                    </div>
+                    <div className="flex items-center">
+                        <span className="text-ae-muted/30 mr-1">Y</span>
+                        <CurrentValue propData={propData} isArray={true} idx={1} trackId={trackId} propKey={propKey} locked={isLocked} />
+                    </div>
+                    {hasLock && (
+                        <button
+                            className={`flex items-center justify-center w-4 h-4 rounded ${isLocked ? 'text-ae-accent' : 'text-ae-muted/50 hover:text-white'}`}
+                            onClick={() => setPropLocks(prev => ({ ...prev, [`${trackId}-${propKey}`]: !isLocked }))}
+                            title="Constrain Proportions"
+                        >
+                            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
+                                {isLocked ? (
+                                    <path d="M17 7h-4v2h4c1.65 0 3 1.35 3 3s-1.35 3-3 3h-4v2h4c2.76 0 5-2.24 5-5s-2.24-5-5-5zm-6 8H7c-1.65 0-3-1.35-3-3s1.35-3 3-3h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-2zm-3-4h8v2H8z" />
+                                ) : (
+                                    <path d="M17 7h-4v2h4c1.65 0 3 1.35 3 3s-1.35 3-3 3h-4v2h4c2.76 0 5-2.24 5-5s-2.24-5-5-5zM7 17h4v-2H7c-1.65 0-3-1.35-3-3s1.35-3 3-3h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5z" opacity="0.5" />
+                                )}
+                            </svg>
+                        </button>
+                    )}
+                </div>
+            </div>
+        )
+    }
+
     const getContrastColor = (hex) => {
         try {
             const r = parseInt(hex.slice(1, 3), 16)
@@ -135,6 +214,12 @@ export default function TimelineTrackHeader({
                 
                 // Exclude current track from parent options to prevent circular dependency
                 const parentOptions = activeComp.tracks.filter(t => t.id !== track.id)
+                
+                // Dynamically determine if this is an audio track
+                const isAudioTrack = track.type === 'audio' || (track.clips && track.clips.length > 0 && track.clips.every(c => {
+                    const a = assets.find(ass => ass.id === c.assetId);
+                    return a && a.type === 'audio';
+                }));
 
                 return (
                     <div key={track.id} className="flex flex-col">
@@ -174,10 +259,18 @@ export default function TimelineTrackHeader({
                                 </button>
                             </div>
 
-                            {/* Unused empty spot (originally audio/solo) */}
+                            {/* Audio Toggle */}
                             <div className="w-5 text-center flex items-center justify-center mr-1">
-                                <button style={{ color: rowTextColor || '' }} className="opacity-60 hover:opacity-100" onClick={(e) => e.stopPropagation()}>
-                                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" /></svg>
+                                <button
+                                    style={{ color: rowTextColor || '' }}
+                                    className={`hover:opacity-100 flex items-center justify-center ${track.audioEnabled !== false ? 'opacity-90' : 'opacity-30'}`}
+                                    onClick={(e) => { e.stopPropagation(); toggleTrackProperty(track.id, 'audioEnabled') }}
+                                >
+                                    {track.audioEnabled !== false ? (
+                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" /></svg>
+                                    ) : (
+                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
+                                    )}
                                 </button>
                             </div>
 
@@ -197,6 +290,7 @@ export default function TimelineTrackHeader({
                             </div>
 
                             {/* Motion Blur */}
+                            {!isAudioTrack && (
                             <div className="w-5 text-center flex items-center justify-center mr-1">
                                 <button
                                     className={`w-5 h-5 flex items-center justify-center rounded hover:bg-black/10 ${track.motionBlur ? '' : 'opacity-30'}`}
@@ -207,8 +301,10 @@ export default function TimelineTrackHeader({
                                     <svg width="12" height="12" viewBox="0 0 24 24"><circle cx="8" cy="12" r="4" fill="currentColor" opacity="0.5" /><circle cx="12" cy="12" r="4" fill="currentColor" opacity="0.7" /><circle cx="16" cy="12" r="4" fill="currentColor" /></svg>
                                 </button>
                             </div>
+                            )}
 
                             {/* Blend Mode */}
+                            {!isAudioTrack && (
                             <select
                                 className="w-[65px] bg-[#1a1a1a] text-white text-[9px] border border-[#333] rounded outline-none mr-2 cursor-pointer hover:border-[#858585] py-0.5 px-1 shrink-0"
                                 onFocus={e => e.target.style.borderColor = accentColor}
@@ -224,6 +320,7 @@ export default function TimelineTrackHeader({
                                 <option value="color-dodge">Color Dodge</option>
                                 <option value="difference">Difference</option>
                             </select>
+                            )}
 
                             {/* Color Label */}
                             <div className="w-3 h-3 rounded-sm mr-1.5 shrink-0 overflow-hidden border border-white/20 relative cursor-pointer" title="Change layer color">
@@ -242,6 +339,7 @@ export default function TimelineTrackHeader({
                             </span>
 
                             {/* 🔗 PARENT DROPDOWN */}
+                            {!isAudioTrack && (
                             <div className="flex-1 flex justify-end">
                                 <div className="flex items-center gap-1 group/parent" title="Link to Parent Layer">
                                     <svg className={`w-3 h-3 ${track.parentId ? 'opacity-100' : 'opacity-20'} transition-opacity`} style={{ color: rowTextColor || 'var(--ae-muted)' }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -265,19 +363,21 @@ export default function TimelineTrackHeader({
                                     </select>
                                 </div>
                             </div>
+                            )}
                         </div>
                         
                         {/* Expanded properties */}
                         {track.expanded && (
                             <div className="flex flex-col bg-ae-surface/30 border-b border-ae-border">
-                                {(!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('position')) && renderInlineProperty(track.id, track.transform, 'Position X', 'position', true, 0, 'px')}
-                                {(!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('position')) && renderInlineProperty(track.id, track.transform, 'Position Y', 'position', true, 1, 'px')}
-                                {(!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('scale')) && renderInlineProperty(track.id, track.transform, 'Scale', 'scale', false, null, '%')}
-                                {(!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('rotation')) && renderInlineProperty(track.id, track.transform, 'Rotation', 'rotation', false, null, '°')}
-                                {(!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('opacity')) && renderInlineProperty(track.id, track.transform, 'Opacity', 'opacity', false, null, '%')}
+                                {!isAudioTrack && (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('position')) && renderVectorProperty(track.id, track.transform, 'Position', 'position', false, 'px')}
+                                {!isAudioTrack && (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('scale')) && renderVectorProperty(track.id, track.transform, 'Scale', 'scale', true, '%')}
+                                {!isAudioTrack && (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('rotation')) && renderInlineProperty(track.id, track.transform, 'Rotation', 'rotation', false, null, '°')}
+                                {!isAudioTrack && (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('opacity')) && renderInlineProperty(track.id, track.transform, 'Opacity', 'opacity', false, null, '%')}
                                 {/* Camera Specific */}
                                 {track.transform.fov && renderInlineProperty(track.id, track.transform, 'FOV', 'fov', false, null, '°')}
                                 {track.transform.zoom && renderInlineProperty(track.id, track.transform, 'Zoom', 'zoom', false, null, '%')}
+                                {/* Audio Specific */}
+                                {isAudioTrack && renderInlineProperty(track.id, track.transform.volume ? track.transform : { ...track.transform, volume: { value: 100, keyframes: [] } }, 'Volume', 'volume', false, null, '%')}
                             </div>
                         )}
                     </div>

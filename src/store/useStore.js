@@ -133,8 +133,13 @@ const useStore = create((set, get) => ({
         const workEnd = state.workArea[1];
         const workStart = state.workArea[0];
 
-        if (newTime >= workEnd) { newTime = workStart; }
-        if (activeComp && newTime >= activeComp.duration) { newTime = workStart; }
+        if (!state.isExporting) {
+            if (newTime >= workEnd) { newTime = workStart; }
+            if (activeComp && newTime >= activeComp.duration) { newTime = workStart; }
+        } else {
+            // During export, clamp at workEnd so the render modal catches it
+            if (newTime > workEnd) newTime = workEnd;
+        }
 
         return { currentTime: newTime, lastTimeUpdate: now };
     }),
@@ -142,6 +147,12 @@ const useStore = create((set, get) => ({
     setContextMenu: (menu) => set({ contextMenu: menu }),
     setShowImportModal: (show) => set({ showImportModal: show }),
     setWorkArea: (start, end) => set({ workArea: [start, end] }),
+    
+    // Export state
+    isExporting: false,
+    exportProgress: 0,
+    setIsExporting: (isExporting) => set({ isExporting }),
+    setExportProgress: (progress) => set({ exportProgress: progress }),
 
     setShowCompModal: (show) => set(state => {
         if (!show) return { showCompModal: false, editingCompId: null };
@@ -153,7 +164,7 @@ const useStore = create((set, get) => ({
     updateShortcut: (action, code) => set(state => ({ shortcuts: { ...state.shortcuts, [action]: code } })),
 
     /** Add a special synthetic layer (adjustment, null, camera) to the active composition */
-    addSpecialLayer: (layerType) => {
+    addSpecialLayer: (layerType, options = {}) => {
         const { getActiveComposition, updateActiveComposition, commitHistory } = get();
         const comp = getActiveComposition();
         if (!comp) return;
@@ -162,10 +173,15 @@ const useStore = create((set, get) => ({
         if (layerType === LAYER_TYPES.ADJUSTMENT) track = createAdjustmentLayer(comp);
         else if (layerType === LAYER_TYPES.NULL) track = createNullLayer(comp);
         else if (layerType === LAYER_TYPES.CAMERA) track = createCameraLayer(comp);
-        else if (layerType === LAYER_TYPES.SOLID) track = createSolidLayer(comp, '#ffffff', comp.width, comp.height);
+        else if (layerType === LAYER_TYPES.SOLID) {
+            track = createSolidLayer(comp, options.name || 'Solid', options.color || '#ffffff', options.width || comp.width, options.height || comp.height);
+        }
         else return;
         updateActiveComposition(c => ({ ...c, tracks: [track, ...(c.tracks || [])] }));
     },
+    
+    showSolidModal: false,
+    setShowSolidModal: (show) => set({ showSolidModal: show }),
 
     /** Set the parent of a track (layer parenting). Pass null to clear. */
     setTrackParent: (trackId, parentId) => {
@@ -460,9 +476,12 @@ const useStore = create((set, get) => ({
                 const clipEnd = clip.start + clip.duration;
                 if (currentTime > clip.start && currentTime < clipEnd) {
                     const newDuration = currentTime - clip.start;
+                    const oldSourceOffset = clip.sourceOffset || 0;
+                    
                     newTrack.clips[0].id = 'c' + generateId();
                     newTrack.clips[0].start = currentTime;
                     newTrack.clips[0].duration = clipEnd - currentTime;
+                    newTrack.clips[0].sourceOffset = oldSourceOffset + newDuration;
 
                     const newTracks = [...comp.tracks];
                     newTracks[trackIndex] = { ...track, clips: [{ ...clip, duration: newDuration }] };

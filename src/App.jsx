@@ -8,7 +8,9 @@ import RightInspector from "./components/RightInspector"
 import Timeline from "./components/Timeline"
 import StatusBar from "./components/StatusBar"
 import Modals from "./components/Modals"
+import RenderModal from './components/RenderModal'
 import ShortcutsModal from "./components/ShortcutsModal"
+import SolidModal from "./components/SolidModal"
 import GlobalContextMenu from "./components/GlobalContextMenu"
 import ProjectManager from "./components/ProjectManager"
 
@@ -181,7 +183,9 @@ function App() {
         </div>
         <StatusBar />
         <Modals />
+        <RenderModal />
         <ShortcutsModal />
+        <SolidModal />
         <GlobalContextMenu />
         <ProjectManager />
       </div>

@@ -6,6 +6,7 @@
 import React from 'react'
 import useStore from '../../store/useStore'
 import InlineGraphEditor from '../GraphEditor'
+import AudioWaveform from './AudioWaveform'
 import { LAYER_TYPES, LAYER_META } from '../../layers/LayerTypes'
 
 export default function TimelineTrackArea({
@@ -17,6 +18,7 @@ export default function TimelineTrackArea({
     const accentColor = useStore(s => s.accentColor)
     const expandedGraphProps = useStore(s => s.expandedGraphProps)
     const setKeyframeEasing = useStore(s => s.setKeyframeEasing)
+    const assets = useStore(s => s.assets)
 
     const renderKeyframes = (track, propName, propData, idx = null) => {
         if (!propData?.keyframes || propData.keyframes.length === 0) return null
@@ -37,14 +39,20 @@ export default function TimelineTrackArea({
                     onMouseDown={(e) => handleKeyframeInteraction(e, track, propName, kf)}
                     onContextMenu={(e) => {
                         e.preventDefault()
-                        useStore.getState().setContextMenu({
+                        // First select this keyframe so setKeyframeEasing targets it
+                        const store = useStore.getState();
+                        if (!store.selectedKeyframes.some(sk => sk.keyframeId === kf.id)) {
+                            store.setSelectedKeyframes([{ trackId: track.id, propKey: propName, keyframeId: kf.id }]);
+                        }
+                        store.setContextMenu({
                             x: e.clientX, y: e.clientY,
                             options: [
-                                { label: 'Linear', onClick: () => setKeyframeEasing(track.id, propName, kf.id, 'linear') },
-                                { label: 'Ease In', onClick: () => setKeyframeEasing(track.id, propName, kf.id, 'easeIn') },
-                                { label: 'Ease Out', onClick: () => setKeyframeEasing(track.id, propName, kf.id, 'easeOut') },
-                                { label: 'Ease In/Out', onClick: () => setKeyframeEasing(track.id, propName, kf.id, 'easeInOut') },
-                                { label: 'Hold', onClick: () => setKeyframeEasing(track.id, propName, kf.id, 'hold') }
+                                { label: 'Linear',      onClick: () => useStore.getState().setKeyframeEasing('linear') },
+                                { label: 'Ease In',      onClick: () => useStore.getState().setKeyframeEasing('ease-in') },
+                                { label: 'Ease Out',     onClick: () => useStore.getState().setKeyframeEasing('ease-out') },
+                                { label: 'Ease In/Out',  onClick: () => useStore.getState().setKeyframeEasing('ease-in-out') },
+                                { label: 'Bezier (F9)',  onClick: () => useStore.getState().setKeyframeEasing('bezier') },
+                                { label: 'Hold',         onClick: () => useStore.getState().setKeyframeEasing('hold') }
                             ]
                         })
                     }}
@@ -90,6 +98,7 @@ export default function TimelineTrackArea({
         if (clip.isAdjustment) return '🎛 Adjustment'
         if (clip.isNull) return '⬚ Null Object'
         if (clip.isCamera) return '📷 Camera'
+        if (clip.isSolid || track.type === 'solid') return '⬜ Solid'
         return useStore.getState().assets.find(a => a.id === clip.assetId)?.name || 'Unknown'
     }
 
@@ -122,6 +131,12 @@ export default function TimelineTrackArea({
 
                 {activeComp?.tracks?.map((track, i) => {
                     const isSelected = selectedTrack === track.id
+                    
+                    const isAudioTrack = track.type === 'audio' || (track.clips && track.clips.length > 0 && track.clips.every(c => {
+                        const a = assets.find(ass => ass.id === c.assetId);
+                        return a && a.type === 'audio';
+                    }));
+
                     return (
                         <div
                             key={track.id}
@@ -142,6 +157,7 @@ export default function TimelineTrackArea({
                                     const styles = getClipRenderStyle(clip, track)
                                     const label = getClipLabel(clip, track)
                                     const textColor = clip.isNull ? '#fff' : getContrastColor(styles.border)
+                                    const asset = assets.find(a => a.id === clip.assetId)
 
                                     return (
                                         <div
@@ -157,18 +173,29 @@ export default function TimelineTrackArea({
                                             }}
                                             onMouseDown={(e) => handleClipInteraction(e, track, clip, 'move')}
                                         >
+                                            {/* Audio Waveform visualizer */}
+                                            {asset && asset.type === 'audio' && (
+                                                <AudioWaveform 
+                                                    url={asset.url}
+                                                    duration={clip.duration}
+                                                    sourceOffset={clip.sourceOffset || 0}
+                                                    zoom={zoom}
+                                                    color={track.color || '#2D8CFF'}
+                                                />
+                                            )}
+                                            
                                             <div
-                                                className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 opacity-0 group-hover:opacity-100 transition-opacity"
+                                                className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 opacity-0 group-hover:opacity-100 transition-opacity z-10"
                                                 onMouseDown={(e) => handleClipInteraction(e, track, clip, 'resizeLeft')}
                                             />
                                             <span 
-                                                className="absolute left-1.5 top-1/2 -translate-y-1/2 text-2xs truncate select-none drop-shadow-md font-medium" 
+                                                className="absolute left-1.5 top-1/2 -translate-y-1/2 text-2xs truncate select-none drop-shadow-md font-medium z-10 pointer-events-none" 
                                                 style={{ color: textColor, width: 'calc(100% - 12px)' }}
                                             >
                                                 {label}
                                             </span>
                                             <div
-                                                className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 opacity-0 group-hover:opacity-100 transition-opacity"
+                                                className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 opacity-0 group-hover:opacity-100 transition-opacity z-10"
                                                 onMouseDown={(e) => handleClipInteraction(e, track, clip, 'resizeRight')}
                                             />
                                         </div>
@@ -179,13 +206,13 @@ export default function TimelineTrackArea({
                             {/* Expanded properties rows */}
                             {track.expanded && (
                                 <div className="flex flex-col border-b border-ae-border bg-black/30">
-                                    {(!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('position')) && renderExpandedPropRow(track, 'position', true, 0)}
-                                    {(!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('position')) && renderExpandedPropRow(track, 'position', true, 1)}
-                                    {(!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('scale')) && renderExpandedPropRow(track, 'scale')}
-                                    {(!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('rotation')) && renderExpandedPropRow(track, 'rotation')}
-                                    {(!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('opacity')) && renderExpandedPropRow(track, 'opacity')}
+                                    {!isAudioTrack && (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('position')) && renderExpandedPropRow(track, 'position')}
+                                    {!isAudioTrack && (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('scale')) && renderExpandedPropRow(track, 'scale')}
+                                    {!isAudioTrack && (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('rotation')) && renderExpandedPropRow(track, 'rotation')}
+                                    {!isAudioTrack && (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('opacity')) && renderExpandedPropRow(track, 'opacity')}
                                     {track.transform.fov && renderExpandedPropRow(track, 'fov')}
                                     {track.transform.zoom && renderExpandedPropRow(track, 'zoom')}
+                                    {isAudioTrack && renderExpandedPropRow(track.transform.volume ? track : { ...track, transform: { ...track.transform, volume: { value: 100, keyframes: [] } } }, 'volume')}
                                 </div>
                             )}
                         </div>

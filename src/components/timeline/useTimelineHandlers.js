@@ -96,6 +96,7 @@ export function useTimelineHandlers({
         const startX     = e.clientX
         const iStart     = clip.start
         const iDuration  = clip.duration
+        const iSourceOffset = clip.sourceOffset || 0
         const spx        = 1 / zoom
         const snapThr    = 10 / zoom
         let   curTrackId = track.id
@@ -107,7 +108,7 @@ export function useTimelineHandlers({
             const dy = evt.clientY - startY   // eslint-disable-line no-use-before-define
             const ds = dx * spx
             const currentTime = useStore.getState().currentTime
-            let ns = iStart, nd = iDuration
+            let ns = iStart, nd = iDuration, nso = iSourceOffset
             const snaps = [0, currentTime]
             activeComp.tracks.forEach(t => t.clips?.forEach(c => {
                 if (c.id !== clip.id) { snaps.push(c.start); snaps.push(c.start + c.duration) }
@@ -124,6 +125,7 @@ export function useTimelineHandlers({
                 ns = Math.max(0, snap(iStart + ds))
                 nd = iStart + iDuration - ns
                 if (nd < 0.1) { nd = 0.1; ns = iStart + iDuration - 0.1 }
+                nso = Math.max(0, iSourceOffset + (ns - iStart))
             } else if (type === 'resizeRight') {
                 nd = Math.max(0.1, snap(iStart + iDuration + ds) - iStart)
             } else {
@@ -170,7 +172,7 @@ export function useTimelineHandlers({
                     return {
                         ...t,
                         transform: type === 'move' ? shiftedTx : t.transform,
-                        clips: t.clips.map(c => c.id === clip.id ? { ...c, start: ns, duration: nd } : c)
+                        clips: t.clips.map(c => c.id === clip.id ? { ...c, start: ns, duration: nd, sourceOffset: nso } : c)
                     }
                 })
             }))
@@ -276,14 +278,17 @@ export function useTimelineHandlers({
                     })
                 }))
             } else {
+                const isAudio = asset.type === 'audio';
                 const newTrack = {
                     id: 't' + Date.now(), name: asset.name, type: asset.type,
                     color: '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0'),
                     visible: true, locked: false, expanded: false,
                     motionBlur: false, blendMode: 'source-over', parentId: null,
-                    transform: {
+                    transform: isAudio ? {
+                        volume: { value: 100, keyframes: [] }
+                    } : {
                         position: { value: [activeComp.width / 2 || 960, activeComp.height / 2 || 540], keyframes: [] },
-                        scale: { value: 100, keyframes: [] }, rotation: { value: 0, keyframes: [] }, opacity: { value: 100, keyframes: [] }
+                        scale: { value: [100, 100], keyframes: [] }, rotation: { value: 0, keyframes: [] }, opacity: { value: 100, keyframes: [] }
                     },
                     clips: [{ id: 'c' + Date.now(), assetId: asset.id, start: startTime, duration: Math.max(0.1, dur) }]
                 }
@@ -328,7 +333,7 @@ export function useTimelineHandlers({
                 },
                 {
                     label: '⬜  Solid Layer',
-                    onClick: () => addSpecialLayer(LAYER_TYPES.SOLID)
+                    onClick: () => useStore.getState().setShowSolidModal(true)
                 },
             ]
         })

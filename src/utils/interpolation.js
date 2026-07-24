@@ -37,16 +37,35 @@ export function getInterpolatedValue(property, currentTime) {
         }
     }
 
-    // Calculate progress between k1 and k2 (0 to 1)
+    // Interpolate value
+    if (Array.isArray(k1.value)) {
+        return k1.value.map((v, idx) => {
+            let dimProgress = (currentTime - k1.time) / (k2.time - k1.time);
+            if (k1.easing === 'hold') {
+                dimProgress = 0;
+            } else if (k1.easing === 'bezier') {
+                const hOut = (Array.isArray(k1.handleOut) ? k1.handleOut[idx] : k1.handleOut) || { x: 0.33, y: 0 };
+                const hIn = (Array.isArray(k2.handleIn) ? k2.handleIn[idx] : k2.handleIn) || { x: -0.33, y: 0 };
+                const solver = new UnitBezier(hOut.x, hOut.y, 1 + hIn.x, 1 + hIn.y);
+                dimProgress = solver.solve(dimProgress);
+            } else if (k1.easing === 'ease-in') {
+                dimProgress = dimProgress * dimProgress;
+            } else if (k1.easing === 'ease-out') {
+                dimProgress = dimProgress * (2 - dimProgress);
+            } else if (k1.easing === 'ease-in-out') {
+                dimProgress = dimProgress < .5 ? 2 * dimProgress * dimProgress : -1 + (4 - 2 * dimProgress) * dimProgress;
+            }
+            return lerp(v, k2.value[idx], dimProgress);
+        });
+    }
+
     let progress = (currentTime - k1.time) / (k2.time - k1.time);
     
     if (k1.easing === 'hold') {
         progress = 0;
     } else if (k1.easing === 'bezier') {
-        const hOut = k1.handleOut || { x: 0.33, y: 0 };
-        const hIn = k2.handleIn || { x: -0.33, y: 0 };
-        // UnitBezier expects absolute coordinates in [0,1] space.
-        // hOut is relative to (0,0). hIn is relative to (1,1).
+        const hOut = (Array.isArray(k1.handleOut) ? k1.handleOut[0] : k1.handleOut) || { x: 0.33, y: 0 };
+        const hIn = (Array.isArray(k2.handleIn) ? k2.handleIn[0] : k2.handleIn) || { x: -0.33, y: 0 };
         const solver = new UnitBezier(hOut.x, hOut.y, 1 + hIn.x, 1 + hIn.y);
         progress = solver.solve(progress);
     } else if (k1.easing === 'ease-in') {
@@ -57,20 +76,19 @@ export function getInterpolatedValue(property, currentTime) {
         progress = progress < .5 ? 2 * progress * progress : -1 + (4 - 2 * progress) * progress;
     }
     
-    // Interpolate value
-    if (Array.isArray(k1.value)) {
-        return k1.value.map((v, idx) => lerp(v, k2.value[idx], progress));
-    }
-    
     return lerp(k1.value, k2.value, progress);
 }
 
 export function getInterpolatedTransform(trackTransform, currentTime) {
-    if (!trackTransform) return { position: [0,0], scale: 100, rotation: 0, opacity: 100 };
+    if (!trackTransform) return { position: [0,0], scale: [100, 100], rotation: 0, opacity: 100, volume: 100 };
+    let scale = getInterpolatedValue(trackTransform.scale ?? [100, 100], currentTime);
+    if (typeof scale === 'number') scale = [scale, scale];
+
     return {
         position: getInterpolatedValue(trackTransform.position ?? [0,0], currentTime),
-        scale: getInterpolatedValue(trackTransform.scale ?? 100, currentTime),
+        scale: scale,
         rotation: getInterpolatedValue(trackTransform.rotation ?? 0, currentTime),
-        opacity: getInterpolatedValue(trackTransform.opacity ?? 100, currentTime)
+        opacity: getInterpolatedValue(trackTransform.opacity ?? 100, currentTime),
+        volume: trackTransform.volume ? getInterpolatedValue(trackTransform.volume, currentTime) : 100
     };
 }

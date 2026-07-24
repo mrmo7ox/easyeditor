@@ -19,6 +19,11 @@ export default function Viewport() {
   const canvasRef = useRef(null)
   const containerRef = useRef(null)
   const mediaElementsRef = useRef(new Map())
+  
+  // Expose to window for RenderModal to capture audio
+  useEffect(() => {
+      window.__mediaElements = mediaElementsRef.current;
+  }, [])
 
   const [viewZoom, setViewZoom] = useState(1)
   const [viewPan, setViewPan] = useState({ x: 0, y: 0 })
@@ -80,20 +85,23 @@ export default function Viewport() {
       if (!clip) continue;
 
       const asset = assets.find(a => a.id === clip.assetId);
-      if (!asset) continue;
+      if (!asset && !clip.isSolid && track.type !== 'solid') continue;
 
       const transform = getInterpolatedTransform(track.transform, currentTime);
       const x = transform.position?.[0] ?? compW / 2;
       const y = transform.position?.[1] ?? compH / 2;
-      const scale = (transform.scale ?? 100) / 100;
+      let sc = transform.scale ?? [100, 100];
+      if (typeof sc === 'number') sc = [sc, sc];
+      const scaleX = sc[0] / 100;
+      const scaleY = sc[1] / 100;
       const rotation = ((transform.rotation ?? 0) * Math.PI) / 180;
 
       const dx = cx - x;
       const dy = cy - y;
       const cos = Math.cos(-rotation);
       const sin = Math.sin(-rotation);
-      const localX = (dx * cos - dy * sin) / scale;
-      const localY = (dx * sin + dy * cos) / scale;
+      const localX = (dx * cos - dy * sin) / (scaleX || 1);
+      const localY = (dx * sin + dy * cos) / (scaleY || 1);
 
       let w = asset.width || (asset.type === 'composition' ? 1920 : 400);
       let h = asset.height || (asset.type === 'composition' ? 1080 : 300);
@@ -179,7 +187,7 @@ export default function Viewport() {
             blendMode: 'source-over',
             transform: {
               position: { value: [compX, compY], keyframes: [] },
-              scale: { value: 100, keyframes: [] },
+              scale: { value: [100, 100], keyframes: [] },
               rotation: { value: 0, keyframes: [] },
               opacity: { value: 100, keyframes: [] }
             },
@@ -218,6 +226,7 @@ export default function Viewport() {
         ctx.fillRect(0, 0, canvas.width, canvas.height)
       }
       renderDepth = 0
+      const usedMediaIds = new Set();
 
       const drawComposition = (compId, timeOffset) => {
         if (renderDepth > 10) return
@@ -237,6 +246,11 @@ export default function Viewport() {
           
           const parentAbsolute = resolveAbsoluteTransform(track.parentId, timeOffset, visited)
           
+          let pScale = parentAbsolute.scale ?? [100, 100];
+          if (typeof pScale === 'number') pScale = [pScale, pScale];
+          let lScale = local.scale ?? [100, 100];
+          if (typeof lScale === 'number') lScale = [lScale, lScale];
+
           return {
             ...local,
             // Simple additive positioning for 2D parenting (relative to comp center)
@@ -245,19 +259,15 @@ export default function Viewport() {
               (parentAbsolute.position?.[1] ?? 0) + (local.position?.[1] ?? 0) - (comp.height / 2 || 540)
             ],
             rotation: (parentAbsolute.rotation ?? 0) + (local.rotation ?? 0),
-            scale: ((parentAbsolute.scale ?? 100) / 100) * (local.scale ?? 100),
+            scale: [(pScale[0] / 100) * lScale[0], (pScale[1] / 100) * lScale[1]],
             opacity: ((parentAbsolute.opacity ?? 100) / 100) * (local.opacity ?? 100)
           }
         }
 
         for (let i = tracks.length - 1; i >= 0; i--) {
           const track = tracks[i]
-          if (track.visible === false) continue
           const clip = track.clips?.find(c => timeOffset >= c.start && timeOffset < c.start + c.duration)
           if (!clip) continue
-
-          // Skip invisible helper layers from rendering to canvas
-          if (clip.isNull || clip.isCamera) continue
 
           const asset = currentAssets.find(a => a.id === clip.assetId)
           const transform = resolveAbsoluteTransform(track.id, timeOffset)
@@ -269,7 +279,10 @@ export default function Viewport() {
           let isVideoReady = false;
           let isImageReady = false;
 
-          if (clip.isSolid) {
+          if (asset && asset.type === 'solid') {
+              w = asset.width || comp.width || 1920;
+              h = asset.height || comp.height || 1080;
+          } else if (clip.isSolid) {
               w = clip.solidWidth || comp.width || 1920;
               h = clip.solidHeight || comp.height || 1080;
           }
@@ -280,8 +293,15 @@ export default function Viewport() {
               if (asset.type === 'video') {
                 mediaEl = document.createElement('video');
                 mediaEl.src = asset.url;
-                mediaEl.muted = true;
+                mediaEl.muted = track.audioEnabled === false;
                 mediaEl.playsInline = true;
+                mediaEl.preload = "auto";
+                mediaEl.load();
+              }
+              else if (asset.type === 'audio') {
+                mediaEl = new Audio();
+                mediaEl.src = asset.url;
+                mediaEl.muted = track.audioEnabled === false;
                 mediaEl.preload = "auto";
                 mediaEl.load();
               }
@@ -289,14 +309,22 @@ export default function Viewport() {
               if (mediaEl) mediaElementsRef.current.set(asset.id, mediaEl)
             }
 
-            w = mediaEl?.naturalWidth || mediaEl?.videoWidth || asset.width || comp.width || 1920
-            h = mediaEl?.naturalHeight || mediaEl?.videoHeight || asset.height || comp.height || 1080
+            if (asset.type === 'video' && mediaEl && mediaEl.readyState >= 2) isVideoReady = true;
+            if (asset.type === 'image' && mediaEl && mediaEl.complete && mediaEl.naturalWidth > 0) isImageReady = true;
 
-            isVideoReady = asset.type === 'video' && mediaEl?.readyState >= 2;
-            isImageReady = asset.type === 'image' && mediaEl?.complete && mediaEl.naturalWidth > 0;
+            if (asset.type !== 'solid' && asset.type !== 'composition') {
+                w = mediaEl?.naturalWidth || mediaEl?.videoWidth || asset.width || w;
+                h = mediaEl?.naturalHeight || mediaEl?.videoHeight || asset.height || h;
+            }
 
-            if (mediaEl && asset.type === 'video') {
-              const targetTime = timeOffset - clip.start
+            if (mediaEl && (asset.type === 'video' || asset.type === 'audio')) {
+              usedMediaIds.add(asset.id);
+              mediaEl.muted = track.audioEnabled === false;
+              // Audio volume from transform, default 100
+              const vol = transform.volume !== undefined ? Math.max(0, Math.min(100, transform.volume)) / 100 : 1;
+              if (mediaEl.volume !== vol) mediaEl.volume = vol;
+              
+              const targetTime = timeOffset - clip.start + (clip.sourceOffset || 0)
               const drift = Math.abs(mediaEl.currentTime - targetTime)
               // Only seek if drift is large (during playback) or if paused and the target time changed
               if (drift > (isPlaying ? 0.25 : 0.01)) {
@@ -315,52 +343,61 @@ export default function Viewport() {
           ctx.globalCompositeOperation = blendMode;
 
           let renderedWithBlur = false;
-          if (currentComp.motionBlurEnabled && track.motionBlur) {
-            const shutterAngle = currentComp.shutterAngle ?? 180;
-            const shutterSamples = currentComp.shutterSamples ?? 8;
-            const blurDuration = (shutterAngle / 360) * (1 / (currentComp.fps || 30));
+          if (track.motionBlur && isPlaying) {
+            const blurDuration = 1 / (comp.fps || 30);
+            const shutterSamples = 8;
+            
+            // Only blur if the layer is actually moving
+            if (timeOffset > 0) {
+              const tA = resolveAbsoluteTransform(track.id, Math.max(0, timeOffset - blurDuration / 2));
+              const tB = resolveAbsoluteTransform(track.id, timeOffset + blurDuration / 2);
+              let sA = tA.scale ?? [100,100]; if (typeof sA === 'number') sA = [sA, sA];
+              let sB = tB.scale ?? [100,100]; if (typeof sB === 'number') sB = [sB, sB];
+              const isMoving =
+                Math.abs((tA.position?.[0] ?? 0) - (tB.position?.[0] ?? 0)) > 0.1 ||
+                Math.abs((tA.position?.[1] ?? 0) - (tB.position?.[1] ?? 0)) > 0.1 ||
+                Math.abs(sA[0] - sB[0]) > 0.1 || Math.abs(sA[1] - sB[1]) > 0.1 ||
+                Math.abs((tA.rotation ?? 0) - (tB.rotation ?? 0)) > 0.1;
 
-            const timeA = Math.max(0, timeOffset - blurDuration / 2);
-            const timeB = timeOffset + blurDuration / 2;
-            const transA = getInterpolatedTransform(track.transform, timeA);
-            const transB = getInterpolatedTransform(track.transform, timeB);
+              if (isMoving) {
+                renderedWithBlur = true;
+                for (let s = 1; s <= shutterSamples; s++) {
+                  const phaseOffset = (s / shutterSamples) - 0.5;
+                  const blurTime = Math.max(0, timeOffset + phaseOffset * blurDuration);
 
-            const isMoving =
-              Math.abs((transA.position?.[0] ?? 0) - (transB.position?.[0] ?? 0)) > 0.1 ||
-              Math.abs((transA.position?.[1] ?? 0) - (transB.position?.[1] ?? 0)) > 0.1 ||
-              Math.abs((transA.scale ?? 100) - (transB.scale ?? 100)) > 0.1 ||
-              Math.abs((transA.rotation ?? 0) - (transB.rotation ?? 0)) > 0.1;
+                  const bTrans = resolveAbsoluteTransform(track.id, blurTime);
+                  const bx = bTrans.position?.[0] ?? comp.width / 2;
+                  const by = bTrans.position?.[1] ?? comp.height / 2;
+                  
+                  let bSc = bTrans.scale ?? [100, 100];
+                  if (typeof bSc === 'number') bSc = [bSc, bSc];
+                  const bScaleX = bSc[0] / 100;
+                  const bScaleY = bSc[1] / 100;
+                  
+                  const bRot = ((bTrans.rotation ?? 0) * Math.PI) / 180;
 
-            if (isMoving) {
-              renderedWithBlur = true;
-              for (let s = 1; s <= shutterSamples; s++) {
-                const phaseOffset = (s / shutterSamples) - 0.5;
-                const blurTime = Math.max(0, timeOffset + phaseOffset * blurDuration);
+                  ctx.save();
+                  ctx.globalAlpha = opacity * (2.5 / shutterSamples);
+                  ctx.translate(bx, by);
+                  ctx.rotate(bRot);
+                  ctx.scale(bScaleX, bScaleY);
 
-                const bTrans = getInterpolatedTransform(track.transform, blurTime);
-                const bx = bTrans.position?.[0] ?? comp.width / 2;
-                const by = bTrans.position?.[1] ?? comp.height / 2;
-                const bScale = (bTrans.scale ?? 100) / 100;
-                const bRot = ((bTrans.rotation ?? 0) * Math.PI) / 180;
-
-                ctx.save();
-                ctx.globalAlpha = opacity * (2.5 / shutterSamples);
-                ctx.translate(bx, by);
-                ctx.rotate(bRot);
-                ctx.scale(bScale, bScale);
-
-                try {
-                  if (!asset) {
-                    ctx.fillStyle = track.color || '#2D8CFF';
-                    ctx.fillRect(-w / 2, -h / 2, w, h);
-                  } else if (asset.type === 'composition') {
-                    ctx.translate(-w / 2, -h / 2);
-                    drawComposition(asset.id, blurTime - clip.start);
-                  } else if (isVideoReady || isImageReady) {
-                    ctx.drawImage(mediaEl, -w / 2, -h / 2, w, h);
-                  }
-                } catch (e) { }
-                ctx.restore();
+                  try {
+                    if (clip.isSolid || track.type === 'solid') {
+                      ctx.fillStyle = clip.solidColor || track.color || '#2D8CFF';
+                      ctx.fillRect(-w / 2, -h / 2, w, h);
+                    } else if (!asset) {
+                      ctx.fillStyle = track.color || '#2D8CFF';
+                      ctx.fillRect(-w / 2, -h / 2, w, h);
+                    } else if (asset.type === 'composition') {
+                      ctx.translate(-w / 2, -h / 2);
+                      drawComposition(asset.id, blurTime - clip.start);
+                    } else if (isVideoReady || isImageReady) {
+                      ctx.drawImage(mediaEl, -w / 2, -h / 2, w, h);
+                    }
+                  } catch (e) { }
+                  ctx.restore();
+                }
               }
             }
           }
@@ -368,50 +405,66 @@ export default function Viewport() {
           if (!renderedWithBlur) {
             const x = transform.position?.[0] ?? comp.width / 2;
             const y = transform.position?.[1] ?? comp.height / 2;
-            const scale = (transform.scale ?? 100) / 100;
+            
+            let sc = transform.scale ?? [100, 100];
+            if (typeof sc === 'number') sc = [sc, sc];
+            const scaleX = sc[0] / 100;
+            const scaleY = sc[1] / 100;
+            
             const rotation = ((transform.rotation ?? 0) * Math.PI / 180);
 
             ctx.globalAlpha = opacity;
             ctx.translate(x, y);
             ctx.rotate(rotation);
-            ctx.scale(scale, scale);
+            ctx.scale(scaleX, scaleY);
 
             if (track.type === 'adjustment' || clip.isAdjustment) {
-                // Adjustment layers are invisible (they only apply effects below them)
-            } else if (track.type === 'null') {
-                // Null layers are invisible in the final render
-            } else if (track.type === 'camera') {
-                // Cameras are invisible in the final render
-            } else if (track.type === 'solid' || clip.isSolid) {
-                ctx.fillStyle = clip.solidColor || track.color || '#ffffff';
-                ctx.fillRect(-w/2, -h/2, w, h);
-            } else if (!asset) {
-                ctx.fillStyle = track.color || '#2D8CFF';
-                ctx.fillRect(-w/2, -h/2, w, h);
-            } else if (comp.type === 'composition' && clip.assetId === activeComp.id) {
-              ctx.translate(-w / 2, -h / 2)
-              renderDepth++
-              drawComposition(asset.id, timeOffset - clip.start)
-              renderDepth--
-            } else {
-              let drawn = false;
-              try {
-                if (isVideoReady || isImageReady) {
-                  ctx.drawImage(mediaEl, -w / 2, -h / 2, w, h)
-                  drawn = true;
-                }
-              } catch (e) { drawn = false; }
+                // Adjustment layers are invisible
+            } else if (track.type === 'null' || clip.isNull) {
+                // Null layers are invisible
+            } else if (track.type === 'camera' || clip.isCamera) {
+                // Cameras are invisible
+            } else if (track.visible !== false) {
+                let drawn = false;
+                try {
+                    if (asset && (asset.type === 'video' || asset.type === 'image')) {
+                        ctx.save(); // Isolate clip() region
+                        ctx.beginPath();
+                        ctx.rect(-w/2, -h/2, w, h);
+                        ctx.clip();
+                        if (asset.type === 'video' && isVideoReady) {
+                            ctx.drawImage(mediaEl, -w/2, -h/2, w, h);
+                            drawn = true;
+                        } else if (asset.type === 'image' && isImageReady) {
+                            ctx.drawImage(mediaEl, -w/2, -h/2, w, h);
+                            drawn = true;
+                        }
+                        ctx.restore(); // Release clip() region
+                    } else if (clip.isSolid || track.type === 'solid') {
+                        ctx.fillStyle = clip.solidColor || track.color || '#ffffff';
+                        ctx.fillRect(-w/2, -h/2, w, h);
+                        drawn = true;
+                    } else if (!asset) {
+                        ctx.fillStyle = track.color || '#2D8CFF';
+                        ctx.fillRect(-w/2, -h/2, w, h);
+                        drawn = true;
+                    } else if (asset?.type === 'composition') {
+                        ctx.translate(-w / 2, -h / 2);
+                        drawComposition(asset.id, timeOffset - clip.start);
+                        drawn = true;
+                    }
+                } catch (e) { drawn = false; }
 
-              if (!drawn) {
-                ctx.fillStyle = 'rgba(80, 80, 80, 0.8)';
-                ctx.fillRect(-w / 2, -h / 2, w, h);
-                ctx.strokeStyle = '#fff';
-                ctx.strokeRect(-w / 2, -h / 2, w, h);
-                ctx.fillStyle = '#fff';
-                ctx.font = '14px Arial';
-                ctx.textAlign = 'center';
-                ctx.fillText(asset.name + ' (Loading...)', 0, 0);
-              }
+                if (!drawn && asset && asset.type !== 'audio' && asset.type !== 'composition') {
+                    ctx.fillStyle = 'rgba(80, 80, 80, 0.8)';
+                    ctx.fillRect(-w / 2, -h / 2, w, h);
+                    ctx.strokeStyle = '#fff';
+                    ctx.strokeRect(-w / 2, -h / 2, w, h);
+                    ctx.fillStyle = '#fff';
+                    ctx.font = '14px Arial';
+                    ctx.textAlign = 'center';
+                    ctx.fillText(asset.name + ' (Loading...)', 0, 0);
+                }
             }
           }
           ctx.restore();
@@ -419,6 +472,14 @@ export default function Viewport() {
       }
 
       drawComposition(currentComp.id, currentTime)
+
+      // Pause any media elements that weren't drawn in this frame (e.g. clip ended or cut)
+      mediaElementsRef.current.forEach((mediaEl, assetId) => {
+          if (!usedMediaIds.has(assetId) && typeof mediaEl.pause === 'function' && !mediaEl.paused) {
+              mediaEl.pause();
+          }
+      });
+
       animationFrameId = requestAnimationFrame(render)
     }
 
@@ -434,9 +495,11 @@ export default function Viewport() {
   let gizmoW = 100, gizmoH = 100
   if (gizmoTrack) {
     const clip = gizmoTrack.clips?.find(c => currentTime >= c.start && currentTime < c.start + c.duration)
-    if (clip?.isSolid) {
-        gizmoW = clip.solidWidth || 100;
-        gizmoH = clip.solidHeight || 100;
+    if (gizmoTrack.type === 'solid' || clip?.isSolid) {
+        // Solid layer: check clip dimensions, then asset, then comp defaults
+        const asset = clip ? assets.find(a => a.id === clip.assetId) : null;
+        gizmoW = clip?.solidWidth || asset?.width || compW;
+        gizmoH = clip?.solidHeight || asset?.height || compH;
     } else if (gizmoTrack.type === 'null' || gizmoTrack.type === 'adjustment' || gizmoTrack.type === 'camera') {
         gizmoW = 100;
         gizmoH = 100;
@@ -456,7 +519,7 @@ export default function Viewport() {
     return Math.sign(x) === Math.sign(y) ? 'cursor-nwse-resize' : 'cursor-nesw-resize';
   };
 
-  const handleGizmoDrag = useCallback((e, mode, customCursor = null) => {
+  const handleGizmoDrag = useCallback((e, mode, customCursor = null, handleIndex = -1) => {
     e.stopPropagation()
     e.preventDefault()
     if (!gizmoTrack) return
@@ -466,7 +529,9 @@ export default function Viewport() {
     const startY = e.clientY
     const startTransform = getInterpolatedTransform(gizmoTrack.transform, currentTime)
     const startPos = [...(startTransform.position || [compW / 2, compH / 2])]
-    const startScale = startTransform.scale ?? 100
+    let startScale = startTransform.scale ?? [100, 100];
+    if (typeof startScale === 'number') startScale = [startScale, startScale];
+    
     const startRot = startTransform.rotation ?? 0
 
     const containerRect = containerRef.current?.getBoundingClientRect()
@@ -523,9 +588,42 @@ export default function Viewport() {
           if (mode === 'move') {
             setPropValue('position', [startPos[0] + dx, startPos[1] + dy]);
           } else if (mode === 'scale') {
-            const currentDist = Math.hypot(evt.clientX - screenCX, evt.clientY - screenCY)
-            const scaleMultiplier = initialDist === 0 ? 1 : currentDist / initialDist
-            setPropValue('scale', Math.max(1, startScale * scaleMultiplier));
+            const angleRad = -startRot * Math.PI / 180;
+            const localDx = dx * Math.cos(angleRad) - dy * Math.sin(angleRad);
+            const localDy = dx * Math.sin(angleRad) + dy * Math.cos(angleRad);
+            
+            const gw = Math.max(1, gizmoW);
+            const gh = Math.max(1, gizmoH);
+            
+            let scaleDeltaX = 0;
+            let scaleDeltaY = 0;
+
+            if (handleIndex === 0 || handleIndex === 3 || handleIndex === 6) scaleDeltaX = -localDx * 200 / gw;
+            if (handleIndex === 1 || handleIndex === 2 || handleIndex === 7) scaleDeltaX = localDx * 200 / gw;
+            
+            if (handleIndex === 0 || handleIndex === 1 || handleIndex === 4) scaleDeltaY = -localDy * 200 / gh;
+            if (handleIndex === 2 || handleIndex === 3 || handleIndex === 5) scaleDeltaY = localDy * 200 / gh;
+
+            scaleDeltaX *= Math.sign(startScale[0] || 1);
+            scaleDeltaY *= Math.sign(startScale[1] || 1);
+
+            let newScaleX = startScale[0] + scaleDeltaX;
+            let newScaleY = startScale[1] + scaleDeltaY;
+
+            if (evt.shiftKey) {
+                // Constrain proportions: use the axis with the largest relative change
+                const ratioX = newScaleX / (startScale[0] || 1);
+                const ratioY = newScaleY / (startScale[1] || 1);
+                // If it's a corner handle, apply the dominant ratio
+                if (handleIndex < 4) {
+                    const dominantRatio = Math.abs(ratioX - 1) > Math.abs(ratioY - 1) ? ratioX : ratioY;
+                    newScaleX = startScale[0] * dominantRatio;
+                    newScaleY = startScale[1] * dominantRatio;
+                }
+            }
+
+            const clampScale = (v) => Math.abs(v) < 0.1 ? Math.sign(v || 1) * 0.1 : v;
+            setPropValue('scale', [clampScale(newScaleX), clampScale(newScaleY)]);
           } else if (mode === 'rotate') {
             const currentAngle = Math.atan2(evt.clientY - screenCY, evt.clientX - screenCX);
             const deltaAngle = (currentAngle - initialAngle) * (180 / Math.PI);
@@ -652,6 +750,7 @@ export default function Viewport() {
             />
 
             <canvas
+              id="viewport-canvas"
               ref={canvasRef}
               width={compW}
               height={compH}
@@ -675,10 +774,17 @@ export default function Viewport() {
             {showGizmo && gizmoTransform && (() => {
               const px = gizmoTransform.position?.[0] ?? compW / 2
               const py = gizmoTransform.position?.[1] ?? compH / 2
-              const sc = (gizmoTransform.scale ?? 100) / 100
+              
+              let sc = gizmoTransform.scale ?? [100, 100];
+              if (typeof sc === 'number') sc = [sc, sc];
+              const scX = sc[0] / 100;
+              const scY = sc[1] / 100;
+
               const rot = gizmoTransform.rotation ?? 0
-              const hw = (gizmoW * sc) / 2
-              const hh = (gizmoH * sc) / 2
+              const hw = Math.abs(gizmoW * scX) / 2
+              const hh = Math.abs(gizmoH * scY) / 2
+              const rWidth = Math.abs(gizmoW * scX)
+              const rHeight = Math.abs(gizmoH * scY)
 
               const strokeW = 1.5 / viewZoom
               const hs = 10 / viewZoom
@@ -693,12 +799,12 @@ export default function Viewport() {
                 >
                   <g transform={`translate(${px},${py}) rotate(${rot})`} style={{ pointerEvents: 'auto' }}>
                     <rect
-                      x={-hw} y={-hh} width={gizmoW * sc} height={gizmoH * sc}
+                      x={-hw} y={-hh} width={rWidth} height={rHeight}
                       fill="none" stroke={pColor} strokeWidth={strokeW}
                       style={{ filter: 'drop-shadow(0px 1px 2px rgba(0,0,0,0.5))' }}
                     />
                     <rect
-                      x={-hw} y={-hh} width={gizmoW * sc} height={gizmoH * sc}
+                      x={-hw} y={-hh} width={rWidth} height={rHeight}
                       fill="transparent"
                       className="cursor-move"
                       style={{ pointerEvents: 'all' }}
@@ -722,7 +828,7 @@ export default function Viewport() {
                             fill="#FFF" stroke={pColor} strokeWidth={strokeW}
                             className={scaleCursorClass}
                             style={{ pointerEvents: 'all', filter: 'drop-shadow(0px 1px 3px rgba(0,0,0,0.5))' }}
-                            onMouseDown={(e) => handleGizmoDrag(e, 'scale', scaleCursorClass)}
+                            onMouseDown={(e) => handleGizmoDrag(e, 'scale', scaleCursorClass, i)}
                           />
                         </g>
                       )
