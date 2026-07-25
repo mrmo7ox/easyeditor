@@ -172,6 +172,12 @@ export default function TimelineTrackArea({
                                                 zIndex: isClipSelected ? 10 : 1
                                             }}
                                             onMouseDown={(e) => handleClipInteraction(e, track, clip, 'move')}
+                                            onDoubleClick={(e) => {
+                                                e.stopPropagation();
+                                                if (asset && asset.type === 'composition') {
+                                                    useStore.getState().setActiveCompositionId(asset.id);
+                                                }
+                                            }}
                                         >
                                             {/* Audio Waveform visualizer */}
                                             {asset && asset.type === 'audio' && (
@@ -213,6 +219,16 @@ export default function TimelineTrackArea({
                                     {track.transform.fov && renderExpandedPropRow(track, 'fov')}
                                     {track.transform.zoom && renderExpandedPropRow(track, 'zoom')}
                                     {isAudioTrack && renderExpandedPropRow(track.transform.volume ? track : { ...track, transform: { ...track.transform, volume: { value: 100, keyframes: [] } } }, 'volume')}
+                                    {track.effects && track.effects.map(effect => (
+                                        <React.Fragment key={effect.instanceId}>
+                                            {effect.controls.map(ctrl => {
+                                                const propKey = `effect_${effect.instanceId}_${ctrl.id}`;
+                                                return (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes(propKey))
+                                                    ? renderExpandedPropRow(track, propKey)
+                                                    : null;
+                                            })}
+                                        </React.Fragment>
+                                    ))}
                                 </div>
                             )}
                         </div>

@@ -378,6 +378,17 @@ export default function TimelineTrackHeader({
                                 {track.transform.zoom && renderInlineProperty(track.id, track.transform, 'Zoom', 'zoom', false, null, '%')}
                                 {/* Audio Specific */}
                                 {isAudioTrack && renderInlineProperty(track.id, track.transform.volume ? track.transform : { ...track.transform, volume: { value: 100, keyframes: [] } }, 'Volume', 'volume', false, null, '%')}
+                                {/* Effects Properties */}
+                                {track.effects && track.effects.map(effect => (
+                                    <React.Fragment key={effect.instanceId}>
+                                        {effect.controls.map(ctrl => {
+                                            const propKey = `effect_${effect.instanceId}_${ctrl.id}`;
+                                            return (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes(propKey)) 
+                                                ? renderInlineProperty(track.id, track.transform, `${effect.name} - ${ctrl.label}`, propKey, false, null, '')
+                                                : null;
+                                        })}
+                                    </React.Fragment>
+                                ))}
                             </div>
                         )}
                     </div>

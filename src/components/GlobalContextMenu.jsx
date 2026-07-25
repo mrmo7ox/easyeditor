@@ -34,13 +34,14 @@ export default function GlobalContextMenu() {
             {contextMenu.options.map((opt, i) => (
                 <div
                     key={i}
-                    className="px-4 py-1.5 text-xs text-ae-text hover:bg-ae-accent hover:text-white cursor-pointer transition-colors"
+                    className="px-4 py-1.5 text-xs text-ae-text hover:bg-ae-accent hover:text-white cursor-pointer transition-colors flex items-center gap-2"
                     onClick={() => {
                         opt.onClick();
                         setContextMenu(null);
                     }}
                 >
-                    {opt.label}
+                    {opt.icon && <span className="opacity-70 flex-shrink-0">{opt.icon}</span>}
+                    <span>{opt.label}</span>
                 </div>
             ))}
         </div>

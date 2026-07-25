@@ -10,6 +10,7 @@ export default function Modals() {
 
     const editingCompId = useStore(state => state.editingCompId)
     const setEditingCompId = useStore(state => state.setEditingCompId)
+    const setActiveCompositionId = useStore(state => state.setActiveCompositionId)
 
     const assets = useStore(state => state.assets)
     const addAsset = useStore(state => state.addAsset)
@@ -20,9 +21,6 @@ export default function Modals() {
         name: 'Comp 1', width: 1920, height: 1080, fps: 30, duration: 60,
         bgColor: '#000000', shutterAngle: 180, shutterSamples: 8, motionBlurEnabled: false
     });
-
-    const [isDragging, setIsDragging] = useState(false)
-    const fileInputRef = useRef(null)
 
     // Sync Modal inputs if we are in "Edit Mode"
     useEffect(() => {
@@ -59,8 +57,9 @@ export default function Modals() {
             });
             setStatusMessage(`Updated Composition: ${compSettings.name}`);
         } else {
+            const newId = 'comp_' + Date.now();
             addAsset({
-                id: 'comp_' + Date.now(),
+                id: newId,
                 type: 'composition',
                 name: compSettings.name,
                 width: compSettings.width,
@@ -74,6 +73,7 @@ export default function Modals() {
                 workArea: [0, Math.min(10, compSettings.duration)],
                 tracks: []
             });
+            setActiveCompositionId(newId);
             setStatusMessage(`Created Composition: ${compSettings.name}`);
         }
         setShowCompModal(false);
@@ -85,71 +85,8 @@ export default function Modals() {
         setEditingCompId(null);
     }
 
-    const processFiles = async (files) => {
-        if (!files || !files.length) return;
-        for (const file of Array.from(files)) {
-            const type = file.type.startsWith('video/') ? 'video'
-                : file.type.startsWith('audio/') ? 'audio'
-                    : file.type.startsWith('image/') ? 'image'
-                        : 'unknown';
-            if (type === 'unknown') continue;
-
-            const metadata = await getMediaMetadata(file, type);
-            addAsset({
-                id: 'a_' + Date.now() + Math.random().toString(36).slice(2, 6),
-                name: file.name,
-                type: type,
-                duration: metadata.duration,
-                width: metadata.width,
-                height: metadata.height,
-                url: metadata.url,
-                file: metadata.file
-            });
-        }
-        setShowImportModal(false)
-        setStatusMessage(`Imported ${files.length} file(s)`);
-    }
-
-    const handleDrop = (e) => {
-        e.preventDefault();
-        setIsDragging(false);
-        if (e.dataTransfer.files && e.dataTransfer.files.length) {
-            processFiles(e.dataTransfer.files);
-        }
-    }
-
     return (
         <>
-            {showImportModal && (
-                <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4">
-                    <div className="bg-ae-panel border border-ae-border rounded-lg p-6 max-w-md w-full">
-                        <h3 className="text-sm font-semibold text-ae-text mb-4">Import Assets</h3>
-                        <div
-                            className={`border-2 border-dashed rounded-lg p-8 text-center transition-colors cursor-pointer ${isDragging ? 'border-ae-accent bg-ae-active/20' : 'border-ae-border hover:border-ae-accent'}`}
-                            onDrop={handleDrop}
-                            onDragOver={(e) => { e.preventDefault(); setIsDragging(true); }}
-                            onDragLeave={(e) => { e.preventDefault(); setIsDragging(false); }}
-                            onClick={() => fileInputRef.current?.click()}
-                        >
-                            <div className="text-3xl mb-2"> </div>
-                            <p className="text-2xs text-ae-muted mb-2">Drag & drop files here</p>
-                            <p className="text-2xs text-ae-muted">or</p>
-                            <button className="mt-2 px-4 py-1.5 bg-ae-accent text-white rounded text-2xs hover:bg-ae-blue transition-colors">Browse Files</button>
-                            <input
-                                type="file"
-                                className="hidden"
-                                ref={fileInputRef}
-                                multiple
-                                accept="video/*,audio/*,image/*"
-                                onChange={(e) => processFiles(e.target.files)}
-                            />
-                        </div>
-                        <div className="mt-4 flex justify-end">
-                            <button onClick={() => setShowImportModal(false)} className="px-3 py-1 bg-ae-surface border border-ae-border rounded text-2xs text-ae-muted hover:text-ae-text">Cancel</button>
-                        </div>
-                    </div>
-                </div>
-            )}
 
             {showCompModal && (
                 <div className="fixed inset-0 bg-black/50 z-[100] flex items-center justify-center p-4">

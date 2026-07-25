@@ -3,6 +3,15 @@ import React, { useEffect, useRef, useState } from 'react';
 // Cache decoded audio buffers to prevent fetching and decoding the same file repeatedly
 const audioBufferCache = new Map();
 
+// Reuse a single AudioContext to prevent exceeding the browser's hardware limit (typically 6)
+let sharedAudioContext = null;
+const getAudioContext = () => {
+    if (!sharedAudioContext) {
+        sharedAudioContext = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    return sharedAudioContext;
+};
+
 export default function AudioWaveform({ url, duration, sourceOffset, zoom, color = '#2D8CFF' }) {
     const canvasRef = useRef(null);
     const [peaks, setPeaks] = useState(null);
@@ -20,7 +29,7 @@ export default function AudioWaveform({ url, duration, sourceOffset, zoom, color
             try {
                 const response = await fetch(url);
                 const arrayBuffer = await response.arrayBuffer();
-                const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                const audioContext = getAudioContext();
                 const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
                 
                 // Calculate peaks (e.g., 100 peaks per second)
@@ -35,15 +44,15 @@ export default function AudioWaveform({ url, duration, sourceOffset, zoom, color
                 const computedPeaks = new Float32Array(numPeaks);
                 
                 for (let i = 0; i < numPeaks; i++) {
-                    let min = 1.0;
-                    let max = -1.0;
+                    let peak = 0;
                     for (let j = 0; j < step; j++) {
-                        const datum = channelData[(i * step) + j]; 
-                        if (datum < min) min = datum;
-                        if (datum > max) max = datum;
+                        const idx = (i * step) + j;
+                        if (idx >= totalSamples) break;
+                        const datum = Math.abs(channelData[idx]); 
+                        if (datum > peak) peak = datum;
                     }
                     // Store the absolute maximum for this chunk
-                    computedPeaks[i] = Math.max(Math.abs(min), Math.abs(max));
+                    computedPeaks[i] = peak;
                 }
 
                 audioBufferCache.set(url, { data: computedPeaks, samplesPerSecond, duration: totalDuration });
@@ -66,7 +75,7 @@ export default function AudioWaveform({ url, duration, sourceOffset, zoom, color
         const canvas = canvasRef.current;
         const ctx = canvas.getContext('2d');
         const width = duration * zoom;
-        const height = canvas.height;
+        const height = canvas.clientHeight || 22; // Use clientHeight to avoid infinite scaling on re-renders
         
         // Match CSS display width exactly for high DPI
         canvas.width = width * (window.devicePixelRatio || 1);
@@ -85,31 +94,33 @@ export default function AudioWaveform({ url, duration, sourceOffset, zoom, color
 
         const { data, samplesPerSecond } = peaks;
         const startSampleIndex = Math.floor(sourceOffset * samplesPerSecond);
-        const endSampleIndex = Math.floor((sourceOffset + duration) * samplesPerSecond);
         
-        const numSamplesToDraw = endSampleIndex - startSampleIndex;
-        if (numSamplesToDraw <= 0) return;
+        const secondsPerPixel = 1 / zoom;
+        const samplesPerPixel = secondsPerPixel * samplesPerSecond;
 
-        // How many pixels wide is each sample?
-        const pixelsPerSample = width / numSamplesToDraw;
+        // Draw at most 1 line per pixel to prevent performance issues
+        for (let x = 0; x < width; x++) {
+            const startIdx = Math.floor(startSampleIndex + x * samplesPerPixel);
+            let endIdx = Math.floor(startSampleIndex + (x + 1) * samplesPerPixel);
+            if (endIdx === startIdx) endIdx = startIdx + 1; // Always check at least one sample
 
-        ctx.moveTo(0, height / 2);
-        
-        for (let i = 0; i < numSamplesToDraw; i++) {
-            const sampleIndex = startSampleIndex + i;
-            if (sampleIndex < 0 || sampleIndex >= data.length) continue;
-            
-            const amplitude = data[sampleIndex];
-            const x = i * pixelsPerSample;
-            const y = (amplitude * height) / 2;
-            
-            // Draw a vertical line for the peak (mirrored up and down)
-            ctx.moveTo(x, height / 2 - y);
-            ctx.lineTo(x, height / 2 + y);
+            let peak = 0;
+            for (let j = startIdx; j < endIdx; j++) {
+                if (j >= 0 && j < data.length && data[j] > peak) {
+                    peak = data[j];
+                }
+            }
+
+            if (peak > 0) {
+                const y = Math.max(1, (peak * height) / 2);
+                const px = Math.floor(x) + 0.5; // Snap to pixel grid for sharper lines
+                ctx.moveTo(px, height / 2 - y);
+                ctx.lineTo(px, height / 2 + y);
+            }
         }
         
         ctx.strokeStyle = color;
-        ctx.lineWidth = Math.max(1, pixelsPerSample * 0.8);
+        ctx.lineWidth = 1;
         ctx.stroke();
 
     }, [peaks, duration, sourceOffset, zoom, color]);

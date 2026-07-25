@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useRef } from 'react'
 import useStore from '../store/useStore'
+import { getMediaMetadata } from '../utils'
 
 export default function AssetsPanel() {
     const assets = useStore(state => state.assets)
@@ -10,10 +11,37 @@ export default function AssetsPanel() {
     const setShowImportModal = useStore(state => state.setShowImportModal)
     const setShowCompModal = useStore(state => state.setShowCompModal)
     const removeAsset = useStore(state => state.removeAsset)
+    const addAsset = useStore(state => state.addAsset)
+    const setStatusMessage = useStore(state => state.setStatusMessage)
 
     const [filter, setFilter] = useState('all')
     const [search, setSearch] = useState('')
     const [contextMenu, setContextMenu] = useState(null)
+    const fileInputRef = useRef(null)
+
+    const processFiles = async (files) => {
+        if (!files || !files.length) return;
+        for (const file of Array.from(files)) {
+            const type = file.type.startsWith('video/') ? 'video'
+                : file.type.startsWith('audio/') ? 'audio'
+                    : file.type.startsWith('image/') ? 'image'
+                        : 'unknown';
+            if (type === 'unknown') continue;
+
+            const metadata = await getMediaMetadata(file, type);
+            addAsset({
+                id: 'a_' + Date.now() + Math.random().toString(36).slice(2, 6),
+                name: file.name,
+                type: type,
+                duration: metadata.duration,
+                width: metadata.width,
+                height: metadata.height,
+                url: metadata.url,
+                file: metadata.file
+            });
+        }
+        setStatusMessage(`Imported ${files.length} file(s)`);
+    }
 
     const filteredAssets = assets.filter(a => {
         if (filter !== 'all' && a.type !== filter) return false
@@ -46,7 +74,15 @@ export default function AssetsPanel() {
                 <div className="h-7 bg-ae-surface border-b border-ae-border flex items-center justify-between px-2 shrink-0 cursor-grab active:cursor-grabbing panel-header">
                     <span className="text-2xs font-semibold text-ae-text">Assets</span>
                     <div className="flex items-center gap-1">
-                        <button onClick={() => setShowImportModal(true)} className="text-ae-muted hover:text-ae-text text-xs px-1.5 py-0.5 hover:bg-ae-hover rounded" title="Import Files (Ctrl+I)">+ Import</button>
+                        <input
+                            type="file"
+                            className="hidden"
+                            ref={fileInputRef}
+                            multiple
+                            accept="video/*,audio/*,image/*"
+                            onChange={(e) => { processFiles(e.target.files); e.target.value = ''; }}
+                        />
+                        <button onClick={() => fileInputRef.current?.click()} className="text-ae-muted hover:text-ae-text text-xs px-1.5 py-0.5 hover:bg-ae-hover rounded" title="Import Files (Ctrl+I)">+ Import</button>
                         <button className="text-ae-muted hover:text-ae-text text-xs"> </button>
                     </div>
                 </div>
@@ -80,7 +116,7 @@ export default function AssetsPanel() {
 
                 <div
                     className="flex-1 overflow-y-auto px-1 drop-zone h-full pb-4"
-                    onDoubleClick={() => setShowImportModal(true)}
+                    onDoubleClick={() => fileInputRef.current?.click()}
                 >
                     {filteredAssets.length === 0 && (
                         <div className="text-center text-ae-muted text-2xs mt-4">Right-click to import or create a composition</div>
@@ -89,14 +125,16 @@ export default function AssetsPanel() {
                         <div
                             key={asset.id}
                             className={`asset-item group flex items-center gap-2 px-2 py-1.5 rounded relative cursor-pointer ${selectedAsset === asset.id ? 'bg-ae-active' : 'hover:bg-ae-hover'}`}
-                            onClick={() => setSelectedAsset(asset.id)}
+                            onClick={() => {
+                                setSelectedAsset(asset.id)
+                                if (asset.type === 'composition') setActiveCompositionId(asset.id)
+                            }}
                             onContextMenu={(e) => {
                                 e.stopPropagation()
                                 handleContextMenu(e, asset.id)
                             }}
                             onDoubleClick={(e) => {
                                 e.stopPropagation()
-                                if (asset.type === 'composition') setActiveCompositionId(asset.id)
                             }}
                             onDragStart={(e) => {
                                 e.dataTransfer.setData('application/json', JSON.stringify({ type: 'asset', assetId: asset.id }))
@@ -146,7 +184,7 @@ export default function AssetsPanel() {
                             <button
                                 className="w-full text-left px-3 py-1.5 hover:bg-ae-active transition-colors flex items-center gap-2"
                                 onClick={() => {
-                                    setShowImportModal(true)
+                                    fileInputRef.current?.click()
                                     setContextMenu(null)
                                 }}
                             >

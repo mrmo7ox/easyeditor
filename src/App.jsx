@@ -4,7 +4,8 @@ import TopMenuBar from "./components/TopMenuBar"
 import ToolBar from "./components/ToolBar"
 import AssetsPanel from "./components/AssetsPanel"
 import Viewport from "./components/Viewport"
-import RightInspector from "./components/RightInspector"
+import EffectControls from "./components/EffectControls"
+import EffectsBrowser from "./components/EffectsBrowser"
 import Timeline from "./components/Timeline"
 import StatusBar from "./components/StatusBar"
 import Modals from "./components/Modals"
@@ -80,6 +81,7 @@ function App() {
   }, [accentColor]);
 
   const [leftWidth, setLeftWidth] = useState(220)
+  const [effectControlsWidth, setEffectControlsWidth] = useState(260)
   const [rightWidth, setRightWidth] = useState(240)
   const [timelineH, setTimelineH] = useState(220)
   const dragStartRef = useRef({})
@@ -87,15 +89,16 @@ function App() {
   const startResize = useCallback((e, which) => {
     e.preventDefault()
     e.stopPropagation()
-    dragStartRef.current = { which, startX: e.clientX, startY: e.clientY, leftWidth, rightWidth, timelineH }
+    dragStartRef.current = { which, startX: e.clientX, startY: e.clientY, leftWidth, effectControlsWidth, rightWidth, timelineH }
     document.body.style.userSelect = "none"
-    document.body.style.cursor = (which === "left" || which === "right") ? "col-resize" : "row-resize"
+    document.body.style.cursor = (which === "left" || which === "right" || which === "effectControls") ? "col-resize" : "row-resize"
 
     const onMove = (evt) => {
-      const { which, startX, startY, leftWidth: lw, rightWidth: rw, timelineH: th } = dragStartRef.current
+      const { which, startX, startY, leftWidth: lw, effectControlsWidth: ecw, rightWidth: rw, timelineH: th } = dragStartRef.current
       const dx = evt.clientX - startX
       const dy = evt.clientY - startY
       if (which === "left") setLeftWidth(Math.max(160, Math.min(500, lw + dx)))
+      else if (which === "effectControls") setEffectControlsWidth(Math.max(200, Math.min(500, ecw + dx)))
       else if (which === "right") setRightWidth(Math.max(180, Math.min(500, rw - dx)))
       else if (which === "timeline") setTimelineH(Math.max(120, Math.min(600, th - dy)))
     }
@@ -167,12 +170,18 @@ function App() {
           <Divider direction="horizontal" onDragStart={(e) => startResize(e, "left")} />
           <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
             <div className="flex flex-row flex-1 min-h-0 overflow-hidden">
+              <div style={{ width: effectControlsWidth }} className="flex flex-col shrink-0 overflow-hidden">
+                <EffectControls />
+              </div>
+              <Divider direction="horizontal" onDragStart={(e) => startResize(e, "effectControls")} />
+              
               <div className="flex-1 min-w-0 flex flex-col w-full h-full overflow-hidden">
                 <Viewport />
               </div>
+              
               <Divider direction="horizontal" onDragStart={(e) => startResize(e, "right")} />
               <div style={{ width: rightWidth }} className="flex flex-col shrink-0 overflow-hidden">
-                <RightInspector />
+                <EffectsBrowser />
               </div>
             </div>
             <Divider direction="vertical" onDragStart={(e) => startResize(e, "timeline")} />

@@ -3,12 +3,16 @@ import useStore from '../store/useStore'
 import ScrubbableInput from './ScrubbableInput'
 import { getInterpolatedTransform, getInterpolatedValue } from '../utils/interpolation'
 import AlignPanel from './AlignPanel'
+import { getAllEffects } from '../text-effects'
 
-export default function RightInspector() {
+export default function EffectControls() {
     const activeCompositionId = useStore(state => state.activeCompositionId)
     const assets = useStore(state => state.assets)
     const activeComp = assets.find(a => a.id === activeCompositionId)
     const updateActiveComposition = useStore(state => state.updateActiveComposition)
+    const updateTextProperty = useStore(state => state.updateTextProperty)
+    const addTrackEffect = useStore(state => state.addTrackEffect)
+    const removeTrackEffect = useStore(state => state.removeTrackEffect)
     const selectedClip = useStore(state => state.selectedClip)
     const currentTime = useStore(state => state.currentTime)
 
@@ -75,6 +79,14 @@ export default function RightInspector() {
         updateTransform('position', pos);
     }
 
+    const handleScaleChange = (axis, val) => {
+        let currentScale = transform.scale ?? [100, 100];
+        if (typeof currentScale === 'number') currentScale = [currentScale, currentScale];
+        const sc = [...currentScale];
+        sc[axis] = Number(val);
+        updateTransform('scale', sc);
+    }
+
     return (
         <aside className="w-full h-full border-l border-ae-border bg-ae-panel flex flex-col overflow-y-auto overflow-x-hidden">
             <div className="flex-1 overflow-y-auto">
@@ -119,8 +131,14 @@ export default function RightInspector() {
                                     <div className="flex gap-1 items-center">
                                         <ScrubbableInput
                                             className="w-12 bg-transparent text-ae-accent font-mono text-2xs text-right outline-none"
-                                            value={transform.scale ?? 100}
-                                            onChange={(val) => updateTransform('scale', val)}
+                                            value={Array.isArray(transform.scale) ? (transform.scale[0] ?? 100) : (transform.scale ?? 100)}
+                                            onChange={(val) => handleScaleChange(0, val)}
+                                        />
+                                        <span className="text-ae-muted text-2xs">,</span>
+                                        <ScrubbableInput
+                                            className="w-12 bg-transparent text-ae-accent font-mono text-2xs text-right outline-none"
+                                            value={Array.isArray(transform.scale) ? (transform.scale[1] ?? 100) : (transform.scale ?? 100)}
+                                            onChange={(val) => handleScaleChange(1, val)}
                                         />
                                         <span className="text-ae-muted text-2xs">%</span>
                                     </div>
@@ -161,13 +179,85 @@ export default function RightInspector() {
                     </div>
                 )}
             </div>
-            <div className="h-1/2 border-t border-ae-border bg-ae-panel flex flex-col">
-                <div className="h-7 bg-ae-surface border-b border-ae-border flex items-center px-2 shrink-0 panel-header">
-                    <span className="text-2xs font-semibold text-ae-text">Character</span>
+            <div className="flex-1 border-t border-ae-border bg-ae-panel flex flex-col overflow-y-auto">
+                <div className="h-7 bg-ae-surface border-b border-ae-border flex items-center px-2 shrink-0 panel-header sticky top-0 z-10">
+                    <span className="text-2xs font-semibold text-ae-text">Character & Effects</span>
                 </div>
-                <div className="p-2 space-y-2 opacity-50 pointer-events-none text-2xs">
-                    <div className="p-1 text-ae-muted text-center italic mt-4">Select a Text Layer to edit</div>
-                </div>
+                {selectedTrack && selectedTrack.type === 'text' ? (
+                    <div className="p-2 space-y-4 text-2xs overflow-y-auto pb-8 custom-scrollbar">
+                        {/* Text Property Inputs */}
+                        <div className="space-y-2">
+                            <textarea 
+                                className="w-full bg-black/40 text-ae-text border border-ae-border rounded p-1 outline-none focus:border-ae-accent"
+                                rows="3"
+                                value={selectedTrack.textOptions?.text || ''}
+                                onChange={(e) => updateTextProperty(selectedTrack.id, 'text', e.target.value)}
+                                placeholder="Enter text..."
+                            />
+                            
+                            <div className="flex items-center justify-between">
+                                <span className="text-ae-muted">Font Family</span>
+                                <input 
+                                    className="w-24 bg-black/40 border border-ae-border rounded px-1 outline-none text-right"
+                                    value={selectedTrack.textOptions?.fontFamily || 'Arial'}
+                                    onChange={(e) => updateTextProperty(selectedTrack.id, 'fontFamily', e.target.value)}
+                                />
+                            </div>
+                            
+                            <div className="flex items-center justify-between">
+                                <span className="text-ae-muted">Size</span>
+                                <ScrubbableInput 
+                                    className="w-16 bg-black/40 border border-ae-border rounded px-1 outline-none text-right text-ae-accent font-mono"
+                                    value={selectedTrack.textOptions?.fontSize || 100}
+                                    onChange={(val) => updateTextProperty(selectedTrack.id, 'fontSize', val)}
+                                />
+                            </div>
+                            
+                            <div className="flex items-center justify-between">
+                                <span className="text-ae-muted">Fill Color</span>
+                                <input 
+                                    type="color"
+                                    className="w-16 h-5 bg-transparent border-none outline-none cursor-pointer"
+                                    value={selectedTrack.textOptions?.fillColor || '#ffffff'}
+                                    onChange={(e) => updateTextProperty(selectedTrack.id, 'fillColor', e.target.value)}
+                                />
+                            </div>
+                        </div>
+
+                        <div className="border-t border-white/10 pt-2 mt-4 space-y-2">
+                            <div className="flex items-center justify-between">
+                                <span className="font-semibold text-ae-text">Effects</span>
+                            </div>
+                            
+                            {(selectedTrack.effects || []).map((effect, idx) => (
+                                <div key={effect.instanceId || idx} className="bg-black/20 border border-white/5 p-2 rounded relative group">
+                                    <button 
+                                        className="absolute top-1 right-1 opacity-0 group-hover:opacity-100 text-ae-muted hover:text-red-400"
+                                        onClick={() => removeTrackEffect(selectedTrack.id, effect.instanceId)}
+                                        title="Remove Effect"
+                                    >✕</button>
+                                    <div className="font-semibold mb-2">{effect.name}</div>
+                                    <div className="space-y-1">
+                                        {effect.controls.map(ctrl => (
+                                            <div key={ctrl.id} className="flex justify-between items-center pl-2">
+                                                <span className="text-ae-muted">{ctrl.label}</span>
+                                                <ScrubbableInput 
+                                                    className="w-12 bg-transparent text-ae-accent font-mono text-right outline-none"
+                                                    value={transform[`effect_${effect.instanceId}_${ctrl.id}`] ?? ctrl.default}
+                                                    onChange={(val) => updateTransform(`effect_${effect.instanceId}_${ctrl.id}`, val)}
+                                                />
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                ) : (
+                    <div className="p-2 space-y-2 opacity-50 pointer-events-none text-2xs flex-1">
+                        <div className="p-1 text-ae-muted text-center italic mt-4">Select a Text Layer to edit</div>
+                    </div>
+                )}
             </div>
             <AlignPanel />
         </aside>

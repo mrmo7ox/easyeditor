@@ -4,6 +4,7 @@ import { createAdjustmentLayer } from '../layers/AdjustmentLayer';
 import { createNullLayer } from '../layers/NullLayer';
 import { createCameraLayer } from '../layers/CameraLayer';
 import { createSolidLayer } from '../layers/SolidLayer';
+import { createTextLayer } from '../layers/TextLayer';
 import { LAYER_TYPES } from '../layers/LayerTypes';
 import { getInterpolatedValue } from '../utils/interpolation';
 
@@ -46,6 +47,8 @@ const useStore = create((set, get) => ({
     accentColor: '#007acc',
     shortcuts: { playPause: 'Space', nextKeyframe: 'KeyK', prevKeyframe: 'KeyJ', easyEase: 'F9', deleteKeyframes: 'Delete', splitLayer: 'KeyB', revealPosition: 'KeyP', revealScale: 'KeyS', revealRotation: 'KeyR', revealOpacity: 'KeyT', revealAnimated: 'KeyU' },
     expandedGraphProps: [],
+    activeTool: 'selection',
+    setActiveTool: (tool) => set({ activeTool: tool }),
 
     // --- UNDO / REDO HISTORY ---
     past: [],
@@ -176,8 +179,66 @@ const useStore = create((set, get) => ({
         else if (layerType === LAYER_TYPES.SOLID) {
             track = createSolidLayer(comp, options.name || 'Solid', options.color || '#ffffff', options.width || comp.width, options.height || comp.height);
         }
+        else if (layerType === LAYER_TYPES.TEXT) {
+            track = createTextLayer(comp, options.text !== undefined ? options.text : 'New Text', options);
+            if (options.x !== undefined && options.y !== undefined) {
+                track.transform.position.value = [options.x, options.y];
+            }
+        }
         else return;
         updateActiveComposition(c => ({ ...c, tracks: [track, ...(c.tracks || [])] }));
+        get().setSelectedTrack(track.id);
+        if (track.clips && track.clips.length > 0) {
+            get().setSelectedClip({ trackId: track.id, clipId: track.clips[0].id });
+        }
+        return track.id;
+    },
+    
+    updateTextProperty: (trackId, prop, value) => {
+        get().updateActiveComposition(comp => ({
+            ...comp,
+            tracks: comp.tracks.map(t => t.id === trackId && t.textOptions ? {
+                ...t, textOptions: { ...t.textOptions, [prop]: value }, name: prop === 'text' ? value.substring(0, 15) : t.name
+            } : t)
+        }));
+    },
+    
+    addTrackEffect: (trackId, effect) => {
+        get().commitHistory();
+        get().updateActiveComposition(comp => ({
+            ...comp,
+            tracks: comp.tracks.map(t => {
+                if (t.id === trackId) {
+                    const newEffects = [...(t.effects || []), effect];
+                    // Map effect controls to transform properties so they can be keyframed
+                    const newTransform = { ...t.transform };
+                    effect.controls.forEach(ctrl => {
+                        newTransform[`effect_${effect.instanceId}_${ctrl.id}`] = { value: ctrl.default || 0, keyframes: [] };
+                    });
+                    return { ...t, effects: newEffects, transform: newTransform };
+                }
+                return t;
+            })
+        }));
+    },
+    
+    removeTrackEffect: (trackId, instanceId) => {
+        get().commitHistory();
+        get().updateActiveComposition(comp => ({
+            ...comp,
+            tracks: comp.tracks.map(t => {
+                if (t.id === trackId) {
+                    const newEffects = (t.effects || []).filter(e => e.instanceId !== instanceId);
+                    const newTransform = { ...t.transform };
+                    // Clean up keyframes for this effect
+                    Object.keys(newTransform).forEach(k => {
+                        if (k.startsWith(`effect_${instanceId}_`)) delete newTransform[k];
+                    });
+                    return { ...t, effects: newEffects, transform: newTransform };
+                }
+                return t;
+            })
+        }));
     },
     
     showSolidModal: false,

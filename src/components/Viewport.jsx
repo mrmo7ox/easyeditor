@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react'
 import useStore from '../store/useStore'
 import { getInterpolatedTransform } from '../utils/interpolation'
+import { getAllEffects } from '../text-effects'
+import RenderEngine from '../engine/RenderEngine'
 
 const HANDLE_SIZE = 8
 
@@ -15,15 +17,13 @@ export default function Viewport() {
   const currentTime = useStore(state => state.currentTime)
   const updateActiveComposition = useStore(state => state.updateActiveComposition)
   const commitHistory = useStore(state => state.commitHistory)
+  const updateTextProperty = useStore(state => state.updateTextProperty)
+  const activeTool = useStore(state => state.activeTool)
 
   const canvasRef = useRef(null)
   const containerRef = useRef(null)
-  const mediaElementsRef = useRef(new Map())
   
-  // Expose to window for RenderModal to capture audio
-  useEffect(() => {
-      window.__mediaElements = mediaElementsRef.current;
-  }, [])
+  const [editingTextTrackId, setEditingTextTrackId] = useState(null)
 
   const [viewZoom, setViewZoom] = useState(1)
   const [viewPan, setViewPan] = useState({ x: 0, y: 0 })
@@ -106,7 +106,7 @@ export default function Viewport() {
       let w = asset.width || (asset.type === 'composition' ? 1920 : 400);
       let h = asset.height || (asset.type === 'composition' ? 1080 : 300);
 
-      const mediaEl = mediaElementsRef.current.get(asset.id);
+      const mediaEl = window.__mediaElements?.get(asset.id);
       if (mediaEl) {
         w = mediaEl.naturalWidth || mediaEl.videoWidth || w;
         h = mediaEl.naturalHeight || mediaEl.videoHeight || h;
@@ -119,6 +119,17 @@ export default function Viewport() {
       }
     }
 
+    const activeToolState = useStore.getState().activeTool;
+    if (activeToolState === 'text') {
+        e.preventDefault(); // Prevent canvas container from stealing focus!
+        const newTrackId = useStore.getState().addSpecialLayer('text', { text: '', x: cx, y: cy });
+        if (newTrackId) {
+            setEditingTextTrackId(newTrackId);
+        }
+        useStore.getState().setActiveTool('selection');
+        return;
+    }
+
     useStore.getState().setSelectedTrack(clickedTrackId);
     if (clickedTrackId) {
       useStore.getState().setSelectedClip({ trackId: clickedTrackId, clipId: clickedClipId });
@@ -128,6 +139,16 @@ export default function Viewport() {
   }, [activeComp, currentTime, viewZoom, viewPan, assets]);
 
   const handleMouseDown = useCallback((e) => {
+    if (editingTextTrackId) {
+      const track = activeComp?.tracks?.find(t => t.id === editingTextTrackId);
+      if (track && track.type === 'text' && (!track.textOptions?.text || track.textOptions.text.trim() === '')) {
+          useStore.getState().updateActiveComposition(c => ({
+              ...c,
+              tracks: c.tracks.filter(t => t.id !== editingTextTrackId)
+          }));
+      }
+      setEditingTextTrackId(null);
+    }
     if (e.button === 1 || e.button === 2) {
       e.preventDefault()
       setIsPanning(true)
@@ -135,7 +156,16 @@ export default function Viewport() {
     } else if (e.button === 0) {
       handleCanvasClick(e)
     }
-  }, [viewPan, handleCanvasClick])
+  }, [viewPan, handleCanvasClick, editingTextTrackId])
+
+  const handleDoubleClick = useCallback((e) => {
+    if (selectedTrack) {
+        const track = activeComp?.tracks?.find(t => t.id === selectedTrack);
+        if (track && track.type === 'text') {
+            setEditingTextTrackId(track.id);
+        }
+    }
+  }, [selectedTrack, activeComp]);
 
   useEffect(() => {
     if (!isPanning) return
@@ -205,287 +235,11 @@ export default function Viewport() {
   };
 
   useEffect(() => {
-    if (!activeComp || !canvasRef.current) return
-    let animationFrameId
-    let renderDepth = 0
-
-    const render = () => {
-      const canvas = canvasRef.current
-      if (!canvas) return
-      const state = useStore.getState()
-      const currentAssets = state.assets
-      const currentComp = currentAssets.find(a => a.id === activeComp.id)
-      const currentTime = state.currentTime
-      const isPlaying = state.isPlaying
-      if (!currentComp) return
-
-      const ctx = canvas.getContext('2d')
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      if (!showAlphaRef.current) {
-        ctx.fillStyle = currentComp.bgColor || '#000000'
-        ctx.fillRect(0, 0, canvas.width, canvas.height)
-      }
-      renderDepth = 0
-      const usedMediaIds = new Set();
-
-      const drawComposition = (compId, timeOffset) => {
-        if (renderDepth > 10) return
-        const comp = currentAssets.find(a => a.id === compId)
-        if (!comp || comp.type !== 'composition') return
-
-        const tracks = comp.tracks || []
-
-        // Helper to recursively resolve parent transforms
-        const resolveAbsoluteTransform = (trackId, timeOffset, visited = new Set()) => {
-          const track = tracks.find(t => t.id === trackId)
-          if (!track) return getInterpolatedTransform({}, timeOffset)
-          const local = getInterpolatedTransform(track.transform, timeOffset)
-          
-          if (!track.parentId || visited.has(track.parentId)) return local
-          visited.add(track.id)
-          
-          const parentAbsolute = resolveAbsoluteTransform(track.parentId, timeOffset, visited)
-          
-          let pScale = parentAbsolute.scale ?? [100, 100];
-          if (typeof pScale === 'number') pScale = [pScale, pScale];
-          let lScale = local.scale ?? [100, 100];
-          if (typeof lScale === 'number') lScale = [lScale, lScale];
-
-          return {
-            ...local,
-            // Simple additive positioning for 2D parenting (relative to comp center)
-            position: [
-              (parentAbsolute.position?.[0] ?? 0) + (local.position?.[0] ?? 0) - (comp.width / 2 || 960),
-              (parentAbsolute.position?.[1] ?? 0) + (local.position?.[1] ?? 0) - (comp.height / 2 || 540)
-            ],
-            rotation: (parentAbsolute.rotation ?? 0) + (local.rotation ?? 0),
-            scale: [(pScale[0] / 100) * lScale[0], (pScale[1] / 100) * lScale[1]],
-            opacity: ((parentAbsolute.opacity ?? 100) / 100) * (local.opacity ?? 100)
-          }
-        }
-
-        for (let i = tracks.length - 1; i >= 0; i--) {
-          const track = tracks[i]
-          const clip = track.clips?.find(c => timeOffset >= c.start && timeOffset < c.start + c.duration)
-          if (!clip) continue
-
-          const asset = currentAssets.find(a => a.id === clip.assetId)
-          const transform = resolveAbsoluteTransform(track.id, timeOffset)
-          const opacity = (transform.opacity ?? 100) / 100
-
-          let mediaEl = null;
-          let w = track.width || 400;
-          let h = track.height || 300;
-          let isVideoReady = false;
-          let isImageReady = false;
-
-          if (asset && asset.type === 'solid') {
-              w = asset.width || comp.width || 1920;
-              h = asset.height || comp.height || 1080;
-          } else if (clip.isSolid) {
-              w = clip.solidWidth || comp.width || 1920;
-              h = clip.solidHeight || comp.height || 1080;
-          }
-
-          if (asset) {
-            mediaEl = mediaElementsRef.current.get(asset.id)
-            if (!mediaEl) {
-              if (asset.type === 'video') {
-                mediaEl = document.createElement('video');
-                mediaEl.src = asset.url;
-                mediaEl.muted = track.audioEnabled === false;
-                mediaEl.playsInline = true;
-                mediaEl.preload = "auto";
-                mediaEl.load();
-              }
-              else if (asset.type === 'audio') {
-                mediaEl = new Audio();
-                mediaEl.src = asset.url;
-                mediaEl.muted = track.audioEnabled === false;
-                mediaEl.preload = "auto";
-                mediaEl.load();
-              }
-              else if (asset.type === 'image') { mediaEl = new Image(); mediaEl.src = asset.url; }
-              if (mediaEl) mediaElementsRef.current.set(asset.id, mediaEl)
-            }
-
-            if (asset.type === 'video' && mediaEl && mediaEl.readyState >= 2) isVideoReady = true;
-            if (asset.type === 'image' && mediaEl && mediaEl.complete && mediaEl.naturalWidth > 0) isImageReady = true;
-
-            if (asset.type !== 'solid' && asset.type !== 'composition') {
-                w = mediaEl?.naturalWidth || mediaEl?.videoWidth || asset.width || w;
-                h = mediaEl?.naturalHeight || mediaEl?.videoHeight || asset.height || h;
-            }
-
-            if (mediaEl && (asset.type === 'video' || asset.type === 'audio')) {
-              usedMediaIds.add(asset.id);
-              mediaEl.muted = track.audioEnabled === false;
-              // Audio volume from transform, default 100
-              const vol = transform.volume !== undefined ? Math.max(0, Math.min(100, transform.volume)) / 100 : 1;
-              if (mediaEl.volume !== vol) mediaEl.volume = vol;
-              
-              const targetTime = timeOffset - clip.start + (clip.sourceOffset || 0)
-              const drift = Math.abs(mediaEl.currentTime - targetTime)
-              // Only seek if drift is large (during playback) or if paused and the target time changed
-              if (drift > (isPlaying ? 0.25 : 0.01)) {
-                  if (mediaEl._lastTargetTime !== targetTime) {
-                      mediaEl.currentTime = targetTime
-                      mediaEl._lastTargetTime = targetTime
-                  }
-              }
-              if (isPlaying && mediaEl.paused) mediaEl.play().catch(() => { })
-              else if (!isPlaying && !mediaEl.paused) mediaEl.pause()
-            }
-          }
-
-          ctx.save();
-          const blendMode = track.blendMode || 'source-over';
-          ctx.globalCompositeOperation = blendMode;
-
-          let renderedWithBlur = false;
-          if (track.motionBlur && isPlaying) {
-            const blurDuration = 1 / (comp.fps || 30);
-            const shutterSamples = 8;
-            
-            // Only blur if the layer is actually moving
-            if (timeOffset > 0) {
-              const tA = resolveAbsoluteTransform(track.id, Math.max(0, timeOffset - blurDuration / 2));
-              const tB = resolveAbsoluteTransform(track.id, timeOffset + blurDuration / 2);
-              let sA = tA.scale ?? [100,100]; if (typeof sA === 'number') sA = [sA, sA];
-              let sB = tB.scale ?? [100,100]; if (typeof sB === 'number') sB = [sB, sB];
-              const isMoving =
-                Math.abs((tA.position?.[0] ?? 0) - (tB.position?.[0] ?? 0)) > 0.1 ||
-                Math.abs((tA.position?.[1] ?? 0) - (tB.position?.[1] ?? 0)) > 0.1 ||
-                Math.abs(sA[0] - sB[0]) > 0.1 || Math.abs(sA[1] - sB[1]) > 0.1 ||
-                Math.abs((tA.rotation ?? 0) - (tB.rotation ?? 0)) > 0.1;
-
-              if (isMoving) {
-                renderedWithBlur = true;
-                for (let s = 1; s <= shutterSamples; s++) {
-                  const phaseOffset = (s / shutterSamples) - 0.5;
-                  const blurTime = Math.max(0, timeOffset + phaseOffset * blurDuration);
-
-                  const bTrans = resolveAbsoluteTransform(track.id, blurTime);
-                  const bx = bTrans.position?.[0] ?? comp.width / 2;
-                  const by = bTrans.position?.[1] ?? comp.height / 2;
-                  
-                  let bSc = bTrans.scale ?? [100, 100];
-                  if (typeof bSc === 'number') bSc = [bSc, bSc];
-                  const bScaleX = bSc[0] / 100;
-                  const bScaleY = bSc[1] / 100;
-                  
-                  const bRot = ((bTrans.rotation ?? 0) * Math.PI) / 180;
-
-                  ctx.save();
-                  ctx.globalAlpha = opacity * (2.5 / shutterSamples);
-                  ctx.translate(bx, by);
-                  ctx.rotate(bRot);
-                  ctx.scale(bScaleX, bScaleY);
-
-                  try {
-                    if (clip.isSolid || track.type === 'solid') {
-                      ctx.fillStyle = clip.solidColor || track.color || '#2D8CFF';
-                      ctx.fillRect(-w / 2, -h / 2, w, h);
-                    } else if (!asset) {
-                      ctx.fillStyle = track.color || '#2D8CFF';
-                      ctx.fillRect(-w / 2, -h / 2, w, h);
-                    } else if (asset.type === 'composition') {
-                      ctx.translate(-w / 2, -h / 2);
-                      drawComposition(asset.id, blurTime - clip.start);
-                    } else if (isVideoReady || isImageReady) {
-                      ctx.drawImage(mediaEl, -w / 2, -h / 2, w, h);
-                    }
-                  } catch (e) { }
-                  ctx.restore();
-                }
-              }
-            }
-          }
-
-          if (!renderedWithBlur) {
-            const x = transform.position?.[0] ?? comp.width / 2;
-            const y = transform.position?.[1] ?? comp.height / 2;
-            
-            let sc = transform.scale ?? [100, 100];
-            if (typeof sc === 'number') sc = [sc, sc];
-            const scaleX = sc[0] / 100;
-            const scaleY = sc[1] / 100;
-            
-            const rotation = ((transform.rotation ?? 0) * Math.PI / 180);
-
-            ctx.globalAlpha = opacity;
-            ctx.translate(x, y);
-            ctx.rotate(rotation);
-            ctx.scale(scaleX, scaleY);
-
-            if (track.type === 'adjustment' || clip.isAdjustment) {
-                // Adjustment layers are invisible
-            } else if (track.type === 'null' || clip.isNull) {
-                // Null layers are invisible
-            } else if (track.type === 'camera' || clip.isCamera) {
-                // Cameras are invisible
-            } else if (track.visible !== false) {
-                let drawn = false;
-                try {
-                    if (asset && (asset.type === 'video' || asset.type === 'image')) {
-                        ctx.save(); // Isolate clip() region
-                        ctx.beginPath();
-                        ctx.rect(-w/2, -h/2, w, h);
-                        ctx.clip();
-                        if (asset.type === 'video' && isVideoReady) {
-                            ctx.drawImage(mediaEl, -w/2, -h/2, w, h);
-                            drawn = true;
-                        } else if (asset.type === 'image' && isImageReady) {
-                            ctx.drawImage(mediaEl, -w/2, -h/2, w, h);
-                            drawn = true;
-                        }
-                        ctx.restore(); // Release clip() region
-                    } else if (clip.isSolid || track.type === 'solid') {
-                        ctx.fillStyle = clip.solidColor || track.color || '#ffffff';
-                        ctx.fillRect(-w/2, -h/2, w, h);
-                        drawn = true;
-                    } else if (!asset) {
-                        ctx.fillStyle = track.color || '#2D8CFF';
-                        ctx.fillRect(-w/2, -h/2, w, h);
-                        drawn = true;
-                    } else if (asset?.type === 'composition') {
-                        ctx.translate(-w / 2, -h / 2);
-                        drawComposition(asset.id, timeOffset - clip.start);
-                        drawn = true;
-                    }
-                } catch (e) { drawn = false; }
-
-                if (!drawn && asset && asset.type !== 'audio' && asset.type !== 'composition') {
-                    ctx.fillStyle = 'rgba(80, 80, 80, 0.8)';
-                    ctx.fillRect(-w / 2, -h / 2, w, h);
-                    ctx.strokeStyle = '#fff';
-                    ctx.strokeRect(-w / 2, -h / 2, w, h);
-                    ctx.fillStyle = '#fff';
-                    ctx.font = '14px Arial';
-                    ctx.textAlign = 'center';
-                    ctx.fillText(asset.name + ' (Loading...)', 0, 0);
-                }
-            }
-          }
-          ctx.restore();
-        }
-      }
-
-      drawComposition(currentComp.id, currentTime)
-
-      // Pause any media elements that weren't drawn in this frame (e.g. clip ended or cut)
-      mediaElementsRef.current.forEach((mediaEl, assetId) => {
-          if (!usedMediaIds.has(assetId) && typeof mediaEl.pause === 'function' && !mediaEl.paused) {
-              mediaEl.pause();
-          }
-      });
-
-      animationFrameId = requestAnimationFrame(render)
-    }
-
-    render()
-    return () => { if (animationFrameId) cancelAnimationFrame(animationFrameId) }
-  }, [activeComp ? activeComp.id : null])
+    if (!canvasRef.current) return
+    const engine = new RenderEngine(canvasRef.current, () => useStore.getState())
+    engine.start()
+    return () => engine.stop()
+  }, [activeComp?.id])
 
   const gizmoTrack = activeComp?.tracks?.find(t => t.id === selectedTrack)
   const gizmoTransform = gizmoTrack ? getInterpolatedTransform(gizmoTrack?.transform, currentTime) : null
@@ -496,17 +250,31 @@ export default function Viewport() {
   if (gizmoTrack) {
     const clip = gizmoTrack.clips?.find(c => currentTime >= c.start && currentTime < c.start + c.duration)
     if (gizmoTrack.type === 'solid' || clip?.isSolid) {
-        // Solid layer: check clip dimensions, then asset, then comp defaults
         const asset = clip ? assets.find(a => a.id === clip.assetId) : null;
         gizmoW = clip?.solidWidth || asset?.width || compW;
         gizmoH = clip?.solidHeight || asset?.height || compH;
+    } else if (gizmoTrack.type === 'text') {
+        const opts = gizmoTrack.textOptions;
+        if (opts && opts.text) {
+            const tempCanvas = document.createElement('canvas');
+            const ctx = tempCanvas.getContext('2d');
+            ctx.font = `${opts.fontSize}px ${opts.fontFamily}`;
+            let totalWidth = 0;
+            const chars = opts.text.split('');
+            chars.forEach(char => {
+                totalWidth += ctx.measureText(char).width + (opts.tracking || 0);
+            });
+            if (chars.length > 0) totalWidth -= (opts.tracking || 0);
+            gizmoW = totalWidth || 100;
+            gizmoH = opts.fontSize * (opts.lineHeight || 1.2);
+        }
     } else if (gizmoTrack.type === 'null' || gizmoTrack.type === 'adjustment' || gizmoTrack.type === 'camera') {
         gizmoW = 100;
         gizmoH = 100;
     } else {
         const asset = clip ? assets.find(a => a.id === clip.assetId) : null
         if (asset) {
-            const mediaEl = mediaElementsRef.current.get(asset.id);
+            const mediaEl = window.__mediaElements?.get(asset.id);
             gizmoW = mediaEl?.naturalWidth || mediaEl?.videoWidth || asset.width || 100;
             gizmoH = mediaEl?.naturalHeight || mediaEl?.videoHeight || asset.height || 100;
         }
@@ -716,13 +484,13 @@ export default function Viewport() {
 
       <div
         ref={containerRef}
-        className="flex-1 bg-[#1a1a1a] relative overflow-hidden cursor-default w-full h-full"
-        onWheel={handleWheel}
+        className="flex-1 relative overflow-hidden bg-ae-app/50"
         onMouseDown={handleMouseDown}
-        onDoubleClick={fitToScreen}
-        onDragOver={e => e.preventDefault()}
+        onDoubleClick={handleDoubleClick}
+        onWheel={handleWheel}
         onDrop={handleDrop}
-        style={{ cursor: isPanning ? 'grabbing' : 'default' }}
+        onDragOver={e => e.preventDefault()}
+        style={{ cursor: isPanning ? 'grabbing' : (activeTool === 'text' ? 'text' : 'default') }}
       >
         {!activeComp ? (
           <div className="absolute inset-0 flex items-center justify-center">
@@ -771,7 +539,78 @@ export default function Viewport() {
               </div>
             )}
 
-            {showGizmo && gizmoTransform && (() => {
+            {editingTextTrackId && gizmoTrack?.id === editingTextTrackId && gizmoTrack.type === 'text' && (() => {
+              const px = gizmoTransform.position?.[0] ?? compW / 2
+              const py = gizmoTransform.position?.[1] ?? compH / 2
+              let sc = gizmoTransform.scale ?? [100, 100];
+              if (typeof sc === 'number') sc = [sc, sc];
+              const scX = sc[0] / 100;
+              const scY = sc[1] / 100;
+              const rot = gizmoTransform.rotation ?? 0
+              
+              const opts = gizmoTrack.textOptions;
+              if (!opts) return null;
+
+              return (
+                <textarea
+                  ref={el => {
+                      if (el && document.activeElement !== el) {
+                          setTimeout(() => el.focus(), 10);
+                      }
+                  }}
+                  onBlur={() => {
+                      if (!opts.text || opts.text.trim() === '') {
+                          useStore.getState().updateActiveComposition(c => ({
+                              ...c,
+                              tracks: c.tracks.filter(t => t.id !== gizmoTrack.id)
+                          }));
+                      }
+                      setEditingTextTrackId(null);
+                  }}
+                  onKeyDown={e => {
+                    e.stopPropagation();
+                    if (e.key === 'Escape') {
+                        if (!opts.text || opts.text.trim() === '') {
+                            useStore.getState().updateActiveComposition(c => ({
+                                ...c,
+                                tracks: c.tracks.filter(t => t.id !== gizmoTrack.id)
+                            }));
+                        }
+                        setEditingTextTrackId(null);
+                    }
+                  }}
+                  onMouseDown={e => e.stopPropagation()} // Prevent canvas click
+                  onChange={(e) => updateTextProperty(gizmoTrack.id, 'text', e.target.value)}
+                  value={opts.text}
+                  style={{
+                    position: 'absolute',
+                    left: px,
+                    top: py,
+                    transform: `translate(-50%, -50%) rotate(${rot}deg) scale(${scX}, ${scY})`,
+                    transformOrigin: 'center',
+                    fontFamily: opts.fontFamily,
+                    fontSize: `${opts.fontSize}px`,
+                    color: 'transparent',
+                    caretColor: opts.fillColor,
+                    letterSpacing: `${opts.tracking || 0}px`,
+                    lineHeight: opts.lineHeight || 1.2,
+                    textAlign: 'center',
+                    background: 'transparent',
+                    border: '1px dashed #2D8CFF',
+                    outline: 'none',
+                    resize: 'none',
+                    minWidth: `${gizmoW + 20}px`, // padding so cursor fits comfortably
+                    minHeight: `${gizmoH + 20}px`,
+                    overflow: 'visible',
+                    whiteSpace: 'pre',
+                    padding: 0,
+                    margin: 0
+                  }}
+                />
+              )
+            })()}
+
+            {showGizmo && gizmoTransform && !editingTextTrackId && (() => {
               const px = gizmoTransform.position?.[0] ?? compW / 2
               const py = gizmoTransform.position?.[1] ?? compH / 2
               

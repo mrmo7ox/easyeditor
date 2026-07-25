@@ -6,6 +6,7 @@
 import { useCallback } from 'react'
 import useStore from '../../store/useStore'
 import { LAYER_TYPES } from '../../layers/LayerTypes'
+import { Scissors, Trash2, Type, SlidersHorizontal, BoxSelect, Camera, Square } from 'lucide-react'
 
 export function useTimelineHandlers({
     activeComp,
@@ -306,8 +307,8 @@ export function useTimelineHandlers({
         setContextMenu({
             x: e.clientX, y: e.clientY,
             options: [
-                { label: '✂  Cut Layer (Split at Playhead)', onClick: () => splitTrack(track.id) },
-                { label: '🗑  Delete Layer',                 onClick: () => deleteSelection() },
+                { label: 'Cut Layer (Split at Playhead)', icon: <Scissors size={14} />, onClick: () => splitTrack(track.id) },
+                { label: 'Delete Layer', icon: <Trash2 size={14} />, onClick: () => deleteSelection() },
             ]
         })
     }, [setSelectedTrack, setContextMenu, splitTrack, deleteSelection])
@@ -320,19 +321,28 @@ export function useTimelineHandlers({
             x: e.clientX, y: e.clientY,
             options: [
                 {
-                    label: '🎛  Adjustment Layer',
+                    label: 'Text Layer',
+                    icon: <Type size={14} />,
+                    onClick: () => addSpecialLayer(LAYER_TYPES.TEXT)
+                },
+                {
+                    label: 'Adjustment Layer',
+                    icon: <SlidersHorizontal size={14} />,
                     onClick: () => addSpecialLayer(LAYER_TYPES.ADJUSTMENT)
                 },
                 {
-                    label: '⬚  Null Object',
+                    label: 'Null Object',
+                    icon: <BoxSelect size={14} />,
                     onClick: () => addSpecialLayer(LAYER_TYPES.NULL)
                 },
                 {
-                    label: '📷  Camera',
+                    label: 'Camera',
+                    icon: <Camera size={14} />,
                     onClick: () => addSpecialLayer(LAYER_TYPES.CAMERA)
                 },
                 {
-                    label: '⬜  Solid Layer',
+                    label: 'Solid Layer',
+                    icon: <Square size={14} />,
                     onClick: () => useStore.getState().setShowSolidModal(true)
                 },
             ]
