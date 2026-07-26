@@ -78,6 +78,19 @@
     .cursor-scrub-custom {
         cursor: url("data:image/svg+xml;charset=utf-8,%3Csvg width='24' height='24' viewBox='0 0 24 24' xmlns='http://www.w3.org/2000/svg'%3E%3Cg stroke='white' stroke-width='1.5' stroke-linejoin='round'%3E%3Crect x='11' y='6' width='2' height='12' fill='black'/%3E%3Crect x='6' y='11' width='12' height='2' fill='black'/%3E%3Cpolygon points='1,12 7,6 7,18' fill='black'/%3E%3Cpolygon points='23,12 17,6 17,18' fill='black'/%3E%3C/g%3E%3C/svg%3E") 12 12, ew-resize !important;
     }
+
+    .panel-header {
+        font-size: 11px !important;
+        font-weight: 700 !important;
+        color: #ffffff !important;
+        letter-spacing: 0.05em !important;
+        text-transform: uppercase !important;
+    }
+
+    .panel-header span, .panel-header h2, .panel-header h3 {
+        color: #ffffff !important;
+        font-weight: 700 !important;
+    }
 }
 
 /* Modern Scrollbars */
@@ -105,4 +118,14 @@
 
 ::-webkit-scrollbar-corner {
     background: transparent;
+}
+
+/* Hide number input spinners */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+}
+input[type="number"] {
+    -moz-appearance: textfield;
 }

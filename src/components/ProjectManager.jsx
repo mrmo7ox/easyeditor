@@ -50,12 +50,23 @@ export default function ProjectManager() {
         }
     };
 
+    const showConfirm = useStore(state => state.showConfirm);
+    const addToast = useStore(state => state.addToast);
+
     const handleDeleteProject = async (e, id) => {
         e.stopPropagation();
-        if (confirm("Are you sure you want to delete this project?")) {
-            await deleteProject(id);
-            refreshRecent();
-        }
+        showConfirm({
+            title: 'Delete Project',
+            message: 'Are you sure you want to delete this project? This action cannot be undone.',
+            confirmText: 'Delete',
+            cancelText: 'Cancel',
+            variant: 'danger',
+            onConfirm: async () => {
+                await deleteProject(id);
+                refreshRecent();
+                addToast('Project deleted successfully.', 'info', 'Project Deleted');
+            }
+        });
     };
 
     if (projectId) return null; // Hide manager when a project is loaded

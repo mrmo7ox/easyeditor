@@ -1,15 +1,15 @@
 export default {
     id: "typewriter",
-    name: "Typewriter",
-    category: "Text Effects [In]",
+    name: "Typewriter In",
+    category: "Text Effects > Text [In]",
     controls: [
-        { id: "speed", label: "Characters per second", type: "number", min: 1, max: 100, default: 10 }
+        { id: "speed", label: "Chars / Sec", type: "number", min: 1, max: 100, default: 12 },
+        { id: "stagger", label: "Char Delay (s)", type: "number", min: 0, max: 1, default: 0.08 }
     ],
     applyEffect: ({ charIndex, time, controls }) => {
-        // The time required to reveal up to charIndex
-        const revealTime = charIndex * (1 / controls.speed);
+        const charStartTime = charIndex * (controls.stagger || (1 / (controls.speed || 10)));
         return {
-            opacity: time >= revealTime ? 100 : 0
+            opacity: time >= charStartTime ? 100 : 0
         };
     }
 };

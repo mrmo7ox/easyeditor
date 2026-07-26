@@ -8,6 +8,7 @@ import useStore from '../../store/useStore'
 import InlineGraphEditor from '../GraphEditor'
 import AudioWaveform from './AudioWaveform'
 import { LAYER_TYPES, LAYER_META } from '../../layers/LayerTypes'
+import { Trash2 } from 'lucide-react'
 
 export default function TimelineTrackArea({
     activeComp, zoom, currentTime, selectedClip, selectedTrack,
@@ -16,7 +17,8 @@ export default function TimelineTrackArea({
     handleClipInteraction, handleKeyframeInteraction, handleEmptyAreaContextMenu
 }) {
     const accentColor = useStore(s => s.accentColor)
-    const expandedGraphProps = useStore(s => s.expandedGraphProps)
+    const expandedGraphProps = useStore(s => s.expandedGraphProps || [])
+    const collapsedGroups = useStore(s => s.collapsedGroups || {})
     const setKeyframeEasing = useStore(s => s.setKeyframeEasing)
     const assets = useStore(s => s.assets)
 
@@ -39,7 +41,8 @@ export default function TimelineTrackArea({
                     onMouseDown={(e) => handleKeyframeInteraction(e, track, propName, kf)}
                     onContextMenu={(e) => {
                         e.preventDefault()
-                        // First select this keyframe so setKeyframeEasing targets it
+                        e.stopPropagation()
+                        // First select this keyframe so setKeyframeEasing / deleteSelectedKeyframes targets it
                         const store = useStore.getState();
                         if (!store.selectedKeyframes.some(sk => sk.keyframeId === kf.id)) {
                             store.setSelectedKeyframes([{ trackId: track.id, propKey: propName, keyframeId: kf.id }]);
@@ -47,6 +50,11 @@ export default function TimelineTrackArea({
                         store.setContextMenu({
                             x: e.clientX, y: e.clientY,
                             options: [
+                                {
+                                    label: 'Remove Keyframe',
+                                    icon: <Trash2 className="w-3.5 h-3.5 text-red-400" />,
+                                    onClick: () => useStore.getState().deleteSelectedKeyframes()
+                                },
                                 { label: 'Linear',      onClick: () => useStore.getState().setKeyframeEasing('linear') },
                                 { label: 'Ease In',      onClick: () => useStore.getState().setKeyframeEasing('ease-in') },
                                 { label: 'Ease Out',     onClick: () => useStore.getState().setKeyframeEasing('ease-out') },
@@ -210,27 +218,102 @@ export default function TimelineTrackArea({
                             </div>
 
                             {/* Expanded properties rows */}
-                            {track.expanded && (
-                                <div className="flex flex-col border-b border-ae-border bg-black/30">
-                                    {!isAudioTrack && (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('position')) && renderExpandedPropRow(track, 'position')}
-                                    {!isAudioTrack && (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('scale')) && renderExpandedPropRow(track, 'scale')}
-                                    {!isAudioTrack && (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('rotation')) && renderExpandedPropRow(track, 'rotation')}
-                                    {!isAudioTrack && (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('opacity')) && renderExpandedPropRow(track, 'opacity')}
-                                    {track.transform.fov && renderExpandedPropRow(track, 'fov')}
-                                    {track.transform.zoom && renderExpandedPropRow(track, 'zoom')}
-                                    {isAudioTrack && renderExpandedPropRow(track.transform.volume ? track : { ...track, transform: { ...track.transform, volume: { value: 100, keyframes: [] } } }, 'volume')}
-                                    {track.effects && track.effects.map(effect => (
-                                        <React.Fragment key={effect.instanceId}>
-                                            {effect.controls.map(ctrl => {
-                                                const propKey = `effect_${effect.instanceId}_${ctrl.id}`;
-                                                return (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes(propKey))
-                                                    ? renderExpandedPropRow(track, propKey)
-                                                    : null;
-                                            })}
-                                        </React.Fragment>
-                                    ))}
-                                </div>
-                            )}
+                            {track.expanded && (() => {
+                                const isGroupOpen = (trackId, groupName, defaultOpen = false) => {
+                                    const key = `${trackId}-${groupName}`;
+                                    return collapsedGroups[key] !== undefined ? collapsedGroups[key] === true : defaultOpen;
+                                };
+
+                                const hasVisiblePropsFilter = track.visibleProps && track.visibleProps.length > 0;
+
+                                if (hasVisiblePropsFilter) {
+                                    return (
+                                        <div className="flex flex-col border-b border-ae-border bg-black/30">
+                                            {track.visibleProps.map(propKey => renderExpandedPropRow(track, propKey))}
+                                        </div>
+                                    );
+                                }
+
+                                return (
+                                    <div className="flex flex-col border-b border-ae-border bg-black/30">
+                                        {/* TEXT GROUP */}
+                                        {track.type === 'text' && (
+                                            <>
+                                                <div className="h-5 bg-black/40 border-b border-white/5" />
+                                                {isGroupOpen(track.id, 'Text', false) && (
+                                                    <>
+                                                        {renderExpandedPropRow(track, 'fontSize')}
+                                                        {renderExpandedPropRow(track, 'tracking')}
+                                                        {renderExpandedPropRow(track, 'lineHeight')}
+                                                        {renderExpandedPropRow(track, 'strokeWidth')}
+                                                        {renderExpandedPropRow(track, 'textSkew')}
+                                                        {renderExpandedPropRow(track, 'textSkewAxis')}
+                                                        {renderExpandedPropRow(track, 'textBlur')}
+
+                                                        {/* Range Selector Sub-Group */}
+                                                        <div className="h-5 bg-black/30 border-b border-white/5" />
+                                                        {isGroupOpen(track.id, 'RangeSelector', true) && (
+                                                            <>
+                                                                {renderExpandedPropRow(track, 'rangeStart')}
+                                                                {renderExpandedPropRow(track, 'rangeEnd')}
+                                                                {renderExpandedPropRow(track, 'rangeOffset')}
+                                                                {renderExpandedPropRow(track, 'rangeSmoothness')}
+                                                            </>
+                                                        )}
+
+                                                        {/* Character Animators Sub-Group */}
+                                                        <div className="h-5 bg-black/30 border-b border-white/5" />
+                                                        {isGroupOpen(track.id, 'CharAnimators', true) && (
+                                                            <>
+                                                                {renderExpandedPropRow(track, 'charOffsetX')}
+                                                                {renderExpandedPropRow(track, 'charOffsetY')}
+                                                                {renderExpandedPropRow(track, 'charScaleX')}
+                                                                {renderExpandedPropRow(track, 'charScaleY')}
+                                                                {renderExpandedPropRow(track, 'charRotation')}
+                                                                {renderExpandedPropRow(track, 'charOpacity')}
+                                                            </>
+                                                        )}
+                                                    </>
+                                                )}
+                                            </>
+                                        )}
+
+                                        {/* TRANSFORM GROUP - OPEN BY DEFAULT */}
+                                        {!isAudioTrack && (
+                                            <>
+                                                <div className="h-5 bg-black/40 border-b border-white/5" />
+                                                {isGroupOpen(track.id, 'Transform', true) && (
+                                                    <>
+                                                        {renderExpandedPropRow(track, 'position')}
+                                                        {renderExpandedPropRow(track, 'scale')}
+                                                        {renderExpandedPropRow(track, 'rotation')}
+                                                        {renderExpandedPropRow(track, 'opacity')}
+                                                    </>
+                                                )}
+                                            </>
+                                        )}
+                                        {track.transform.fov && renderExpandedPropRow(track, 'fov')}
+                                        {track.transform.zoom && renderExpandedPropRow(track, 'zoom')}
+                                        {isAudioTrack && renderExpandedPropRow(track.transform.volume ? track : { ...track, transform: { ...track.transform, volume: { value: 100, keyframes: [] } } }, 'volume')}
+                                        
+                                        {/* EFFECTS GROUP - Collapsed by default */}
+                                        {track.effects && track.effects.length > 0 && (
+                                            <>
+                                                <div className="h-5 bg-black/40 border-b border-white/5" />
+                                                {isGroupOpen(track.id, 'Effects', false) && track.effects.map(effect => (
+                                                    <React.Fragment key={effect.instanceId}>
+                                                        <div className="h-5 bg-black/30 border-b border-white/5" />
+                                                        {isGroupOpen(track.id, `Effect-${effect.instanceId}`, true) && effect.controls.map(ctrl => {
+                                                            const propKey = `effect_${effect.instanceId}_${ctrl.id}`;
+                                                            return renderExpandedPropRow(track, propKey);
+                                                        })}
+                                                    </React.Fragment>
+                                                ))}
+                                            </>
+                                        )}
+                                    </div>
+                                );
+                            })()}
                         </div>
                     )
                 })}

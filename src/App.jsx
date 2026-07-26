@@ -2,11 +2,9 @@ import React, { useEffect, useState, useCallback, useRef } from "react"
 import useStore from "./store/useStore"
 import TopMenuBar from "./components/TopMenuBar"
 import ToolBar from "./components/ToolBar"
-import AssetsPanel from "./components/AssetsPanel"
-import Viewport from "./components/Viewport"
-import EffectControls from "./components/EffectControls"
-import EffectsBrowser from "./components/EffectsBrowser"
-import Timeline from "./components/Timeline"
+import DockPanel from "./components/layout/DockPanel"
+import TabCustomizerModal from "./components/layout/TabCustomizerModal"
+import CustomAlertDialog from "./components/CustomAlertDialog"
 import StatusBar from "./components/StatusBar"
 import Modals from "./components/Modals"
 import RenderModal from './components/RenderModal'
@@ -65,6 +63,14 @@ function App() {
   const redo = useStore(state => state.redo)
   const accentColor = useStore(state => state.accentColor)
 
+  const workspaceLayout = useStore(state => state.workspaceLayout)
+  const setWorkspaceSlotSize = useStore(state => state.setWorkspaceSlotSize)
+
+  const leftWidth = workspaceLayout.sizes?.leftWidth ?? 220
+  const effectControlsWidth = workspaceLayout.sizes?.effectControlsWidth ?? 260
+  const rightWidth = workspaceLayout.sizes?.rightWidth ?? 240
+  const timelineH = workspaceLayout.sizes?.timelineH ?? 220
+
   // Apply theme accent CSS variables whenever color changes
   useEffect(() => {
     const hexToRgb = (hex) => {
@@ -80,10 +86,6 @@ function App() {
     root.style.setProperty('--ae-blue', accentColor + 'cc');
   }, [accentColor]);
 
-  const [leftWidth, setLeftWidth] = useState(220)
-  const [effectControlsWidth, setEffectControlsWidth] = useState(260)
-  const [rightWidth, setRightWidth] = useState(240)
-  const [timelineH, setTimelineH] = useState(220)
   const dragStartRef = useRef({})
 
   const startResize = useCallback((e, which) => {
@@ -97,10 +99,10 @@ function App() {
       const { which, startX, startY, leftWidth: lw, effectControlsWidth: ecw, rightWidth: rw, timelineH: th } = dragStartRef.current
       const dx = evt.clientX - startX
       const dy = evt.clientY - startY
-      if (which === "left") setLeftWidth(Math.max(160, Math.min(500, lw + dx)))
-      else if (which === "effectControls") setEffectControlsWidth(Math.max(200, Math.min(500, ecw + dx)))
-      else if (which === "right") setRightWidth(Math.max(180, Math.min(500, rw - dx)))
-      else if (which === "timeline") setTimelineH(Math.max(120, Math.min(600, th - dy)))
+      if (which === "left") setWorkspaceSlotSize("leftWidth", Math.max(160, Math.min(500, lw + dx)))
+      else if (which === "effectControls") setWorkspaceSlotSize("effectControlsWidth", Math.max(160, Math.min(500, ecw + dx)))
+      else if (which === "right") setWorkspaceSlotSize("rightWidth", Math.max(180, Math.min(500, rw - dx)))
+      else if (which === "timeline") setWorkspaceSlotSize("timelineH", Math.max(120, Math.min(600, th - dy)))
     }
 
     const onUp = () => {
@@ -112,12 +114,50 @@ function App() {
 
     document.addEventListener("mousemove", onMove)
     document.addEventListener("mouseup", onUp)
-  }, [leftWidth, rightWidth, timelineH])
+  }, [leftWidth, effectControlsWidth, rightWidth, timelineH, setWorkspaceSlotSize])
+
+  useEffect(() => {
+    const preventPageZoom = (e) => {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+      }
+    };
+    window.addEventListener("wheel", preventPageZoom, { passive: false });
+    return () => window.removeEventListener("wheel", preventPageZoom);
+  }, []);
 
   useEffect(() => {
     if (showShortcutsModal) return;
     const handleKeyDown = (e) => {
       if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return
+
+      // --- VIEWPORT ZOOM SHORTCUTS (Ctrl + +, Ctrl + -, Ctrl + 0) ---
+      if (e.ctrlKey || e.metaKey) {
+        if (e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd') {
+          e.preventDefault();
+          if (document.querySelector('.timeline-container-custom:hover')) {
+             window.dispatchEvent(new CustomEvent('timeline-zoom', { detail: { delta: 1.25 } }));
+          } else {
+             window.dispatchEvent(new CustomEvent('viewport-zoom', { detail: { delta: 1.25 } }));
+          }
+          return;
+        }
+        if (e.key === '-' || e.code === 'Minus' || e.code === 'NumpadSubtract') {
+          e.preventDefault();
+          if (document.querySelector('.timeline-container-custom:hover')) {
+             window.dispatchEvent(new CustomEvent('timeline-zoom', { detail: { delta: 0.8 } }));
+          } else {
+             window.dispatchEvent(new CustomEvent('viewport-zoom', { detail: { delta: 0.8 } }));
+          }
+          return;
+        }
+        if (e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0') {
+          e.preventDefault();
+          window.dispatchEvent(new CustomEvent('viewport-zoom-fit'));
+          return;
+        }
+      }
+
       // --- UNDO / REDO ---
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
         e.preventDefault();
@@ -135,12 +175,14 @@ function App() {
       else if (e.code === shortcuts.prevKeyframe) { e.preventDefault(); jumpToPrevKeyframe() }
       else if (e.code === shortcuts.easyEase) { e.preventDefault(); setKeyframeEasing("bezier") }
       else if (e.code === shortcuts.deleteKeyframes) { e.preventDefault(); deleteSelection() }
+      else if (e.code === shortcuts.workAreaStart || e.code === 'KeyN') { e.preventDefault(); useStore.getState().setWorkAreaStart() }
+      else if (e.code === shortcuts.workAreaEnd || e.code === 'KeyV') { e.preventDefault(); useStore.getState().setWorkAreaEnd() }
       else if (e.code === shortcuts.revealPosition) { e.preventDefault(); revealTrackProperty("position") }
       else if (e.code === shortcuts.revealScale) { e.preventDefault(); revealTrackProperty("scale") }
       else if (e.code === shortcuts.revealRotation) { e.preventDefault(); revealTrackProperty("rotation") }
       else if (e.code === shortcuts.revealOpacity) { e.preventDefault(); revealTrackProperty("opacity") }
       else if (e.code === shortcuts.revealAnimated) { e.preventDefault(); revealTrackProperty("animated") }
-      else if (e.code === shortcuts.splitLayer) {
+      else if (e.code === shortcuts.splitLayer && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
         const state = useStore.getState();
         if (state.selectedTrack) state.splitTrack(state.selectedTrack);
@@ -165,28 +207,28 @@ function App() {
         <ToolBar />
         <div className="flex-1 flex overflow-hidden flex-row min-h-0">
           <div style={{ width: leftWidth }} className="flex flex-col shrink-0 overflow-hidden">
-            <AssetsPanel />
+            <DockPanel slotKey="leftSlot" />
           </div>
           <Divider direction="horizontal" onDragStart={(e) => startResize(e, "left")} />
           <main className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
             <div className="flex flex-row flex-1 min-h-0 overflow-hidden">
               <div style={{ width: effectControlsWidth }} className="flex flex-col shrink-0 overflow-hidden">
-                <EffectControls />
+                <DockPanel slotKey="leftCenterSlot" />
               </div>
               <Divider direction="horizontal" onDragStart={(e) => startResize(e, "effectControls")} />
               
               <div className="flex-1 min-w-0 flex flex-col w-full h-full overflow-hidden">
-                <Viewport />
+                <DockPanel slotKey="centerSlot" />
               </div>
               
               <Divider direction="horizontal" onDragStart={(e) => startResize(e, "right")} />
               <div style={{ width: rightWidth }} className="flex flex-col shrink-0 overflow-hidden">
-                <EffectsBrowser />
+                <DockPanel slotKey="rightSlot" />
               </div>
             </div>
             <Divider direction="vertical" onDragStart={(e) => startResize(e, "timeline")} />
             <div style={{ height: timelineH }} className="flex flex-col shrink-0 overflow-hidden">
-              <Timeline />
+              <DockPanel slotKey="bottomSlot" />
             </div>
           </main>
         </div>
@@ -195,6 +237,8 @@ function App() {
         <RenderModal />
         <ShortcutsModal />
         <SolidModal />
+        <TabCustomizerModal />
+        <CustomAlertDialog />
         <GlobalContextMenu />
         <ProjectManager />
       </div>

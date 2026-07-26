@@ -64,10 +64,12 @@ export default function ShortcutsModal() {
         prevKeyframe:    'Jump to Previous Keyframe',
         easyEase:        'Easy Ease (Bezier)',
         deleteKeyframes: 'Delete Selected Keyframes',
-        revealPosition:  'Reveal Position',
-        revealScale:     'Reveal Scale',
-        revealRotation:  'Reveal Rotation',
-        revealOpacity:   'Reveal Opacity',
+        workAreaStart:   'Set Work Area Start (N)',
+        workAreaEnd:     'Set Work Area End (V)',
+        revealPosition:  'Reveal Position (P)',
+        revealScale:     'Reveal Scale (S)',
+        revealRotation:  'Reveal Rotation (R)',
+        revealOpacity:   'Reveal Opacity (T)',
         revealAnimated:  'Reveal Animated Properties (U)',
     }
 
@@ -163,6 +165,49 @@ export default function ShortcutsModal() {
                         <p className="text-2xs text-ae-muted mt-3">
                             Changes apply live — affects buttons, highlights, keyframes and selected states across the entire UI.
                         </p>
+                    </section>
+
+                    <div className="h-px bg-ae-border" />
+
+                    {/* ── CANVAS & TIMELINE NAVIGATION SHORTCUTS ──────────────────────── */}
+                    <section>
+                        <h3 className="text-xs font-semibold text-ae-accent uppercase tracking-widest mb-3">
+                            🔍 Zoom & Navigation Shortcuts
+                        </h3>
+                        <div className="flex flex-col gap-2 bg-black/20 p-3 rounded-lg border border-ae-border/40 text-xs">
+                            <div className="flex justify-between items-center">
+                                <span className="text-ae-muted">Set Work Area Start</span>
+                                <span className="font-mono text-2xs bg-ae-surface px-2 py-0.5 rounded border border-ae-border text-ae-text">N</span>
+                            </div>
+                            <div className="flex justify-between items-center">
+                                <span className="text-ae-muted">Set Work Area End</span>
+                                <span className="font-mono text-2xs bg-ae-surface px-2 py-0.5 rounded border border-ae-border text-ae-text">V</span>
+                            </div>
+                            <div className="flex justify-between items-center">
+                                <span className="text-ae-muted">Zoom Viewport Canvas In / Out</span>
+                                <span className="font-mono text-2xs bg-ae-surface px-2 py-0.5 rounded border border-ae-border text-ae-text">Ctrl + (+) / Ctrl + (-)</span>
+                            </div>
+                            <div className="flex justify-between items-center">
+                                <span className="text-ae-muted">Reset Viewport Zoom (Fit Screen)</span>
+                                <span className="font-mono text-2xs bg-ae-surface px-2 py-0.5 rounded border border-ae-border text-ae-text">Ctrl + 0</span>
+                            </div>
+                            <div className="flex justify-between items-center">
+                                <span className="text-ae-muted">Zoom Timeline Tracks</span>
+                                <span className="font-mono text-2xs bg-ae-surface px-2 py-0.5 rounded border border-ae-border text-ae-text">Mouse Wheel on Timeline</span>
+                            </div>
+                            <div className="flex justify-between items-center">
+                                <span className="text-ae-muted">Scroll Timeline Horizontally</span>
+                                <span className="font-mono text-2xs bg-ae-surface px-2 py-0.5 rounded border border-ae-border text-ae-text">Shift + Mouse Wheel</span>
+                            </div>
+                            <div className="flex justify-between items-center">
+                                <span className="text-ae-muted">Deselect Keyframes</span>
+                                <span className="font-mono text-2xs bg-ae-surface px-2 py-0.5 rounded border border-ae-border text-ae-text">Click Empty Space</span>
+                            </div>
+                            <div className="flex justify-between items-center">
+                                <span className="text-ae-muted">Single-Click Field Edit</span>
+                                <span className="font-mono text-2xs bg-ae-surface px-2 py-0.5 rounded border border-ae-border text-ae-text">Single Click Number Field</span>
+                            </div>
+                        </div>
                     </section>
 
                     <div className="h-px bg-ae-border" />

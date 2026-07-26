@@ -23,13 +23,13 @@ export default function Viewport() {
   const canvasRef = useRef(null)
   const containerRef = useRef(null)
   
+  const showAlpha = useStore(state => state.showAlpha)
+  const setShowAlpha = useStore(state => state.setShowAlpha)
   const [editingTextTrackId, setEditingTextTrackId] = useState(null)
 
   const [viewZoom, setViewZoom] = useState(1)
   const [viewPan, setViewPan] = useState({ x: 0, y: 0 })
   const [showGizmo, setShowGizmo] = useState(true)
-  const [showAlpha, setShowAlpha] = useState(false)
-  const showAlphaRef = useRef(false)
   const [showGrid, setShowGrid] = useState(false)
   const [isPanning, setIsPanning] = useState(false)
   const panStartRef = useRef(null)
@@ -55,6 +55,21 @@ export default function Viewport() {
     return () => ro.disconnect()
   }, [activeComp?.id, fitToScreen])
 
+  useEffect(() => {
+    const handleZoom = (e) => {
+      setViewZoom(z => Math.max(0.05, Math.min(8, z * (e.detail?.delta || 1.1))))
+    }
+    const handleFit = () => {
+      fitToScreen()
+    }
+    window.addEventListener('viewport-zoom', handleZoom)
+    window.addEventListener('viewport-zoom-fit', handleFit)
+    return () => {
+      window.removeEventListener('viewport-zoom', handleZoom)
+      window.removeEventListener('viewport-zoom-fit', handleFit)
+    }
+  }, [fitToScreen])
+
   const handleWheel = useCallback((e) => {
     e.preventDefault()
     const delta = e.deltaY < 0 ? 1.1 : 0.9
@@ -65,14 +80,15 @@ export default function Viewport() {
     if (!activeComp || !containerRef.current) return;
 
     const rect = containerRef.current.getBoundingClientRect();
-    const clickX = e.clientX - rect.left;
-    const clickY = e.clientY - rect.top;
 
     const compW = activeComp.width || 1920;
     const compH = activeComp.height || 1080;
 
-    const cx = (clickX - (rect.width / 2 + viewPan.x)) / viewZoom + compW / 2;
-    const cy = (clickY - (rect.height / 2 + viewPan.y)) / viewZoom + compH / 2;
+    const canvasCenterX = rect.left + rect.width / 2 + viewPan.x;
+    const canvasCenterY = rect.top + rect.height / 2 + viewPan.y;
+
+    const cx = compW / 2 + (e.clientX - canvasCenterX) / viewZoom;
+    const cy = compH / 2 + (e.clientY - canvasCenterY) / viewZoom;
 
     let clickedTrackId = null;
     let clickedClipId = null;
@@ -81,11 +97,10 @@ export default function Viewport() {
       const track = activeComp.tracks[i];
       if (track.visible === false || track.locked) continue;
 
-      const clip = track.clips?.find(c => currentTime >= c.start && currentTime < c.start + c.duration);
-      if (!clip) continue;
+      const clip = track.clips?.find(c => currentTime >= c.start && currentTime <= c.start + c.duration);
+      if (track.clips && track.clips.length > 0 && !clip) continue;
 
-      const asset = assets.find(a => a.id === clip.assetId);
-      if (!asset && !clip.isSolid && track.type !== 'solid') continue;
+      const asset = clip ? assets.find(a => a.id === clip.assetId) : null;
 
       const transform = getInterpolatedTransform(track.transform, currentTime);
       const x = transform.position?.[0] ?? compW / 2;
@@ -103,25 +118,42 @@ export default function Viewport() {
       const localX = (dx * cos - dy * sin) / (scaleX || 1);
       const localY = (dx * sin + dy * cos) / (scaleY || 1);
 
-      let w = asset.width || (asset.type === 'composition' ? 1920 : 400);
-      let h = asset.height || (asset.type === 'composition' ? 1080 : 300);
+      let w = 400;
+      let h = 300;
 
-      const mediaEl = window.__mediaElements?.get(asset.id);
-      if (mediaEl) {
-        w = mediaEl.naturalWidth || mediaEl.videoWidth || w;
-        h = mediaEl.naturalHeight || mediaEl.videoHeight || h;
+      if (track.type === 'text') {
+        const textStr = track.textOptions?.text || 'Text';
+        const fontSize = track.textOptions?.fontSize || 100;
+        const lines = textStr.split('\n');
+        const maxLen = Math.max(...lines.map(l => l.length), 1);
+        w = Math.max(100, maxLen * fontSize * 0.65);
+        h = Math.max(50, lines.length * fontSize * 1.2);
+      } else if (asset) {
+        w = asset.width || (asset.type === 'composition' ? compW : 400);
+        h = asset.height || (asset.type === 'composition' ? compH : 300);
+        const mediaEl = window.__mediaElements?.get(asset.id);
+        if (mediaEl) {
+          w = mediaEl.naturalWidth || mediaEl.videoWidth || w;
+          h = mediaEl.naturalHeight || mediaEl.videoHeight || h;
+        }
+      } else if (clip?.isSolid || track.type === 'solid') {
+        w = clip?.solidWidth || track.width || compW;
+        h = clip?.solidHeight || track.height || compH;
+      } else {
+        w = track.width || compW;
+        h = track.height || compH;
       }
 
       if (localX >= -w / 2 && localX <= w / 2 && localY >= -h / 2 && localY <= h / 2) {
         clickedTrackId = track.id;
-        clickedClipId = clip.id;
+        clickedClipId = clip?.id || null;
         break;
       }
     }
 
     const activeToolState = useStore.getState().activeTool;
     if (activeToolState === 'text') {
-        e.preventDefault(); // Prevent canvas container from stealing focus!
+        e.preventDefault();
         const newTrackId = useStore.getState().addSpecialLayer('text', { text: '', x: cx, y: cy });
         if (newTrackId) {
             setEditingTextTrackId(newTrackId);
@@ -132,31 +164,15 @@ export default function Viewport() {
 
     useStore.getState().setSelectedTrack(clickedTrackId);
     if (clickedTrackId) {
-      useStore.getState().setSelectedClip({ trackId: clickedTrackId, clipId: clickedClipId });
+      if (clickedClipId) {
+        useStore.getState().setSelectedClip({ trackId: clickedTrackId, clipId: clickedClipId });
+      }
     } else {
       useStore.getState().setSelectedClip(null);
     }
+    return clickedTrackId;
   }, [activeComp, currentTime, viewZoom, viewPan, assets]);
 
-  const handleMouseDown = useCallback((e) => {
-    if (editingTextTrackId) {
-      const track = activeComp?.tracks?.find(t => t.id === editingTextTrackId);
-      if (track && track.type === 'text' && (!track.textOptions?.text || track.textOptions.text.trim() === '')) {
-          useStore.getState().updateActiveComposition(c => ({
-              ...c,
-              tracks: c.tracks.filter(t => t.id !== editingTextTrackId)
-          }));
-      }
-      setEditingTextTrackId(null);
-    }
-    if (e.button === 1 || e.button === 2) {
-      e.preventDefault()
-      setIsPanning(true)
-      panStartRef.current = { x: e.clientX - viewPan.x, y: e.clientY - viewPan.y }
-    } else if (e.button === 0) {
-      handleCanvasClick(e)
-    }
-  }, [viewPan, handleCanvasClick, editingTextTrackId])
 
   const handleDoubleClick = useCallback((e) => {
     if (selectedTrack) {
@@ -287,15 +303,17 @@ export default function Viewport() {
     return Math.sign(x) === Math.sign(y) ? 'cursor-nwse-resize' : 'cursor-nesw-resize';
   };
 
-  const handleGizmoDrag = useCallback((e, mode, customCursor = null, handleIndex = -1) => {
+  const handleGizmoDrag = useCallback((e, mode, cursorClass = null, trackOverride = null, handleIndex = -1) => {
     e.stopPropagation()
     e.preventDefault()
-    if (!gizmoTrack) return
+    
+    const trackToUse = trackOverride || gizmoTrack;
+    if (!trackToUse) return
 
     commitHistory();
     const startX = e.clientX
     const startY = e.clientY
-    const startTransform = getInterpolatedTransform(gizmoTrack.transform, currentTime)
+    const startTransform = getInterpolatedTransform(trackToUse.transform, currentTime)
     const startPos = [...(startTransform.position || [compW / 2, compH / 2])]
     let startScale = startTransform.scale ?? [100, 100];
     if (typeof startScale === 'number') startScale = [startScale, startScale];
@@ -330,7 +348,7 @@ export default function Viewport() {
       updateActiveComposition(comp => ({
         ...comp,
         tracks: comp.tracks.map(t => {
-          if (t.id !== gizmoTrack.id) return t
+          if (t.id !== trackToUse.id) return t
           const newTransform = { ...t.transform }
 
           const setPropValue = (key, val) => {
@@ -418,12 +436,35 @@ export default function Viewport() {
     if (mode === 'rotate') {
       document.body.classList.add('cursor-rotate-custom');
     } else {
-      document.body.style.cursor = mode === 'move' ? 'grabbing' : (customCursor || 'crosshair');
+      document.body.style.cursor = mode === 'move' ? 'grabbing' : (cursorClass || 'crosshair');
     }
+    return () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp) }
+  }, [gizmoTrack, activeComp, currentTime, viewZoom, viewPan, updateActiveComposition, commitHistory, compW, compH])
 
-    document.addEventListener('mousemove', onMove)
-    document.addEventListener('mouseup', onUp)
-  }, [gizmoTrack, currentTime, compW, compH, viewZoom, viewPan, updateActiveComposition, commitHistory])
+  const handleMouseDown = useCallback((e) => {
+    if (editingTextTrackId) {
+      const track = activeComp?.tracks?.find(t => t.id === editingTextTrackId);
+      if (track && track.type === 'text' && (!track.textOptions?.text || track.textOptions.text.trim() === '')) {
+          useStore.getState().updateActiveComposition(c => ({
+              ...c,
+              tracks: c.tracks.filter(t => t.id !== editingTextTrackId)
+          }));
+      }
+      setEditingTextTrackId(null);
+    }
+    if (e.button === 1 || e.button === 2) {
+      e.preventDefault()
+      setIsPanning(true)
+      panStartRef.current = { x: e.clientX - viewPan.x, y: e.clientY - viewPan.y }
+    } else if (e.button === 0) {
+      const clickedTrackId = handleCanvasClick(e)
+      if (clickedTrackId) {
+          // Temporarily set the track as the gizmoTrack for dragging if it just got selected
+          const trackToDrag = activeComp.tracks.find(t => t.id === clickedTrackId);
+          handleGizmoDrag(e, 'move', null, trackToDrag);
+      }
+    }
+  }, [viewPan, handleCanvasClick, editingTextTrackId, handleGizmoDrag, activeComp])
 
   const zoomPct = Math.round(viewZoom * 100)
 
@@ -446,28 +487,25 @@ export default function Viewport() {
 
         <button
           onClick={() => setShowGizmo(g => !g)}
-          className={`text-[10px] px-2 py-0.5 border rounded transition-colors ${showGizmo ? 'border-ae-accent text-ae-accent bg-ae-accent/10' : 'border-ae-border text-ae-muted hover:text-white hover:bg-ae-hover'}`}
+          className={`text-[10px] px-2 py-0.5 border rounded transition-colors ${showGizmo ? 'border-ae-accent text-ae-accent bg-ae-accent/10 font-semibold' : 'border-ae-border text-ae-muted hover:text-white hover:bg-ae-hover'}`}
           title="Toggle Transform Gizmo (select a layer first)"
         >Gizmo</button>
 
         <button
-          onClick={() => {
-            showAlphaRef.current = !showAlphaRef.current;
-            setShowAlpha(showAlphaRef.current);
-          }}
-          className={`text-[10px] px-2 py-0.5 border rounded transition-colors ${showAlpha ? 'border-ae-accent text-ae-accent bg-ae-accent/10' : 'border-ae-border text-ae-muted hover:text-white hover:bg-ae-hover'}`}
-          title="Toggle Transparency Grid"
+          onClick={() => setShowAlpha(!showAlpha)}
+          className={`text-[10px] px-2.5 py-0.5 border rounded transition-colors font-bold ${showAlpha ? 'border-ae-accent text-white bg-ae-accent font-bold shadow-md' : 'border-ae-border text-ae-muted hover:text-white hover:bg-ae-hover'}`}
+          title="Toggle Transparency Grid (+ Alpha Background)"
         >Alpha</button>
 
         <button
           onClick={() => setShowGrid(g => !g)}
-          className={`text-[10px] px-2 py-0.5 border rounded transition-colors ${showGrid ? 'border-ae-accent text-ae-accent bg-ae-accent/10' : 'border-ae-border text-ae-muted hover:text-white hover:bg-ae-hover'}`}
+          className={`text-[10px] px-2 py-0.5 border rounded transition-colors ${showGrid ? 'border-ae-accent text-ae-accent bg-ae-accent/10 font-semibold' : 'border-ae-border text-ae-muted hover:text-white hover:bg-ae-hover'}`}
           title="Toggle Proportional Grid & Safe Zones"
         >Grid</button>
 
         <div className="flex-1" />
         {activeComp && (
-          <span className="text-[10px] text-ae-muted/60">{activeComp.width} x {activeComp.height}</span>
+          <span className="text-xs font-mono font-semibold text-white/90">{activeComp.width} x {activeComp.height}</span>
         )}
         <button
           className="w-6 h-6 flex items-center justify-center rounded text-ae-muted hover:text-white hover:bg-ae-hover"
@@ -495,9 +533,9 @@ export default function Viewport() {
         {!activeComp ? (
           <div className="absolute inset-0 flex items-center justify-center">
             <div className="text-center">
-              <div className="text-4xl font-bold text-white/80 mb-2">MOTION STUDIO</div>
-              <div className="text-sm text-ae-muted mb-4">No Composition Open</div>
-              <button onClick={() => setShowCompModal(true)} className="px-4 py-2 bg-ae-accent hover:bg-ae-blue text-white rounded text-xs transition-colors">New Composition</button>
+              <div className="text-5xl font-black text-white tracking-widest mb-2 drop-shadow-lg">MOTION STUDIO</div>
+              <div className="text-sm font-semibold text-ae-accent uppercase tracking-wider mb-4">No Composition Open</div>
+              <button onClick={() => setShowCompModal(true)} className="px-5 py-2 bg-ae-accent hover:bg-ae-blue text-white font-bold rounded text-xs transition-colors shadow-lg">New Composition</button>
             </div>
           </div>
         ) : (
@@ -513,8 +551,8 @@ export default function Viewport() {
             }}
           >
             <div
-              className="absolute inset-0 opacity-40"
-              style={{ backgroundImage: 'linear-gradient(45deg,#333 25%,transparent 25%),linear-gradient(-45deg,#333 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#333 75%),linear-gradient(-45deg,transparent 75%,#333 75%)', backgroundSize: '20px 20px', backgroundPosition: '0 0,0 10px,10px -10px,-10px 0' }}
+              className={`absolute inset-0 transition-opacity duration-150 pointer-events-none ${showAlpha ? 'opacity-100' : 'opacity-0'}`}
+              style={{ backgroundImage: 'linear-gradient(45deg,#383838 25%,transparent 25%),linear-gradient(-45deg,#383838 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#383838 75%),linear-gradient(-45deg,transparent 75%,#383838 75%)', backgroundSize: '20px 20px', backgroundPosition: '0 0,0 10px,10px -10px,-10px 0', backgroundColor: '#1e1e1e' }}
             />
 
             <canvas
@@ -646,8 +684,7 @@ export default function Viewport() {
                       x={-hw} y={-hh} width={rWidth} height={rHeight}
                       fill="transparent"
                       className="cursor-move"
-                      style={{ pointerEvents: 'all' }}
-                      onMouseDown={(e) => handleGizmoDrag(e, 'move')}
+                      style={{ pointerEvents: 'none' }}
                     />
                     {[[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh], [0, -hh], [0, hh], [-hw, 0], [hw, 0]].map(([cx, cy], i) => {
                       const scaleCursorClass = getScaleCursor(cx, cy);
@@ -667,7 +704,7 @@ export default function Viewport() {
                             fill="#FFF" stroke={pColor} strokeWidth={strokeW}
                             className={scaleCursorClass}
                             style={{ pointerEvents: 'all', filter: 'drop-shadow(0px 1px 3px rgba(0,0,0,0.5))' }}
-                            onMouseDown={(e) => handleGizmoDrag(e, 'scale', scaleCursorClass, i)}
+                            onMouseDown={(e) => handleGizmoDrag(e, 'scale', scaleCursorClass, null, i)}
                           />
                         </g>
                       )

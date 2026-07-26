@@ -3,7 +3,73 @@ import { UnitBezier } from './bezier'
 // Linear interpolation between two numbers
 const lerp = (v0, v1, t) => v0 * (1 - t) + v1 * t;
 
-export function getInterpolatedValue(property, currentTime) {
+const easeKeyframeBounce = (p, params = {}) => {
+    params = params || {};
+    const rawAmp = params.amplitude ?? params.height;
+    const amplitude = (rawAmp !== undefined && !isNaN(Number(rawAmp))) ? Number(rawAmp) : 1.0;
+    const rawGrav = params.gravity;
+    const gravity = (rawGrav !== undefined && !isNaN(Number(rawGrav))) ? Number(rawGrav) : 1.0;
+    const rawFreq = params.frequency;
+    const frequency = (rawFreq !== undefined && !isNaN(Number(rawFreq))) ? Number(rawFreq) : 8.0;
+    const rawBounces = params.maxBounces;
+    const maxBounces = (rawBounces !== undefined && !isNaN(Number(rawBounces))) ? Number(rawBounces) : 4.0;
+    const inOutMode = (params.inOutMode && typeof params.inOutMode === 'string') ? params.inOutMode : 'out';
+
+    const calcBounce = (t) => {
+        const freq = frequency * Math.PI;
+        const decayFactor = Math.exp(-t * gravity * 4);
+        const cycleLimit = freq > 0 ? (maxBounces * Math.PI) / freq : Infinity;
+        const activeTime = Math.min(t, cycleLimit);
+        
+        const oscillation = Math.abs(Math.cos(activeTime * freq)) * (1 - t) * decayFactor;
+        const bounceCurve = 1 - oscillation;
+        
+        return t * (1 - amplitude) + bounceCurve * amplitude;
+    };
+
+    if (inOutMode === 'in') {
+        return 1 - calcBounce(1 - p);
+    } else if (inOutMode === 'in-out') {
+        if (p < 0.5) {
+            return (1 - calcBounce(1 - (p * 2))) * 0.5;
+        } else {
+            return calcBounce((p - 0.5) * 2) * 0.5 + 0.5;
+        }
+    } else {
+        return calcBounce(p);
+    }
+};
+
+const easeElasticOut = (p, params = {}) => {
+    params = params || {};
+    const heightMult = params.amplitude ?? (params.height ?? 1.0);
+    const c4 = (2 * Math.PI) / 3;
+    const base = p === 0 ? 0 : p === 1 ? 1 : Math.pow(2, -10 * p) * Math.sin((p * 10 - 0.75) * c4) + 1;
+    return p * (1 - heightMult) + base * heightMult;
+};
+
+const extractBounceParamsFromTransform = (trackTransform, currentTime) => {
+    if (!trackTransform) return null;
+    const ampKey = Object.keys(trackTransform).find(k => k.endsWith('_amplitude'));
+    if (!ampKey) return null;
+
+    const prefix = ampKey.substring(0, ampKey.lastIndexOf('_amplitude'));
+    const amplitude = getInterpolatedValue(trackTransform[`${prefix}_amplitude`], currentTime);
+    const gravity = getInterpolatedValue(trackTransform[`${prefix}_gravity`], currentTime);
+    const frequency = getInterpolatedValue(trackTransform[`${prefix}_frequency`], currentTime);
+    const maxBounces = getInterpolatedValue(trackTransform[`${prefix}_maxBounces`], currentTime);
+    const inOutMode = getInterpolatedValue(trackTransform[`${prefix}_inOutMode`], currentTime);
+
+    return {
+        amplitude: (amplitude !== undefined && !isNaN(Number(amplitude))) ? Number(amplitude) : 1.0,
+        gravity: (gravity !== undefined && !isNaN(Number(gravity))) ? Number(gravity) : 1.0,
+        frequency: (frequency !== undefined && !isNaN(Number(frequency))) ? Number(frequency) : 8.0,
+        maxBounces: (maxBounces !== undefined && !isNaN(Number(maxBounces))) ? Number(maxBounces) : 4.0,
+        inOutMode: typeof inOutMode === 'string' ? inOutMode : 'out'
+    };
+};
+
+export function getInterpolatedValue(property, currentTime, parentTransform = null) {
     // Legacy support: if property is just a number or array
     if (typeof property === 'number' || Array.isArray(property)) {
         return property;
@@ -37,6 +103,10 @@ export function getInterpolatedValue(property, currentTime) {
         }
     }
 
+    const dynamicBounceParams = (k2.easing === 'bounce' || k1.easing === 'bounce')
+        ? (k2.bounceParams || k1.bounceParams || extractBounceParamsFromTransform(parentTransform, currentTime))
+        : null;
+
     // Interpolate value
     if (Array.isArray(k1.value)) {
         return k1.value.map((v, idx) => {
@@ -54,6 +124,10 @@ export function getInterpolatedValue(property, currentTime) {
                 dimProgress = dimProgress * (2 - dimProgress);
             } else if (k1.easing === 'ease-in-out') {
                 dimProgress = dimProgress < .5 ? 2 * dimProgress * dimProgress : -1 + (4 - 2 * dimProgress) * dimProgress;
+            } else if (k1.easing === 'bounce' || k2.easing === 'bounce') {
+                dimProgress = easeKeyframeBounce(dimProgress, dynamicBounceParams);
+            } else if (k1.easing === 'elastic' || k2.easing === 'elastic') {
+                dimProgress = easeElasticOut(dimProgress, dynamicBounceParams);
             }
             return lerp(v, k2.value[idx], dimProgress);
         });
@@ -74,6 +148,10 @@ export function getInterpolatedValue(property, currentTime) {
         progress = progress * (2 - progress);
     } else if (k1.easing === 'ease-in-out') {
         progress = progress < .5 ? 2 * progress * progress : -1 + (4 - 2 * progress) * progress;
+    } else if (k1.easing === 'bounce' || k2.easing === 'bounce') {
+        progress = easeKeyframeBounce(progress, dynamicBounceParams);
+    } else if (k1.easing === 'elastic' || k2.easing === 'elastic') {
+        progress = easeElasticOut(progress, dynamicBounceParams);
     }
     
     return lerp(k1.value, k2.value, progress);
@@ -81,14 +159,23 @@ export function getInterpolatedValue(property, currentTime) {
 
 export function getInterpolatedTransform(trackTransform, currentTime) {
     if (!trackTransform) return { position: [0,0], scale: [100, 100], rotation: 0, opacity: 100, volume: 100 };
-    let scale = getInterpolatedValue(trackTransform.scale ?? [100, 100], currentTime);
+    let scale = getInterpolatedValue(trackTransform.scale ?? [100, 100], currentTime, trackTransform);
     if (typeof scale === 'number') scale = [scale, scale];
 
-    return {
-        position: getInterpolatedValue(trackTransform.position ?? [0,0], currentTime),
+    const result = {
+        position: getInterpolatedValue(trackTransform.position ?? [0,0], currentTime, trackTransform),
         scale: scale,
-        rotation: getInterpolatedValue(trackTransform.rotation ?? 0, currentTime),
-        opacity: getInterpolatedValue(trackTransform.opacity ?? 100, currentTime),
-        volume: trackTransform.volume ? getInterpolatedValue(trackTransform.volume, currentTime) : 100
+        rotation: getInterpolatedValue(trackTransform.rotation ?? 0, currentTime, trackTransform),
+        opacity: getInterpolatedValue(trackTransform.opacity ?? 100, currentTime, trackTransform),
+        volume: trackTransform.volume ? getInterpolatedValue(trackTransform.volume, currentTime, trackTransform) : 100
     };
+
+    // Interpolate all custom properties (effect controls, text parameters, custom animators)
+    Object.keys(trackTransform).forEach(key => {
+        if (!['position', 'scale', 'rotation', 'opacity', 'volume'].includes(key)) {
+            result[key] = getInterpolatedValue(trackTransform[key], currentTime, trackTransform);
+        }
+    });
+
+    return result;
 }

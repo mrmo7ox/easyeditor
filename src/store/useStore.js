@@ -22,6 +22,61 @@ const cloneAssets = (assets) => assets.map(a => ({
     tracks: a.tracks ? JSON.parse(JSON.stringify(a.tracks)) : []
 }));
 
+export const TAB_DEFINITIONS = {
+    assets: { id: 'assets', label: 'Project Assets', iconName: 'Folder' },
+    effectControls: { id: 'effectControls', label: 'Effect Controls', iconName: 'Sliders' },
+    character: { id: 'character', label: 'Character', iconName: 'Type' },
+    align: { id: 'align', label: 'Align', iconName: 'AlignCenter' },
+    viewport: { id: 'viewport', label: 'Composition', iconName: 'Monitor' },
+    effectsBrowser: { id: 'effectsBrowser', label: 'Effects & Presets', iconName: 'Sparkles' },
+    timeline: { id: 'timeline', label: 'Timeline', iconName: 'Film' },
+};
+
+export const DEFAULT_WORKSPACE_LAYOUT = {
+    slots: {
+        leftSlot: { tabs: ['assets'], activeTab: 'assets' },
+        leftCenterSlot: { tabs: ['effectControls', 'character'], activeTab: 'effectControls' },
+        centerSlot: { tabs: ['viewport'], activeTab: 'viewport' },
+        rightSlot: { tabs: ['effectsBrowser', 'align'], activeTab: 'effectsBrowser' },
+        bottomSlot: { tabs: ['timeline'], activeTab: 'timeline' },
+    },
+    sizes: {
+        leftWidth: 220,
+        effectControlsWidth: 260,
+        rightWidth: 240,
+        timelineH: 220,
+    },
+    tabStyle: {
+        preset: 'ae-dark', // 'ae-dark' | 'modern-pill' | 'clean-line'
+        density: 'normal', // 'compact' | 'normal' | 'spacious'
+        showIcons: true,
+        accentColor: '#007acc',
+    }
+};
+
+const WORKSPACE_STORAGE_KEY = 'easyeditor_workspace_layout_v4';
+
+const loadSavedWorkspaceLayout = () => {
+    try {
+        const raw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+        if (!raw) return DEFAULT_WORKSPACE_LAYOUT;
+        const parsed = JSON.parse(raw);
+        return {
+            slots: { ...DEFAULT_WORKSPACE_LAYOUT.slots, ...(parsed.slots || {}) },
+            sizes: { ...DEFAULT_WORKSPACE_LAYOUT.sizes, ...(parsed.sizes || {}) },
+            tabStyle: { ...DEFAULT_WORKSPACE_LAYOUT.tabStyle, ...(parsed.tabStyle || {}) },
+        };
+    } catch (e) {
+        return DEFAULT_WORKSPACE_LAYOUT;
+    }
+};
+
+const saveWorkspaceLayout = (layout) => {
+    try {
+        localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(layout));
+    } catch (e) { }
+};
+
 const useStore = create((set, get) => ({
     projectId: null,
     projectName: 'Untitled Project',
@@ -45,10 +100,142 @@ const useStore = create((set, get) => ({
     contextMenu: null,
     showShortcutsModal: false,
     accentColor: '#007acc',
-    shortcuts: { playPause: 'Space', nextKeyframe: 'KeyK', prevKeyframe: 'KeyJ', easyEase: 'F9', deleteKeyframes: 'Delete', splitLayer: 'KeyB', revealPosition: 'KeyP', revealScale: 'KeyS', revealRotation: 'KeyR', revealOpacity: 'KeyT', revealAnimated: 'KeyU' },
+    shortcuts: { playPause: 'Space', nextKeyframe: 'KeyK', prevKeyframe: 'KeyJ', easyEase: 'F9', deleteKeyframes: 'Delete', splitLayer: 'KeyB', workAreaStart: 'KeyN', workAreaEnd: 'KeyV', revealPosition: 'KeyP', revealScale: 'KeyS', revealRotation: 'KeyR', revealOpacity: 'KeyT', revealAnimated: 'KeyU' },
     expandedGraphProps: [],
     activeTool: 'selection',
     setActiveTool: (tool) => set({ activeTool: tool }),
+    showAlpha: false,
+    setShowAlpha: (val) => set(state => ({ showAlpha: typeof val === 'function' ? val(state.showAlpha) : val })),
+    exportAlpha: true,
+    setExportAlpha: (exportAlpha) => set({ exportAlpha }),
+
+    collapsedGroups: {},
+    toggleTrackGroup: (trackId, groupName, defaultOpen = false) => set((state) => {
+        const key = `${trackId}-${groupName}`;
+        const currentOpen = state.collapsedGroups[key] !== undefined ? state.collapsedGroups[key] : defaultOpen;
+        return {
+            collapsedGroups: {
+                ...state.collapsedGroups,
+                [key]: !currentOpen
+            }
+        };
+    }),
+
+    // --- CUSTOM TOAST & CONFIRM DIALOGS ---
+    toastNotifications: [],
+    confirmDialog: null,
+
+    addToast: (message, type = 'info', title = null, duration = 4000) => {
+        const id = 'toast_' + Date.now() + '_' + Math.random().toString(36).slice(2, 5);
+        set((state) => ({
+            toastNotifications: [...state.toastNotifications, { id, message, type, title, duration }]
+        }));
+
+        if (duration > 0) {
+            setTimeout(() => {
+                get().removeToast(id);
+            }, duration);
+        }
+    },
+
+    removeToast: (id) => set((state) => ({
+        toastNotifications: state.toastNotifications.filter(t => t.id !== id)
+    })),
+
+    showConfirm: ({ title, message, confirmText, cancelText, variant = 'danger', onConfirm }) => set({
+        confirmDialog: { title, message, confirmText, cancelText, variant, onConfirm }
+    }),
+
+    closeConfirmDialog: () => set({ confirmDialog: null }),
+
+    // --- WORKSPACE LAYOUT & TAB STYLING ---
+    workspaceLayout: loadSavedWorkspaceLayout(),
+    showTabCustomizerModal: false,
+    setShowTabCustomizerModal: (show) => set({ showTabCustomizerModal: show }),
+
+    setActiveTabInSlot: (slotKey, tabId) => set((state) => {
+        const currentSlot = state.workspaceLayout.slots[slotKey] || { tabs: [], activeTab: null };
+        const newSlots = {
+            ...state.workspaceLayout.slots,
+            [slotKey]: {
+                ...currentSlot,
+                activeTab: tabId
+            }
+        };
+        const newLayout = { ...state.workspaceLayout, slots: newSlots };
+        saveWorkspaceLayout(newLayout);
+        return { workspaceLayout: newLayout };
+    }),
+
+    focusTab: (tabId) => {
+        const slots = get().workspaceLayout?.slots || {};
+        Object.keys(slots).forEach(slotKey => {
+            if (slots[slotKey]?.tabs?.includes(tabId)) {
+                get().setActiveTabInSlot(slotKey, tabId);
+            }
+        });
+    },
+
+    moveTabToSlot: (tabId, targetSlotKey, targetIndex = null) => set((state) => {
+        const currentSlots = { ...state.workspaceLayout.slots };
+        let sourceSlotKey = null;
+
+        Object.keys(currentSlots).forEach(key => {
+            if (currentSlots[key]?.tabs?.includes(tabId)) {
+                sourceSlotKey = key;
+            }
+        });
+
+        const updatedSlots = {};
+        Object.keys(currentSlots).forEach(key => {
+            updatedSlots[key] = {
+                tabs: [...(currentSlots[key]?.tabs || [])],
+                activeTab: currentSlots[key]?.activeTab
+            };
+        });
+
+        if (sourceSlotKey) {
+            updatedSlots[sourceSlotKey].tabs = updatedSlots[sourceSlotKey].tabs.filter(t => t !== tabId);
+            if (updatedSlots[sourceSlotKey].activeTab === tabId) {
+                updatedSlots[sourceSlotKey].activeTab = updatedSlots[sourceSlotKey].tabs[0] || null;
+            }
+        }
+
+        if (!updatedSlots[targetSlotKey]) {
+            updatedSlots[targetSlotKey] = { tabs: [], activeTab: null };
+        }
+
+        const targetTabs = updatedSlots[targetSlotKey].tabs;
+        if (targetIndex !== null && targetIndex >= 0 && targetIndex <= targetTabs.length) {
+            targetTabs.splice(targetIndex, 0, tabId);
+        } else {
+            targetTabs.push(tabId);
+        }
+        updatedSlots[targetSlotKey].activeTab = tabId;
+
+        const newLayout = { ...state.workspaceLayout, slots: updatedSlots };
+        saveWorkspaceLayout(newLayout);
+        return { workspaceLayout: newLayout };
+    }),
+
+    setWorkspaceSlotSize: (sizeKey, val) => set((state) => {
+        const newSizes = { ...state.workspaceLayout.sizes, [sizeKey]: val };
+        const newLayout = { ...state.workspaceLayout, sizes: newSizes };
+        saveWorkspaceLayout(newLayout);
+        return { workspaceLayout: newLayout };
+    }),
+
+    updateTabStyleSettings: (stylePartial) => set((state) => {
+        const newTabStyle = { ...state.workspaceLayout.tabStyle, ...stylePartial };
+        const newLayout = { ...state.workspaceLayout, tabStyle: newTabStyle };
+        saveWorkspaceLayout(newLayout);
+        return { workspaceLayout: newLayout };
+    }),
+
+    resetWorkspaceLayout: () => set(() => {
+        saveWorkspaceLayout(DEFAULT_WORKSPACE_LAYOUT);
+        return { workspaceLayout: DEFAULT_WORKSPACE_LAYOUT };
+    }),
 
     // --- UNDO / REDO HISTORY ---
     past: [],
@@ -150,6 +337,16 @@ const useStore = create((set, get) => ({
     setContextMenu: (menu) => set({ contextMenu: menu }),
     setShowImportModal: (show) => set({ showImportModal: show }),
     setWorkArea: (start, end) => set({ workArea: [start, end] }),
+    setWorkAreaStart: () => set(state => {
+        const time = state.currentTime;
+        const end = Math.max(time + 0.1, state.workArea[1]);
+        return { workArea: [time, end] };
+    }),
+    setWorkAreaEnd: () => set(state => {
+        const time = state.currentTime;
+        const start = Math.min(time - 0.1, state.workArea[0]);
+        return { workArea: [Math.max(0, start), time] };
+    }),
     
     // Export state
     isExporting: false,
@@ -213,7 +410,7 @@ const useStore = create((set, get) => ({
                     // Map effect controls to transform properties so they can be keyframed
                     const newTransform = { ...t.transform };
                     effect.controls.forEach(ctrl => {
-                        newTransform[`effect_${effect.instanceId}_${ctrl.id}`] = { value: ctrl.default || 0, keyframes: [] };
+                        newTransform[`effect_${effect.instanceId}_${ctrl.id}`] = { value: ctrl.default !== undefined ? ctrl.default : 0, keyframes: [] };
                     });
                     return { ...t, effects: newEffects, transform: newTransform };
                 }
@@ -266,7 +463,16 @@ const useStore = create((set, get) => ({
     toggleTrackProperty: (trackId, prop) => {
         get().updateActiveComposition(comp => ({
             ...comp,
-            tracks: comp.tracks.map(t => t.id === trackId ? { ...t, [prop]: !t[prop] } : t)
+            tracks: comp.tracks.map(t => {
+                if (t.id === trackId) {
+                    const nextVal = !t[prop];
+                    if (prop === 'expanded') {
+                        return { ...t, expanded: nextVal, visibleProps: [] };
+                    }
+                    return { ...t, [prop]: nextVal };
+                }
+                return t;
+            })
         }));
     },
 
@@ -420,7 +626,7 @@ const useStore = create((set, get) => ({
     },
     setKeyframeEasing: (easingType) => {
         get().commitHistory();
-        const { selectedKeyframes, updateActiveComposition } = get();
+        const { selectedKeyframes, selectedTrack, updateActiveComposition } = get();
         updateActiveComposition(comp => ({
             ...comp,
             tracks: comp.tracks.map(t => {
@@ -429,7 +635,9 @@ const useStore = create((set, get) => ({
                 Object.keys(newTransform).forEach(propKey => {
                     if (newTransform[propKey] && newTransform[propKey].keyframes) {
                         const newKeyframes = newTransform[propKey].keyframes.map(k => {
-                            if (selectedKeyframes.some(sk => sk.trackId === t.id && sk.propKey === propKey && sk.keyframeId === k.id)) {
+                            const isExplicitlySelected = selectedKeyframes.some(sk => sk.trackId === t.id && sk.propKey === propKey && sk.keyframeId === k.id);
+                            const isTrackSelected = (selectedKeyframes.length === 0 && selectedTrack === t.id);
+                            if (isExplicitlySelected || isTrackSelected) {
                                 trackUpdated = true;
                                 let newEasing = easingType;
                                 if (k.easing === 'bezier' && easingType === 'bezier') newEasing = 'linear';
@@ -442,7 +650,43 @@ const useStore = create((set, get) => ({
                                     delete newKf.handleOut;
                                     delete newKf.handleIn;
                                 }
+
+                                if (newEasing === 'bounce' || newEasing === 'elastic') {
+                                    newKf.bounceParams = newKf.bounceParams || { height: 1.0, bounces: 4, elasticity: 0.5 };
+                                }
                                 return newKf;
+                            }
+                            return k;
+                        });
+                        newTransform[propKey] = { ...newTransform[propKey], keyframes: newKeyframes };
+                    }
+                });
+                return trackUpdated ? { ...t, transform: newTransform } : t;
+            })
+        }));
+    },
+    updateSelectedKeyframesBounceParams: (params) => {
+        get().commitHistory();
+        const { selectedKeyframes, selectedTrack, updateActiveComposition } = get();
+        updateActiveComposition(comp => ({
+            ...comp,
+            tracks: comp.tracks.map(t => {
+                let trackUpdated = false;
+                const newTransform = { ...t.transform };
+                Object.keys(newTransform).forEach(propKey => {
+                    if (newTransform[propKey] && newTransform[propKey].keyframes) {
+                        const newKeyframes = newTransform[propKey].keyframes.map(k => {
+                            const isExplicitlySelected = selectedKeyframes.some(sk => sk.trackId === t.id && sk.propKey === propKey && sk.keyframeId === k.id);
+                            const isTrackSelected = (selectedKeyframes.length === 0 && selectedTrack === t.id);
+                            if ((isExplicitlySelected || isTrackSelected) && (k.easing === 'bounce' || k.easing === 'elastic')) {
+                                trackUpdated = true;
+                                return {
+                                    ...k,
+                                    bounceParams: {
+                                        ...(k.bounceParams || { height: 1.0 }),
+                                        ...params
+                                    }
+                                };
                             }
                             return k;
                         });
@@ -598,25 +842,27 @@ const useStore = create((set, get) => ({
 
 let saveTimeout = null;
 useStore.subscribe((state, prevState) => {
-    if (!state.projectId) return;
-    if (
-        state.isPlaying !== prevState.isPlaying ||
-        state.currentTime !== prevState.currentTime ||
-        state.drag !== prevState.drag ||
-        state.statusMessage !== prevState.statusMessage ||
-        state.showImportModal !== prevState.showImportModal ||
-        state.showCompModal !== prevState.showCompModal ||
-        state.showShortcutsModal !== prevState.showShortcutsModal ||
-        state.lastTimeUpdate !== prevState.lastTimeUpdate ||
-        state.editingCompId !== prevState.editingCompId
-    ) return;
+    const dataChanged =
+        state.assets !== prevState.assets ||
+        state.openCompositions !== prevState.openCompositions ||
+        state.activeCompositionId !== prevState.activeCompositionId ||
+        state.workArea !== prevState.workArea ||
+        state.projectName !== prevState.projectName ||
+        state.shortcuts !== prevState.shortcuts ||
+        state.accentColor !== prevState.accentColor;
+
+    if (!dataChanged) return;
 
     if (saveTimeout) clearTimeout(saveTimeout);
     saveTimeout = setTimeout(() => {
+        const currentId = state.projectId || generateProjectId();
+        if (!state.projectId) {
+            useStore.setState({ projectId: currentId });
+        }
         const { assets, openCompositions, activeCompositionId, workArea, zoom } = state;
-        saveProjectToLocal(state.projectId, state.projectName, { assets, openCompositions, activeCompositionId, workArea, zoom })
+        saveProjectToLocal(currentId, state.projectName || 'Untitled Project', { assets, openCompositions, activeCompositionId, workArea, zoom })
             .catch(err => console.error("Auto-save failed:", err));
-    }, 1000);
+    }, 300);
 });
 
 export default useStore;

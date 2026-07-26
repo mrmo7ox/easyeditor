@@ -59,7 +59,9 @@ export default class RenderEngine {
       state.assets !== this.prevAssets ||
       state.activeCompositionId !== this.prevCompId ||
       state.isPlaying !== this.prevIsPlaying ||
-      state.showAlpha !== this.prevShowAlpha;
+      state.showAlpha !== this.prevShowAlpha ||
+      state.exportAlpha !== this.prevExportAlpha ||
+      state.isExporting !== this.prevIsExporting;
 
     if (isDirty) {
       this.drawFrame(state);
@@ -69,13 +71,15 @@ export default class RenderEngine {
       this.prevCompId = state.activeCompositionId;
       this.prevIsPlaying = state.isPlaying;
       this.prevShowAlpha = state.showAlpha;
+      this.prevExportAlpha = state.exportAlpha;
+      this.prevIsExporting = state.isExporting;
     }
 
     this.animationFrameId = requestAnimationFrame(this.render);
   }
 
   drawFrame(state = this.getState()) {
-    const { assets, activeCompositionId, currentTime, isPlaying, showAlpha } = state;
+    const { assets, activeCompositionId, currentTime, isPlaying, showAlpha, isExporting, exportAlpha } = state;
     if (!activeCompositionId) return;
 
     const currentComp = assets.find((a) => a.id === activeCompositionId);
@@ -84,15 +88,25 @@ export default class RenderEngine {
     // Engine is responsible for matching canvas dimensions to the active comp
     const compW = currentComp.width || 1920;
     const compH = currentComp.height || 1080;
-    if (this.canvas.width !== compW) this.canvas.width = compW;
-    if (this.canvas.height !== compH) this.canvas.height = compH;
+    const dpr = Math.max(2, window.devicePixelRatio || 1);
+    const targetW = compW * dpr;
+    const targetH = compH * dpr;
+
+    if (this.canvas.width !== targetW) this.canvas.width = targetW;
+    if (this.canvas.height !== targetH) this.canvas.height = targetH;
 
     const ctx = this.canvas.getContext('2d');
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
 
-    if (!showAlpha) {
+    ctx.clearRect(0, 0, compW, compH);
+
+    const isTransparent = showAlpha || (isExporting && exportAlpha !== false);
+    if (!isTransparent) {
       ctx.fillStyle = currentComp.bgColor || '#000000';
-      ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+      ctx.fillRect(0, 0, compW, compH);
     }
 
     let renderDepth = 0;
@@ -342,12 +356,56 @@ export default class RenderEngine {
               } else if (track.type === 'text') {
                 const opts = track.textOptions;
                 if (opts && opts.text) {
-                  ctx.font = `${opts.fontSize}px ${opts.fontFamily}`;
+                  const currentFontSize = transform.fontSize !== undefined ? transform.fontSize : (opts.fontSize || 100);
+                  const currentTracking = transform.tracking !== undefined ? transform.tracking : (opts.tracking || 0);
+                  const currentStrokeWidth = transform.strokeWidth !== undefined ? transform.strokeWidth : (opts.strokeWidth || 0);
+
+                  // After Effects Range Selector Parameters
+                  const rangeStart = transform.rangeStart ?? 0;
+                  const rangeEnd = transform.rangeEnd ?? 100;
+                  const rangeOffset = transform.rangeOffset ?? 0;
+                  const rangeSmoothness = Math.max(1, transform.rangeSmoothness ?? 100);
+
+                  const rStart = Math.min(rangeStart, rangeEnd) + rangeOffset;
+                  const rEnd = Math.max(rangeStart, rangeEnd) + rangeOffset;
+
+                  const animCharOffsetX = transform.charOffsetX ?? 0;
+                  const animCharOffsetY = transform.charOffsetY ?? 0;
+                  const animCharScaleX = transform.charScaleX ?? (transform.charScale ?? 1);
+                  const animCharScaleY = transform.charScaleY ?? (transform.charScale ?? 1);
+                  const animCharRotation = transform.charRotation ?? 0;
+                  const animCharOpacity = transform.charOpacity ?? 100;
+
+                  const textSkew = transform.textSkew ?? 0;
+                  const textBlur = transform.textBlur ?? 0;
+
+                  const fontWeight = opts.fontWeight || 'normal';
+                  ctx.font = `${fontWeight} ${currentFontSize}px ${opts.fontFamily}`;
                   ctx.fillStyle = opts.fillColor;
                   ctx.textAlign = 'center';
                   ctx.textBaseline = 'middle';
 
-                  const text = opts.text;
+                  if (textBlur > 0) {
+                    ctx.filter = `blur(${textBlur}px)`;
+                  }
+
+                  if (opts.shadowEnabled) {
+                    ctx.shadowColor = opts.shadowColor || 'rgba(0, 0, 0, 0.8)';
+                    ctx.shadowBlur = opts.shadowBlur ?? 8;
+                    ctx.shadowOffsetX = opts.shadowOffsetX ?? 2;
+                    ctx.shadowOffsetY = opts.shadowOffsetY ?? 2;
+                  } else {
+                    ctx.shadowColor = 'transparent';
+                    ctx.shadowBlur = 0;
+                    ctx.shadowOffsetX = 0;
+                    ctx.shadowOffsetY = 0;
+                  }
+
+                  let text = opts.text;
+                  if (opts.textTransform === 'uppercase') text = text.toUpperCase();
+                  else if (opts.textTransform === 'lowercase') text = text.toLowerCase();
+                  else if (opts.textTransform === 'capitalize') text = text.replace(/\b\w/g, l => l.toUpperCase());
+
                   const chars = text.split('');
 
                   let totalWidth = 0;
@@ -355,9 +413,9 @@ export default class RenderEngine {
                   chars.forEach((char) => {
                     const m = ctx.measureText(char).width;
                     charWidths.push(m);
-                    totalWidth += m + (opts.tracking || 0);
+                    totalWidth += m + currentTracking;
                   });
-                  if (chars.length > 0) totalWidth -= opts.tracking || 0;
+                  if (chars.length > 0) totalWidth -= currentTracking;
 
                   let startX = -totalWidth / 2;
 
@@ -366,8 +424,46 @@ export default class RenderEngine {
                     let cx = startX + charWidths[i] / 2;
                     let cy = 0;
                     let copacity = 1;
+                    let cscaleX = 1;
+                    let cscaleY = 1;
+                    let crotation = 0;
+
+                    // Calculate character position in string (0 to 100%)
+                    const charPos = chars.length > 1 ? (i / (chars.length - 1)) * 100 : 0;
+
+                    // After Effects Range Selector weight calculation
+                    let rangeWeight = 0;
+                    if (rStart === rEnd) {
+                      rangeWeight = charPos <= rStart ? 1 : 0;
+                    } else if (charPos >= rStart && charPos <= rEnd) {
+                      rangeWeight = 1;
+                    } else if (charPos < rStart) {
+                      const dist = rStart - charPos;
+                      rangeWeight = Math.max(0, 1 - dist / rangeSmoothness);
+                    } else if (charPos > rEnd) {
+                      const dist = charPos - rEnd;
+                      rangeWeight = Math.max(0, 1 - dist / rangeSmoothness);
+                    }
+
+                    // Apply character animators modulated by Range Selector weight
+                    if (animCharOffsetX) cx += Number(animCharOffsetX) * rangeWeight;
+                    if (animCharOffsetY) cy += Number(animCharOffsetY) * rangeWeight;
+                    if (animCharScaleX !== 1) cscaleX *= 1 + (Number(animCharScaleX) - 1) * rangeWeight;
+                    if (animCharScaleY !== 1) cscaleY *= 1 + (Number(animCharScaleY) - 1) * rangeWeight;
+                    if (animCharRotation) crotation += ((Number(animCharRotation) * Math.PI) / 180) * rangeWeight;
+                    if (animCharOpacity !== 100) {
+                      const targetOp = Math.max(0, Math.min(100, Number(animCharOpacity))) / 100;
+                      copacity *= 1 - (1 - targetOp) * rangeWeight;
+                    }
+
+                    if (textSkew !== 0) {
+                      ctx.transform(1, 0, Math.tan((textSkew * Math.PI) / 180), 1, 0, 0);
+                    }
 
                     if (track.effects) {
+                      const clipTime = timeOffset - clip.start;
+                      const clipDuration = clip.duration;
+
                       track.effects.forEach((effect) => {
                         const plugin = getAllEffects().find((fx) => fx.id === effect.id);
                         if (plugin && plugin.applyEffect) {
@@ -378,24 +474,57 @@ export default class RenderEngine {
                           });
                           const res = plugin.applyEffect({
                             charIndex: i,
-                            time: timeOffset,
+                            totalChars: chars.length,
+                            time: clipTime,
+                            clipDuration: clipDuration,
                             controls,
-                          });
+                          }) || {};
                           if (res.yOffset) cy += res.yOffset;
                           if (res.xOffset) cx += res.xOffset;
                           if (res.opacity !== undefined) {
                             copacity *= res.opacity > 1 ? res.opacity / 100 : res.opacity;
                           }
+                          if (res.scale !== undefined) {
+                            cscaleX *= res.scale;
+                            cscaleY *= res.scale;
+                          }
+                          if (res.scaleX !== undefined) cscaleX *= res.scaleX;
+                          if (res.scaleY !== undefined) cscaleY *= res.scaleY;
+                          if (res.rotation !== undefined) crotation += (res.rotation * Math.PI) / 180;
                         }
                       });
                     }
 
+                    // Per-character overrides from Character Panel
+                    if (opts.charOverrides && opts.charOverrides[i]) {
+                      const ov = opts.charOverrides[i];
+                      if (ov.xOffset) cx += Number(ov.xOffset);
+                      if (ov.yOffset) cy += Number(ov.yOffset);
+                      if (ov.opacity !== undefined) copacity *= ov.opacity > 1 ? ov.opacity / 100 : ov.opacity;
+                      if (ov.scale !== undefined) {
+                        cscaleX *= Number(ov.scale);
+                        cscaleY *= Number(ov.scale);
+                      }
+                      if (ov.rotation !== undefined) crotation += (Number(ov.rotation) * Math.PI) / 180;
+                      if (ov.fillColor) ctx.fillStyle = ov.fillColor;
+                    }
+
                     ctx.translate(cx, cy);
-                    ctx.globalAlpha *= copacity;
+                    if (crotation) ctx.rotate(crotation);
+                    if (cscaleX !== 1 || cscaleY !== 1) ctx.scale(cscaleX, cscaleY);
+                    ctx.globalAlpha *= Math.max(0, Math.min(1, copacity));
+
+                    const drawStrokeWidth = currentStrokeWidth || opts.strokeWidth;
+                    if (opts.strokeEnabled && drawStrokeWidth) {
+                      ctx.strokeStyle = opts.strokeColor || '#000000';
+                      ctx.lineWidth = drawStrokeWidth;
+                      ctx.strokeText(char, 0, 0);
+                    }
+
                     ctx.fillText(char, 0, 0);
                     ctx.restore();
 
-                    startX += charWidths[i] + (opts.tracking || 0);
+                    startX += charWidths[i] + currentTracking;
                   });
                 }
                 drawn = true;
@@ -430,6 +559,7 @@ export default class RenderEngine {
     };
 
     drawComposition(currentComp.id, currentTime);
+    ctx.restore();
 
     // Pause any media elements that weren't drawn in this frame (e.g. clip ended or cut)
     this.mediaElements.forEach((mediaEl, assetId) => {

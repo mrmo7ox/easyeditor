@@ -50,7 +50,20 @@ export default function Timeline() {
     const selectedClip = useStore(state => state.selectedClip)
     const selectedTrack = useStore(state => state.selectedTrack)
     const selectedKeyframes = useStore(state => state.selectedKeyframes)
+    const setSelectedKeyframes = useStore(state => state.setSelectedKeyframes)
     const workArea = useStore(state => state.workArea)
+
+    // Deselect keyframes when clicking anywhere away from keyframes
+    useEffect(() => {
+        if (!selectedKeyframes || selectedKeyframes.length === 0) return;
+        const handleGlobalMouseDown = (e) => {
+            if (e.target.closest('.kf-diamond')) return;
+            if (e.target.closest('.fixed')) return;
+            setSelectedKeyframes([]);
+        };
+        window.addEventListener('mousedown', handleGlobalMouseDown);
+        return () => window.removeEventListener('mousedown', handleGlobalMouseDown);
+    }, [selectedKeyframes, setSelectedKeyframes]);
 
     // Local UI state
     const [marquee, setMarquee] = useState(null)
@@ -84,6 +97,18 @@ export default function Timeline() {
             if (now - lastTime >= frameTime) {
                 lastTime = now - ((now - lastTime) % frameTime);
                 useStore.getState().tickTime();
+                
+                // Auto-scroll timeline to keep needle in view during playback
+                if (trackAreaRef.current) {
+                    const state = useStore.getState();
+                    const needleX = state.currentTime * state.zoom;
+                    const containerWidth = trackAreaRef.current.clientWidth;
+                    const currentScroll = trackAreaRef.current.scrollLeft;
+                    
+                    if (needleX > currentScroll + containerWidth * 0.9 || needleX < currentScroll) {
+                        trackAreaRef.current.scrollLeft = Math.max(0, needleX - containerWidth * 0.1);
+                    }
+                }
             }
             rafId = requestAnimationFrame(loop);
         }
@@ -102,12 +127,43 @@ export default function Timeline() {
     }
 
     const handleWheel = (e) => {
-        if (e.ctrlKey) {
-            e.preventDefault()
-            useStore.getState().setZoom(Math.max(10, Math.min(3000, zoom - e.deltaY)))
-        } else if (e.shiftKey && trackAreaRef.current) {
+        if (e.shiftKey && trackAreaRef.current) {
             e.preventDefault()
             trackAreaRef.current.scrollLeft += e.deltaY
+            return
+        }
+        if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+            // Normal vertical scrolling
+            return
+        }
+        e.preventDefault()
+        const factor = e.deltaY > 0 ? 0.85 : 1.15
+        const currentZoom = useStore.getState().zoom
+        const currentTime = useStore.getState().currentTime
+        const newZoom = Math.max(10, Math.min(3000, Math.round(currentZoom * factor)))
+
+        if (trackAreaRef.current) {
+            const containerWidth = trackAreaRef.current.clientWidth || 800
+            const currentScrollLeft = trackAreaRef.current.scrollLeft
+            const needleX = currentTime * currentZoom
+            const needleScreenX = needleX - currentScrollLeft
+
+            useStore.getState().setZoom(newZoom)
+
+            // Keep needle at exact same screen X position (or centered if off-screen)
+            let targetScrollLeft;
+            if (needleScreenX >= 0 && needleScreenX <= containerWidth) {
+                targetScrollLeft = (currentTime * newZoom) - needleScreenX
+            } else {
+                targetScrollLeft = (currentTime * newZoom) - (containerWidth / 2)
+            }
+
+            const clampedScroll = Math.max(0, targetScrollLeft)
+            trackAreaRef.current.scrollLeft = clampedScroll
+            if (rulerRef.current) rulerRef.current.scrollLeft = clampedScroll
+            if (playheadRef.current) playheadRef.current.style.transform = `translateX(-${clampedScroll}px)`
+        } else {
+            useStore.getState().setZoom(newZoom)
         }
     }
 
@@ -121,8 +177,41 @@ export default function Timeline() {
         return () => ro.disconnect()
     }, [])
 
+    useEffect(() => {
+        const handleGlobalTimelineZoom = (e) => {
+            const { delta } = e.detail;
+            const currentZoom = useStore.getState().zoom;
+            const newZoom = Math.max(10, Math.min(3000, Math.round(currentZoom * delta)));
+            
+            if (trackAreaRef.current) {
+                const containerWidth = trackAreaRef.current.clientWidth || 800;
+                const currentTime = useStore.getState().currentTime;
+                const currentScrollLeft = trackAreaRef.current.scrollLeft;
+                const needleX = currentTime * currentZoom;
+                const needleScreenX = needleX - currentScrollLeft;
+
+                useStore.getState().setZoom(newZoom);
+                let targetScrollLeft;
+                if (needleScreenX >= 0 && needleScreenX <= containerWidth) {
+                    targetScrollLeft = (currentTime * newZoom) - needleScreenX;
+                } else {
+                    targetScrollLeft = (currentTime * newZoom) - (containerWidth / 2);
+                }
+                const clampedScroll = Math.max(0, targetScrollLeft);
+                trackAreaRef.current.scrollLeft = clampedScroll;
+                if (rulerRef.current) rulerRef.current.scrollLeft = clampedScroll;
+                if (playheadRef.current) playheadRef.current.style.transform = `translateX(-${clampedScroll}px)`;
+            } else {
+                useStore.getState().setZoom(newZoom);
+            }
+        };
+
+        window.addEventListener('timeline-zoom', handleGlobalTimelineZoom);
+        return () => window.removeEventListener('timeline-zoom', handleGlobalTimelineZoom);
+    }, []);
+
     return (
-        <div className="flex flex-col h-full w-full relative border-t border-ae-border bg-ae-panel overflow-hidden">
+        <div className="flex flex-col h-full w-full relative border-t border-ae-border bg-ae-panel overflow-hidden timeline-container-custom">
             {/* Composition Tabs */}
             <div className="h-7 bg-ae-surface border-b border-ae-border flex items-center shrink-0 overflow-x-auto panel-header">
                 {openCompositions.map(compId => {
@@ -147,7 +236,14 @@ export default function Timeline() {
             </div>
 
             {/* Ruler Row */}
-            <div className="h-8 bg-ae-ruler border-b border-ae-border relative flex items-end overflow-hidden shrink-0">
+            <div 
+                className="h-8 bg-ae-ruler border-b border-ae-border relative flex items-end overflow-hidden shrink-0"
+                onMouseDownCapture={() => {
+                    if (useStore.getState().isPlaying) {
+                        useStore.getState().setIsPlaying(false)
+                    }
+                }}
+            >
                 <div className="w-[380px] bg-ae-panel border-r border-ae-border h-full shrink-0 flex flex-col justify-end pb-1">
                     {activeComp && (
                         <div className="flex items-center px-2 text-[10px] text-ae-muted gap-2">
@@ -171,7 +267,14 @@ export default function Timeline() {
             </div>
 
             {/* Main Tracks Area */}
-            <div className="flex-1 flex relative min-h-0 overflow-visible">
+            <div 
+                className="flex-1 flex relative min-h-0 overflow-visible"
+                onMouseDownCapture={() => {
+                    if (useStore.getState().isPlaying) {
+                        useStore.getState().setIsPlaying(false)
+                    }
+                }}
+            >
                 <PlayheadOverlay 
                     activeComp={activeComp} zoom={zoom} scrollLeft={scrollLeft} 
                     playheadRef={playheadRef} handleRulerMouseDown={handlers.handleRulerMouseDown} 

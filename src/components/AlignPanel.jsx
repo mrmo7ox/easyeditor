@@ -1,6 +1,7 @@
 import React from 'react'
 import useStore from '../store/useStore'
 import { getInterpolatedValue } from '../utils/interpolation'
+import { getEffectById } from '../text-effects'
 
 const AlignBtn = ({ title, onClick, children }) => (
     <button
@@ -84,6 +85,15 @@ export default function AlignPanel() {
     const updateActiveComposition = useStore(state => state.updateActiveComposition)
     const currentTime = useStore(state => state.currentTime)
     const commitHistory = useStore(state => state.commitHistory)
+    const setKeyframeEasing = useStore(state => state.setKeyframeEasing)
+    const addToast = useStore(state => state.addToast)
+    const addTrackEffect = useStore(state => state.addTrackEffect)
+    const focusTab = useStore(state => state.focusTab)
+
+    let selectedTrackObj = null
+    if (activeComp && selectedTrack) {
+        selectedTrackObj = activeComp.tracks?.find(t => t.id === selectedTrack)
+    }
 
     const compWidth = activeComp?.width || 1920
     const compHeight = activeComp?.height || 1080
@@ -91,7 +101,6 @@ export default function AlignPanel() {
     const alignSelected = (type) => {
         if (!activeComp || !selectedTrack) return
 
-        // Save history for Undo
         commitHistory();
 
         updateActiveComposition(comp => ({
@@ -99,7 +108,6 @@ export default function AlignPanel() {
             tracks: comp.tracks.map(t => {
                 if (t.id !== selectedTrack) return t
 
-                // Get the current interpolated position so we only align the axis we want
                 const oldProp = t.transform?.position;
                 const newProp = typeof oldProp === 'number' || Array.isArray(oldProp)
                     ? { value: oldProp, keyframes: [] }
@@ -107,7 +115,6 @@ export default function AlignPanel() {
 
                 newProp.keyframes = newProp.keyframes || [];
 
-                // Find where the element currently is at this exact frame
                 const currentPos = getInterpolatedValue(newProp, currentTime) || [compWidth / 2, compHeight / 2];
                 const pos = [...currentPos];
 
@@ -120,7 +127,6 @@ export default function AlignPanel() {
                     case 'bottom': pos[1] = compHeight; break
                 }
 
-                // Apply keyframe logic
                 const existingIdx = newProp.keyframes.findIndex(k => Math.abs(k.time - currentTime) < 0.01);
                 let targetObj = newProp;
 
@@ -130,7 +136,7 @@ export default function AlignPanel() {
                     const newKf = {
                         id: 'k' + Date.now(),
                         time: currentTime,
-                        value: [...currentPos], // Start from the current interpolated pos
+                        value: [...currentPos],
                         easing: 'linear'
                     };
                     newProp.keyframes.push(newKf);
@@ -151,16 +157,57 @@ export default function AlignPanel() {
         }))
     }
 
+    const [bounceHeight, setBounceHeight] = React.useState(1.0)
+    const updateSelectedKeyframesBounceParams = useStore(state => state.updateSelectedKeyframesBounceParams)
+
+    const handleApplyBounce = () => {
+        if (!selectedTrackObj) {
+            addToast('Select a layer or keyframes in the timeline to apply Bounce physics controls.', 'warning', 'No Selection');
+            return;
+        }
+
+        const hasBouncePlugin = selectedTrackObj.effects?.some(e => e.id === 'keyframe-bounce-controller');
+        if (!hasBouncePlugin) {
+            const bouncePlugin = getEffectById('keyframe-bounce-controller');
+            if (bouncePlugin) {
+                const newEffect = { ...bouncePlugin, instanceId: Date.now() };
+                addTrackEffect(selectedTrackObj.id, newEffect);
+            }
+        }
+
+        setKeyframeEasing('bounce');
+        focusTab('effect-controls');
+        addToast(`Applied Bounce Easing & Physics Controls to ${selectedTrackObj.name}`, 'success', 'Bounce Controller Added');
+    };
+
+    const handleApplyElastic = () => {
+        const selectedKeyframes = useStore.getState().selectedKeyframes || [];
+        if (selectedKeyframes.length > 0) {
+            setKeyframeEasing('elastic');
+            updateSelectedKeyframesBounceParams({ height: bounceHeight });
+            addToast(`Applied Elastic Spring easing to ${selectedKeyframes.length} selected keyframe(s)!`, 'success', 'Elastic Easing Applied');
+            return;
+        }
+
+        if (!selectedTrackObj) {
+            addToast('Select keyframe(s) in the timeline to apply Elastic easing.', 'warning', 'No Keyframe Selected');
+            return;
+        }
+
+        setKeyframeEasing('elastic');
+        updateSelectedKeyframesBounceParams({ height: bounceHeight });
+        addToast(`Applied Elastic Spring easing to keyframes on ${selectedTrackObj.name}`, 'success', 'Elastic Easing Applied');
+    };
+
     const hasSelection = !!selectedTrack
 
     return (
-        <div className="border-t border-ae-border shrink-0">
-            {/* Panel Header */}
-            <div className="flex items-center px-3 py-1.5 bg-ae-surface/50">
-                <span className="text-[10px] font-semibold text-ae-muted tracking-widest uppercase">Align &amp; Distribute</span>
+        <aside className="w-full h-full bg-ae-panel flex flex-col overflow-y-auto text-ae-text select-none">
+            <div className="h-7 bg-ae-surface border-b border-ae-border flex items-center px-3 shrink-0 panel-header">
+                <span className="text-2xs font-semibold text-ae-text">Align &amp; Motion Presets</span>
             </div>
 
-            <div className="px-2 pb-3 pt-1.5 space-y-2.5">
+            <div className="p-3 space-y-4 text-2xs flex-1 overflow-y-auto custom-scrollbar">
                 {/* Align to Composition label */}
                 <div className="flex items-center gap-2">
                     <span className="text-[10px] text-ae-muted whitespace-nowrap">Align Layers to:</span>
@@ -222,10 +269,75 @@ export default function AlignPanel() {
                     </div>
                 </div>
 
+                {/* Keyframe Motion & Bounce Expressions */}
+                <div className="pt-3 border-t border-ae-border space-y-2">
+                    <span className="text-[10px] font-semibold text-ae-text block uppercase tracking-wider">
+                        Keyframe Motion &amp; Bounce
+                    </span>
+                    <p className="text-[10px] text-ae-muted leading-tight">
+                        Select keyframe(s) or a layer, then click below to apply physics bounce easing:
+                    </p>
+
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                        <button
+                            onClick={handleApplyBounce}
+                            className="px-3 py-2 rounded bg-ae-accent hover:bg-ae-accent/80 text-white font-semibold text-2xs transition-colors flex items-center justify-center gap-1.5 shadow-sm active:scale-95"
+                            title="Apply physical Bounce easing to selected keyframe(s)"
+                        >
+                            <span>🏀</span>
+                            <span>Bounce Effect</span>
+                        </button>
+
+                        <button
+                            onClick={handleApplyElastic}
+                            className="px-3 py-2 rounded bg-amber-600/80 hover:bg-amber-600 text-white font-semibold text-2xs transition-colors flex items-center justify-center gap-1.5 shadow-sm active:scale-95"
+                            title="Apply Elastic spring easing to selected keyframe(s)"
+                        >
+                            <span>⚡</span>
+                            <span>Elastic Spring</span>
+                        </button>
+                    </div>
+                    {/* Keyframe Bounce Parameter Slider Controls */}
+                    <div className="bg-black/30 border border-ae-border/60 rounded p-2.5 space-y-1.5 mt-2">
+                        <div className="flex items-center justify-between">
+                            <span className="text-[10px] text-ae-muted font-medium">Bounce Amplitude / Overshoot</span>
+                            <span className="text-[10px] font-mono font-bold text-ae-accent">{Math.round(bounceHeight * 100)}%</span>
+                        </div>
+                        <input
+                            type="range"
+                            min="0.2"
+                            max="2.5"
+                            step="0.05"
+                            value={bounceHeight}
+                            onChange={(e) => {
+                                const val = parseFloat(e.target.value);
+                                setBounceHeight(val);
+                                updateSelectedKeyframesBounceParams({ height: val });
+                            }}
+                            className="w-full h-1.5 bg-ae-hover rounded accent-ae-accent cursor-pointer"
+                        />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                        <button
+                            onClick={() => { setKeyframeEasing('bezier'); addToast('Applied Easy Ease (F9) to keyframe(s)', 'info', 'Easy Ease'); }}
+                            className="px-2 py-1 rounded border border-ae-border hover:bg-ae-hover text-ae-muted hover:text-ae-text text-[10px] transition-colors"
+                        >
+                            Easy Ease (F9)
+                        </button>
+                        <button
+                            onClick={() => { setKeyframeEasing('linear'); addToast('Reset keyframe easing to Linear', 'info', 'Linear Easing'); }}
+                            className="px-2 py-1 rounded border border-ae-border hover:bg-ae-hover text-ae-muted hover:text-ae-text text-[10px] transition-colors"
+                        >
+                            Reset to Linear
+                        </button>
+                    </div>
+                </div>
+
                 {!hasSelection && (
-                    <p className="text-[9px] text-ae-muted/40 italic">Select a layer to enable alignment</p>
+                    <p className="text-[9px] text-ae-muted/40 italic pt-1">Select a layer or keyframes to apply presets</p>
                 )}
             </div>
-        </div>
+        </aside>
     )
 }

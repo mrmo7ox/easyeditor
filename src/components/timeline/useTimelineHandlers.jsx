@@ -30,8 +30,15 @@ export function useTimelineHandlers({
     const addSpecialLayer       = useStore(s => s.addSpecialLayer)
     const assets                = useStore(s => s.assets)
 
+    const stopPlayback = useCallback(() => {
+        if (useStore.getState().isPlaying) {
+            useStore.getState().setIsPlaying(false)
+        }
+    }, [])
+
     // ── Ruler click/drag ────────────────────────────────────────────────────
     const handleRulerMouseDown = useCallback((e) => {
+        stopPlayback()
         if (!activeComp) return
         const rect = rulerRef.current.getBoundingClientRect()
         const calculate = (evt) => {
@@ -62,6 +69,7 @@ export function useTimelineHandlers({
 
     // ── Work-area drag ──────────────────────────────────────────────────────
     const handleWorkAreaInteraction = useCallback((e, side) => {
+        stopPlayback()
         e.stopPropagation()
         if (!activeComp) return
         const startX = e.clientX
@@ -88,6 +96,7 @@ export function useTimelineHandlers({
 
     // ── Clip interaction (move / resize) ────────────────────────────────────
     const handleClipInteraction = useCallback((e, track, clip, type) => {
+        stopPlayback()
         e.stopPropagation()
         if (track.locked) return
         commitHistory()
@@ -182,10 +191,11 @@ export function useTimelineHandlers({
         const onUp   = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp) }
         document.addEventListener('mousemove', onMove)
         document.addEventListener('mouseup', onUp)
-    }, [activeComp, zoom, commitHistory, setSelectedClip, setSelectedTrack, updateActiveComposition, trackRefs])
+    }, [activeComp, zoom, commitHistory, setSelectedClip, setSelectedTrack, updateActiveComposition, trackRefs, stopPlayback])
 
     // ── Keyframe drag ───────────────────────────────────────────────────────
     const handleKeyframeInteraction = useCallback((e, track, propKey, kf) => {
+        stopPlayback()
         e.stopPropagation()
         if (track.locked) return
         commitHistory()
@@ -215,11 +225,12 @@ export function useTimelineHandlers({
         const onUp = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp) }
         document.addEventListener('mousemove', onMove)
         document.addEventListener('mouseup', onUp)
-    }, [zoom, commitHistory, selectedKeyframes, setSelectedKeyframes, updateActiveComposition])
+    }, [zoom, commitHistory, selectedKeyframes, setSelectedKeyframes, updateActiveComposition, stopPlayback])
 
     // ── Marquee selection ───────────────────────────────────────────────────
     const handleMarqueeStart = useCallback((e, setMarquee) => {
         if (e.button !== 0) return
+        stopPlayback()
         const startX = e.clientX
         const startY = e.clientY
         setMarquee({ left: startX, top: startY, width: 0, height: 0 })
@@ -245,17 +256,20 @@ export function useTimelineHandlers({
                         sel.forEach(ns => { if (!ex.some(e => e.keyframeId === ns.keyframeId)) ex.push(ns) })
                         setSelectedKeyframes(ex)
                     } else setSelectedKeyframes(sel)
+                } else if (!evt.shiftKey) {
+                    setSelectedKeyframes([])
                 }
                 return null
             })
         }
         document.addEventListener('mousemove', onMove)
         document.addEventListener('mouseup', onUp)
-    }, [trackAreaRef, selectedKeyframes, setSelectedKeyframes])
+    }, [trackAreaRef, selectedKeyframes, setSelectedKeyframes, stopPlayback])
 
     // ── Asset drop ──────────────────────────────────────────────────────────
     const handleAssetDrop = useCallback((e, targetTrackId = null) => {
         e.preventDefault(); e.stopPropagation()
+        stopPlayback()
         if (!activeComp) return
         try {
             const data = JSON.parse(e.dataTransfer.getData('application/json'))
@@ -303,6 +317,7 @@ export function useTimelineHandlers({
     // ── Track context menu ──────────────────────────────────────────────────
     const handleTrackContextMenu = useCallback((e, track) => {
         e.preventDefault(); e.stopPropagation()
+        stopPlayback()
         setSelectedTrack(track.id)
         setContextMenu({
             x: e.clientX, y: e.clientY,
@@ -311,11 +326,12 @@ export function useTimelineHandlers({
                 { label: 'Delete Layer', icon: <Trash2 size={14} />, onClick: () => deleteSelection() },
             ]
         })
-    }, [setSelectedTrack, setContextMenu, splitTrack, deleteSelection])
+    }, [setSelectedTrack, setContextMenu, splitTrack, deleteSelection, stopPlayback])
 
     // ── Empty area right-click — "New Layer" menu ───────────────────────────
     const handleEmptyAreaContextMenu = useCallback((e) => {
         e.preventDefault()
+        stopPlayback()
         if (!activeComp) return
         setContextMenu({
             x: e.clientX, y: e.clientY,

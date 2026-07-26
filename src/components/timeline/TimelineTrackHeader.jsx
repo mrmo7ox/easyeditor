@@ -7,12 +7,15 @@ import React from 'react'
 import useStore from '../../store/useStore'
 import ScrubbableInput from '../ScrubbableInput'
 import { getInterpolatedValue } from '../../utils/interpolation'
+import { ChevronRight, ChevronDown } from 'lucide-react'
 
 export default function TimelineTrackHeader({
     activeComp, selectedTrack, headersRef,
     handleTrackContextMenu
 }) {
     const accentColor = useStore(s => s.accentColor)
+    const collapsedGroups = useStore(s => s.collapsedGroups || {})
+    const toggleTrackGroup = useStore(s => s.toggleTrackGroup)
     const setSelectedTrack = useStore(s => s.setSelectedTrack)
     const toggleTrackProperty = useStore(s => s.toggleTrackProperty)
     const updateTrackProperty = useStore(s => s.updateTrackProperty)
@@ -112,24 +115,24 @@ export default function TimelineTrackHeader({
         const toggleGraphProp = useStore.getState().toggleGraphProp
 
         return (
-            <div className="h-6 flex items-center pl-10 pr-2 border-b border-white/5 text-2xs text-ae-muted group">
+            <div className="h-5 flex items-center pl-10 pr-2 border-b border-white/5 text-2xs text-ae-muted group overflow-hidden shrink-0">
                 <button
-                    className={`mr-1 flex items-center justify-center w-4 h-4 rounded hover:text-ae-accent hover:bg-white/10 ${hasKeyframes ? 'text-ae-accent opacity-100' : 'opacity-50 group-hover:opacity-100'}`}
+                    className={`mr-1 flex items-center justify-center w-4 h-4 shrink-0 rounded hover:text-ae-accent hover:bg-white/10 ${hasKeyframes ? 'text-ae-accent opacity-100' : 'opacity-50 group-hover:opacity-100'}`}
                     onClick={() => toggleKeyframe(trackId, propKey)}
                 >
                     <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L2 12l10 10 10-10L12 2zm0 14.5c-2.48 0-4.5-2.02-4.5-4.5S9.52 7.5 12 7.5s4.5 2.02 4.5 4.5-2.02 4.5-4.5 4.5z" /></svg>
                 </button>
                 <button
-                    className={`mr-1 flex items-center justify-center w-4 h-4 rounded hover:text-ae-accent hover:bg-white/10 ${expandedGraphProps.includes(`${trackId}-${propKey}-${idx}`) ? 'text-ae-accent' : 'opacity-50 group-hover:opacity-100'}`}
+                    className={`mr-1 flex items-center justify-center w-4 h-4 shrink-0 rounded hover:text-ae-accent hover:bg-white/10 ${expandedGraphProps.includes(`${trackId}-${propKey}-${idx}`) ? 'text-ae-accent' : 'opacity-50 group-hover:opacity-100'}`}
                     onClick={() => toggleGraphProp(trackId, propKey, idx)}
                     title="Toggle Graph Mode"
                 >
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z" /></svg>
                 </button>
-                <span className="w-16 cursor-pointer hover:text-white transition-colors" onClick={() => useStore.getState().handlePropertyClick?.(trackId, propKey, propData)}>{propName}</span>
-                <div className="flex-1 flex gap-1 items-center justify-end mr-2">
+                <span className="flex-1 min-w-0 truncate text-left cursor-pointer hover:text-white transition-colors select-none text-[11px]" title={propName} onClick={() => useStore.getState().handlePropertyClick?.(trackId, propKey, propData)}>{propName}</span>
+                <div className="shrink-0 flex gap-1 items-center justify-end ml-2 mr-2">
                     <CurrentValue propData={propData} isArray={isArray} idx={idx} trackId={trackId} propKey={propKey} />
-                    <span className="text-ae-muted/50 w-3 text-left">{suffix}</span>
+                    <span className="text-ae-muted/50 text-[10px] w-3 text-left">{suffix}</span>
                 </div>
             </div>
         )
@@ -144,22 +147,22 @@ export default function TimelineTrackHeader({
         const isLocked = propLocks[`${trackId}-${propKey}`] ?? hasLock
 
         return (
-            <div className="h-6 flex items-center pl-10 pr-2 border-b border-white/5 text-2xs text-ae-muted group">
+            <div className="h-5 flex items-center pl-10 pr-2 border-b border-white/5 text-2xs text-ae-muted group overflow-hidden shrink-0">
                 <button
-                    className={`mr-1 flex items-center justify-center w-4 h-4 rounded hover:text-ae-accent hover:bg-white/10 ${hasKeyframes ? 'text-ae-accent opacity-100' : 'opacity-50 group-hover:opacity-100'}`}
+                    className={`mr-1 flex items-center justify-center w-4 h-4 shrink-0 rounded hover:text-ae-accent hover:bg-white/10 ${hasKeyframes ? 'text-ae-accent opacity-100' : 'opacity-50 group-hover:opacity-100'}`}
                     onClick={() => toggleKeyframe(trackId, propKey)}
                 >
                     <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L2 12l10 10 10-10L12 2zm0 14.5c-2.48 0-4.5-2.02-4.5-4.5S9.52 7.5 12 7.5s4.5 2.02 4.5 4.5-2.02 4.5-4.5 4.5z" /></svg>
                 </button>
                 <button
-                    className={`mr-1 flex items-center justify-center w-4 h-4 rounded hover:text-ae-accent hover:bg-white/10 ${expandedGraphProps.includes(`${trackId}-${propKey}-null`) ? 'text-ae-accent' : 'opacity-50 group-hover:opacity-100'}`}
+                    className={`mr-1 flex items-center justify-center w-4 h-4 shrink-0 rounded hover:text-ae-accent hover:bg-white/10 ${expandedGraphProps.includes(`${trackId}-${propKey}-null`) ? 'text-ae-accent' : 'opacity-50 group-hover:opacity-100'}`}
                     onClick={() => toggleGraphProp(trackId, propKey, null)}
                     title="Toggle Graph Mode"
                 >
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z" /></svg>
                 </button>
-                <span className="w-16 cursor-pointer hover:text-white transition-colors" onClick={() => useStore.getState().handlePropertyClick?.(trackId, propKey, propData)}>{propName}</span>
-                <div className="flex-1 flex gap-2 items-center justify-end mr-2">
+                <span className="flex-1 min-w-0 truncate text-left cursor-pointer hover:text-white transition-colors select-none text-[11px]" title={propName} onClick={() => useStore.getState().handlePropertyClick?.(trackId, propKey, propData)}>{propName}</span>
+                <div className="shrink-0 flex gap-2 items-center justify-end ml-2 mr-2">
                     <div className="flex items-center">
                         <span className="text-ae-muted/30 mr-1">X</span>
                         <CurrentValue propData={propData} isArray={true} idx={0} trackId={trackId} propKey={propKey} locked={isLocked} />
@@ -168,21 +171,6 @@ export default function TimelineTrackHeader({
                         <span className="text-ae-muted/30 mr-1">Y</span>
                         <CurrentValue propData={propData} isArray={true} idx={1} trackId={trackId} propKey={propKey} locked={isLocked} />
                     </div>
-                    {hasLock && (
-                        <button
-                            className={`flex items-center justify-center w-4 h-4 rounded ${isLocked ? 'text-ae-accent' : 'text-ae-muted/50 hover:text-white'}`}
-                            onClick={() => setPropLocks(prev => ({ ...prev, [`${trackId}-${propKey}`]: !isLocked }))}
-                            title="Constrain Proportions"
-                        >
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor">
-                                {isLocked ? (
-                                    <path d="M17 7h-4v2h4c1.65 0 3 1.35 3 3s-1.35 3-3 3h-4v2h4c2.76 0 5-2.24 5-5s-2.24-5-5-5zm-6 8H7c-1.65 0-3-1.35-3-3s1.35-3 3-3h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5h4v-2zm-3-4h8v2H8z" />
-                                ) : (
-                                    <path d="M17 7h-4v2h4c1.65 0 3 1.35 3 3s-1.35 3-3 3h-4v2h4c2.76 0 5-2.24 5-5s-2.24-5-5-5zM7 17h4v-2H7c-1.65 0-3-1.35-3-3s1.35-3 3-3h4V7H7c-2.76 0-5 2.24-5 5s2.24 5 5 5z" opacity="0.5" />
-                                )}
-                            </svg>
-                        </button>
-                    )}
                 </div>
             </div>
         )
@@ -334,7 +322,7 @@ export default function TimelineTrackHeader({
                             </div>
 
                             {/* Track Name */}
-                            <span className="truncate w-24 mr-2 font-medium shrink-0" style={{ color: rowTextColor || '' }} title={track.name}>
+                            <span className="truncate w-28 mr-2 font-bold text-xs text-white shrink-0 tracking-wide" style={{ color: rowTextColor || '#ffffff' }} title={track.name}>
                                 {track.name}
                             </span>
 
@@ -367,30 +355,207 @@ export default function TimelineTrackHeader({
                         </div>
                         
                         {/* Expanded properties */}
-                        {track.expanded && (
-                            <div className="flex flex-col bg-ae-surface/30 border-b border-ae-border">
-                                {!isAudioTrack && (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('position')) && renderVectorProperty(track.id, track.transform, 'Position', 'position', false, 'px')}
-                                {!isAudioTrack && (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('scale')) && renderVectorProperty(track.id, track.transform, 'Scale', 'scale', true, '%')}
-                                {!isAudioTrack && (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('rotation')) && renderInlineProperty(track.id, track.transform, 'Rotation', 'rotation', false, null, '°')}
-                                {!isAudioTrack && (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes('opacity')) && renderInlineProperty(track.id, track.transform, 'Opacity', 'opacity', false, null, '%')}
-                                {/* Camera Specific */}
-                                {track.transform.fov && renderInlineProperty(track.id, track.transform, 'FOV', 'fov', false, null, '°')}
-                                {track.transform.zoom && renderInlineProperty(track.id, track.transform, 'Zoom', 'zoom', false, null, '%')}
-                                {/* Audio Specific */}
-                                {isAudioTrack && renderInlineProperty(track.id, track.transform.volume ? track.transform : { ...track.transform, volume: { value: 100, keyframes: [] } }, 'Volume', 'volume', false, null, '%')}
-                                {/* Effects Properties */}
-                                {track.effects && track.effects.map(effect => (
-                                    <React.Fragment key={effect.instanceId}>
-                                        {effect.controls.map(ctrl => {
-                                            const propKey = `effect_${effect.instanceId}_${ctrl.id}`;
-                                            return (!track.visibleProps || track.visibleProps.length === 0 || track.visibleProps.includes(propKey)) 
-                                                ? renderInlineProperty(track.id, track.transform, `${effect.name} - ${ctrl.label}`, propKey, false, null, '')
-                                                : null;
+                        {track.expanded && (() => {
+                            const isGroupOpen = (trackId, groupName, defaultOpen = false) => {
+                                const key = `${trackId}-${groupName}`;
+                                return collapsedGroups[key] !== undefined ? collapsedGroups[key] === true : defaultOpen;
+                            };
+
+                            const hasVisiblePropsFilter = track.visibleProps && track.visibleProps.length > 0;
+
+                            if (hasVisiblePropsFilter) {
+                                return (
+                                    <div className="flex flex-col bg-ae-surface/30 border-b border-ae-border">
+                                        {track.visibleProps.map(propKey => {
+                                            if (propKey === 'position') return <React.Fragment key={propKey}>{renderVectorProperty(track.id, track.transform, 'Position', 'position', false, 'px')}</React.Fragment>;
+                                            if (propKey === 'scale') return <React.Fragment key={propKey}>{renderVectorProperty(track.id, track.transform, 'Scale', 'scale', true, '%')}</React.Fragment>;
+                                            if (propKey === 'rotation') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Rotation', 'rotation', false, null, '°')}</React.Fragment>;
+                                            if (propKey === 'opacity') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Opacity', 'opacity', false, null, '%')}</React.Fragment>;
+                                            if (propKey === 'fontSize') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Font Size', 'fontSize', false, null, 'px')}</React.Fragment>;
+                                            if (propKey === 'tracking') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Tracking', 'tracking', false, null, 'px')}</React.Fragment>;
+                                            if (propKey === 'lineHeight') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Line Height', 'lineHeight', false, null, '')}</React.Fragment>;
+                                            if (propKey === 'strokeWidth') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Stroke Width', 'strokeWidth', false, null, 'px')}</React.Fragment>;
+                                            if (propKey === 'textSkew') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Text Skew', 'textSkew', false, null, '°')}</React.Fragment>;
+                                            if (propKey === 'textSkewAxis') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Skew Axis', 'textSkewAxis', false, null, '°')}</React.Fragment>;
+                                            if (propKey === 'textBlur') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Text Blur', 'textBlur', false, null, 'px')}</React.Fragment>;
+                                            if (propKey === 'rangeStart') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Range Start', 'rangeStart', false, null, '%')}</React.Fragment>;
+                                            if (propKey === 'rangeEnd') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Range End', 'rangeEnd', false, null, '%')}</React.Fragment>;
+                                            if (propKey === 'rangeOffset') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Range Offset', 'rangeOffset', false, null, '%')}</React.Fragment>;
+                                            if (propKey === 'rangeSmoothness') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Smoothness', 'rangeSmoothness', false, null, '%')}</React.Fragment>;
+                                            if (propKey === 'charOffsetX') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Char Offset X', 'charOffsetX', false, null, 'px')}</React.Fragment>;
+                                            if (propKey === 'charOffsetY') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Char Offset Y', 'charOffsetY', false, null, 'px')}</React.Fragment>;
+                                            if (propKey === 'charScaleX') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Char Scale X', 'charScaleX', false, null, '%')}</React.Fragment>;
+                                            if (propKey === 'charScaleY') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Char Scale Y', 'charScaleY', false, null, '%')}</React.Fragment>;
+                                            if (propKey === 'charRotation') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Char Rotation', 'charRotation', false, null, '°')}</React.Fragment>;
+                                            if (propKey === 'charOpacity') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Char Opacity', 'charOpacity', false, null, '%')}</React.Fragment>;
+                                            if (propKey === 'volume') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Volume', 'volume', false, null, '%')}</React.Fragment>;
+                                            if (propKey === 'fov') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'FOV', 'fov', false, null, '°')}</React.Fragment>;
+                                            if (propKey === 'zoom') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Zoom', 'zoom', false, null, '%')}</React.Fragment>;
+
+                                            if (propKey.startsWith('effect_') && track.effects) {
+                                                for (const fx of track.effects) {
+                                                    for (const ctrl of fx.controls) {
+                                                        const k = `effect_${fx.instanceId}_${ctrl.id}`;
+                                                        if (k === propKey) {
+                                                            return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, `${fx.name}: ${ctrl.label}`, propKey, false, null, '')}</React.Fragment>;
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            return null;
                                         })}
-                                    </React.Fragment>
-                                ))}
-                            </div>
-                        )}
+                                    </div>
+                                );
+                            }
+
+                            return (
+                                <div className="flex flex-col bg-ae-surface/30 border-b border-ae-border">
+                                    {/* TEXT GROUP (for Text Layers) - Collapsed by default */}
+                                    {track.type === 'text' && (
+                                        <>
+                                            <div
+                                                onClick={() => toggleTrackGroup(track.id, 'Text', false)}
+                                                className="pl-6 pr-2 h-5 bg-black/40 border-b border-white/5 text-[10px] font-semibold flex items-center gap-1 cursor-pointer hover:bg-white/5 select-none transition-colors"
+                                            >
+                                                {isGroupOpen(track.id, 'Text', false) ? (
+                                                    <ChevronDown className="w-3 h-3 text-ae-accent" />
+                                                ) : (
+                                                    <ChevronRight className="w-3 h-3 text-ae-muted" />
+                                                )}
+                                                <span className="uppercase tracking-wider text-ae-accent">Text Settings</span>
+                                            </div>
+
+                                            {isGroupOpen(track.id, 'Text', false) && (
+                                                <>
+                                                    {renderInlineProperty(track.id, track.transform, 'Font Size', 'fontSize', false, null, 'px')}
+                                                    {renderInlineProperty(track.id, track.transform, 'Tracking', 'tracking', false, null, 'px')}
+                                                    {renderInlineProperty(track.id, track.transform, 'Line Height', 'lineHeight', false, null, '')}
+                                                    {renderInlineProperty(track.id, track.transform, 'Stroke Width', 'strokeWidth', false, null, 'px')}
+                                                    {renderInlineProperty(track.id, track.transform, 'Text Skew', 'textSkew', false, null, '°')}
+                                                    {renderInlineProperty(track.id, track.transform, 'Skew Axis', 'textSkewAxis', false, null, '°')}
+                                                    {renderInlineProperty(track.id, track.transform, 'Text Blur', 'textBlur', false, null, 'px')}
+
+                                                    {/* Range Selector Sub-Group */}
+                                                    <div
+                                                        onClick={() => toggleTrackGroup(track.id, 'RangeSelector', true)}
+                                                        className="pl-8 pr-2 h-5 bg-black/30 border-b border-white/5 text-[10px] font-semibold flex items-center gap-1 cursor-pointer hover:bg-white/5 select-none transition-colors"
+                                                    >
+                                                        {isGroupOpen(track.id, 'RangeSelector', true) ? (
+                                                            <ChevronDown className="w-3 h-3 text-cyan-400" />
+                                                        ) : (
+                                                            <ChevronRight className="w-3 h-3 text-ae-muted" />
+                                                        )}
+                                                        <span className="uppercase tracking-wider text-cyan-400 font-mono text-[9px]">Range Selector (Line Sweeper)</span>
+                                                    </div>
+
+                                                    {isGroupOpen(track.id, 'RangeSelector', true) && (
+                                                        <>
+                                                            {renderInlineProperty(track.id, track.transform, 'Range Start', 'rangeStart', false, null, '%')}
+                                                            {renderInlineProperty(track.id, track.transform, 'Range End', 'rangeEnd', false, null, '%')}
+                                                            {renderInlineProperty(track.id, track.transform, 'Range Offset', 'rangeOffset', false, null, '%')}
+                                                            {renderInlineProperty(track.id, track.transform, 'Smoothness', 'rangeSmoothness', false, null, '%')}
+                                                        </>
+                                                    )}
+
+                                                    {/* Character Animators Sub-Group */}
+                                                    <div
+                                                        onClick={() => toggleTrackGroup(track.id, 'CharAnimators', true)}
+                                                        className="pl-8 pr-2 h-5 bg-black/30 border-b border-white/5 text-[10px] font-semibold flex items-center gap-1 cursor-pointer hover:bg-white/5 select-none transition-colors"
+                                                    >
+                                                        {isGroupOpen(track.id, 'CharAnimators', true) ? (
+                                                            <ChevronDown className="w-3 h-3 text-amber-400" />
+                                                        ) : (
+                                                            <ChevronRight className="w-3 h-3 text-ae-muted" />
+                                                        )}
+                                                        <span className="uppercase tracking-wider text-amber-400 font-mono text-[9px]">Character Animators</span>
+                                                    </div>
+
+                                                    {isGroupOpen(track.id, 'CharAnimators', true) && (
+                                                        <>
+                                                            {renderInlineProperty(track.id, track.transform, 'Char Offset X', 'charOffsetX', false, null, 'px')}
+                                                            {renderInlineProperty(track.id, track.transform, 'Char Offset Y', 'charOffsetY', false, null, 'px')}
+                                                            {renderInlineProperty(track.id, track.transform, 'Char Scale X', 'charScaleX', false, null, '%')}
+                                                            {renderInlineProperty(track.id, track.transform, 'Char Scale Y', 'charScaleY', false, null, '%')}
+                                                            {renderInlineProperty(track.id, track.transform, 'Char Rotation', 'charRotation', false, null, '°')}
+                                                            {renderInlineProperty(track.id, track.transform, 'Char Opacity', 'charOpacity', false, null, '%')}
+                                                        </>
+                                                    )}
+                                                </>
+                                            )}
+                                        </>
+                                    )}
+
+                                    {/* TRANSFORM GROUP - OPEN BY DEFAULT */}
+                                    {!isAudioTrack && (
+                                        <>
+                                            <div
+                                                onClick={() => toggleTrackGroup(track.id, 'Transform', true)}
+                                                className="pl-6 pr-2 h-5 bg-black/40 border-b border-white/5 text-[10px] font-semibold flex items-center gap-1 cursor-pointer hover:bg-white/5 select-none transition-colors"
+                                            >
+                                                {isGroupOpen(track.id, 'Transform', true) ? (
+                                                    <ChevronDown className="w-3 h-3 text-ae-accent" />
+                                                ) : (
+                                                    <ChevronRight className="w-3 h-3 text-ae-muted" />
+                                                )}
+                                                <span className="uppercase tracking-wider text-ae-accent">Transform</span>
+                                            </div>
+
+                                            {isGroupOpen(track.id, 'Transform', true) && (
+                                                <>
+                                                    {renderVectorProperty(track.id, track.transform, 'Position', 'position', false, 'px')}
+                                                    {renderVectorProperty(track.id, track.transform, 'Scale', 'scale', true, '%')}
+                                                    {renderInlineProperty(track.id, track.transform, 'Rotation', 'rotation', false, null, '°')}
+                                                    {renderInlineProperty(track.id, track.transform, 'Opacity', 'opacity', false, null, '%')}
+                                                </>
+                                            )}
+                                        </>
+                                    )}
+                                    {/* Camera Specific */}
+                                    {track.transform.fov && renderInlineProperty(track.id, track.transform, 'FOV', 'fov', false, null, '°')}
+                                    {track.transform.zoom && renderInlineProperty(track.id, track.transform, 'Zoom', 'zoom', false, null, '%')}
+                                    {/* Audio Specific */}
+                                    {isAudioTrack && renderInlineProperty(track.id, track.transform.volume ? track.transform : { ...track.transform, volume: { value: 100, keyframes: [] } }, 'Volume', 'volume', false, null, '%')}
+                                    {/* Effects Properties Sub-Group - Collapsed by default */}
+                                    {track.effects && track.effects.length > 0 && (
+                                        <>
+                                            <div
+                                                onClick={() => toggleTrackGroup(track.id, 'Effects', false)}
+                                                className="pl-6 pr-2 h-5 bg-black/40 border-b border-white/5 text-[10px] font-semibold flex items-center gap-1 cursor-pointer hover:bg-white/5 select-none transition-colors"
+                                            >
+                                                {isGroupOpen(track.id, 'Effects', false) ? (
+                                                    <ChevronDown className="w-3 h-3 text-purple-400" />
+                                                ) : (
+                                                    <ChevronRight className="w-3 h-3 text-ae-muted" />
+                                                )}
+                                                <span className="uppercase tracking-wider text-purple-400 font-mono text-[9px]">Effects</span>
+                                            </div>
+
+                                            {isGroupOpen(track.id, 'Effects', false) && track.effects.map(effect => (
+                                                <React.Fragment key={effect.instanceId}>
+                                                    {/* Sub-header for each individual effect */}
+                                                    <div
+                                                        onClick={() => toggleTrackGroup(track.id, `Effect-${effect.instanceId}`, true)}
+                                                        className="pl-8 pr-2 h-5 bg-black/30 border-b border-white/5 text-[10px] font-semibold flex items-center gap-1 cursor-pointer hover:bg-white/5 select-none transition-colors"
+                                                    >
+                                                        {isGroupOpen(track.id, `Effect-${effect.instanceId}`, true) ? (
+                                                            <ChevronDown className="w-3 h-3 text-purple-300" />
+                                                        ) : (
+                                                            <ChevronRight className="w-3 h-3 text-ae-muted" />
+                                                        )}
+                                                        <span className="uppercase tracking-wider text-purple-300 font-mono text-[9px] truncate">{effect.name}</span>
+                                                    </div>
+
+                                                    {isGroupOpen(track.id, `Effect-${effect.instanceId}`, true) && effect.controls.map(ctrl => {
+                                                        const propKey = `effect_${effect.instanceId}_${ctrl.id}`;
+                                                        return renderInlineProperty(track.id, track.transform, ctrl.label, propKey, false, null, '');
+                                                    })}
+                                                </React.Fragment>
+                                            ))}
+                                        </>
+                                    )}
+                                </div>
+                            );
+                        })()}
                     </div>
                 )
             })}

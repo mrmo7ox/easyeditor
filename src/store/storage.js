@@ -10,18 +10,24 @@ export const generateProjectId = () => 'proj_' + Date.now() + Math.random().toSt
 
 // Saves the entire project state to local IndexedDB
 export const saveProjectToLocal = async (projectId, projectName, stateData) => {
+    const key = typeof projectId === 'string' && projectId.startsWith('project_') ? projectId : `project_${projectId}`;
     const payload = {
         id: projectId,
+        key: key,
         name: projectName,
         lastModified: Date.now(),
         data: stateData
     };
-    await set(`project_${projectId}`, payload);
+    await set(key, payload);
 };
 
 // Loads a project and securely regenerates blob object URLs for all assets
 export const loadProjectFromLocal = async (projectId) => {
-    const project = await get(`project_${projectId}`);
+    let key = typeof projectId === 'string' && projectId.startsWith('project_') ? projectId : `project_${projectId}`;
+    let project = await get(key);
+    if (!project) {
+        project = await get(projectId);
+    }
     if (!project || !project.data) return null;
 
     const data = project.data;
@@ -30,7 +36,6 @@ export const loadProjectFromLocal = async (projectId) => {
     if (data.assets) {
         data.assets = data.assets.map(asset => {
             if (asset.file instanceof File || asset.file instanceof Blob) {
-                // Clear the old dead URL and make a new one
                 if (asset.url && asset.url.startsWith('blob:')) {
                     try { URL.revokeObjectURL(asset.url); } catch (e) { /* ignore */ }
                 }
@@ -49,16 +54,17 @@ export const loadProjectFromLocal = async (projectId) => {
 // Gets metadata for all recent projects to display in the startup modal
 export const getRecentProjects = async () => {
     const allKeys = await keys();
-    const projectKeys = allKeys.filter(k => typeof k === 'string' && k.startsWith('project_'));
+    const projectKeys = allKeys.filter(k => typeof k === 'string' && (k.startsWith('project_') || k.startsWith('proj_')));
     
     const projects = [];
     for (const key of projectKeys) {
         const p = await get(key);
         if (p) {
             projects.push({
-                id: p.id,
-                name: p.name,
-                lastModified: p.lastModified
+                id: p.id || key,
+                key: key,
+                name: p.name || 'Untitled Project',
+                lastModified: p.lastModified || Date.now()
             });
         }
     }
@@ -67,7 +73,17 @@ export const getRecentProjects = async () => {
     return projects.sort((a, b) => b.lastModified - a.lastModified);
 };
 
-// Deletes a project
+// Deletes a project by removing all matching keys from IndexedDB
 export const deleteProject = async (projectId) => {
-    await del(`project_${projectId}`);
+    if (!projectId) return;
+    const allKeys = await keys();
+    for (const key of allKeys) {
+        if (typeof key === 'string') {
+            const cleanKey = key.replace(/^project_/, '');
+            const cleanId = String(projectId).replace(/^project_/, '');
+            if (key === projectId || cleanKey === cleanId) {
+                await del(key);
+            }
+        }
+    }
 };

@@ -12,16 +12,20 @@ export default function TopMenuBar() {
     const setEditingCompId = useStore(state => state.setEditingCompId)
     const activeCompositionId = useStore(state => state.activeCompositionId)
     const accentColor = useStore(state => state.accentColor)
-    const setIsExporting = useStore(state => state.setIsExporting)
+    const setShowTabCustomizerModal = useStore(state => state.setShowTabCustomizerModal)
+    const resetWorkspaceLayout = useStore(state => state.resetWorkspaceLayout)
 
     const [fileMenuOpen, setFileMenuOpen] = useState(false)
     const [compMenuOpen, setCompMenuOpen] = useState(false)
+    const [windowMenuOpen, setWindowMenuOpen] = useState(false)
     const fileInputRef = useRef(null)
+
+    const addToast = useStore(state => state.addToast)
 
     const handleExportVideo = () => {
         setFileMenuOpen(false)
         if (!activeCompositionId) {
-            alert('Please open a composition to export.')
+            addToast('Please open a composition to export.', 'warning', 'No Active Composition')
             return
         }
         setIsExporting(true)
@@ -30,24 +34,32 @@ export default function TopMenuBar() {
     const handleExport = () => {
         setFileMenuOpen(false)
         const state = useStore.getState()
+        const currentId = state.projectId || generateProjectId()
+        if (!state.projectId) {
+            useStore.setState({ projectId: currentId })
+        }
         const exportData = {
-            id: state.projectId,
-            name: state.projectName,
+            id: currentId,
+            name: state.projectName || 'Untitled Project',
+            lastModified: Date.now(),
             data: {
                 assets: state.assets.map(a => { const { file, url, ...rest } = a; return rest }),
                 openCompositions: state.openCompositions,
                 activeCompositionId: state.activeCompositionId,
                 workArea: state.workArea,
-                zoom: state.zoom
+                zoom: state.zoom,
+                shortcuts: state.shortcuts,
+                accentColor: state.accentColor,
             }
         }
         const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' })
         const url = URL.createObjectURL(blob)
         const a = document.createElement('a')
         a.href = url
-        a.download = `${state.projectName.replace(/\s+/g, '_')}_Backup.json`
+        a.download = `${(state.projectName || 'Project').replace(/\s+/g, '_')}_Backup.json`
         a.click()
         URL.revokeObjectURL(url)
+        addToast('Project backup downloaded.', 'success', 'Export Successful')
         setStatusMessage('Project exported successfully.')
     }
 
@@ -61,12 +73,13 @@ export default function TopMenuBar() {
                 const projectData = JSON.parse(ev.target.result)
                 if (projectData.data) {
                     if (projectData.data.assets?.length > 0)
-                        alert('Note: Imported JSON projects do not contain media files. You may need to re-import media assets.')
+                        addToast('Note: Imported JSON projects do not contain media files. You may need to re-import media assets.', 'info', 'Media Re-import Needed')
                     loadProjectState(projectData)
+                    addToast(`Successfully imported ${projectData.name}`, 'success', 'Project Imported')
                     setStatusMessage(`Imported: ${projectData.name}`)
                 }
             } catch (err) {
-                alert('Failed to parse project file.')
+                addToast('Failed to parse project file. Ensure it is a valid JSON file.', 'error', 'Import Error')
             }
         }
         reader.readAsText(file)
@@ -104,6 +117,33 @@ export default function TopMenuBar() {
                                 onClick={() => { setFileMenuOpen(false); resetProjectState(null, 'Untitled Project') }}>
                                 Close Project
                             </div>
+                            <div className="h-px bg-ae-border my-1" />
+                            <div
+                                className="px-3 py-1.5 text-red-400 hover:bg-red-600 hover:text-white cursor-pointer"
+                                onClick={() => {
+                                    setFileMenuOpen(false);
+                                    const state = useStore.getState();
+                                    if (!state.projectId) {
+                                        state.addToast('No saved project is currently open to delete.', 'warning', 'No Open Project');
+                                        return;
+                                    }
+                                    state.showConfirm({
+                                        title: 'Delete Current Project',
+                                        message: `Are you sure you want to delete "${state.projectName}" permanently? This cannot be undone.`,
+                                        confirmText: 'Delete Project',
+                                        cancelText: 'Cancel',
+                                        variant: 'danger',
+                                        onConfirm: async () => {
+                                            const { deleteProject } = await import('../store/storage');
+                                            await deleteProject(state.projectId);
+                                            state.resetProjectState(null, 'Untitled Project');
+                                            state.addToast(`Project "${state.projectName}" deleted successfully.`, 'info', 'Project Deleted');
+                                        }
+                                    });
+                                }}
+                            >
+                                Delete Project...
+                            </div>
                         </div>
                     </>
                 )}
@@ -130,6 +170,32 @@ export default function TopMenuBar() {
                                 onClick={() => { if (activeCompositionId) { setEditingCompId(activeCompositionId); setCompMenuOpen(false) } }}
                             >
                                 Composition Settings...
+                            </div>
+                        </div>
+                    </>
+                )}
+            </div>
+
+            {/* WINDOW / WORKSPACE MENU */}
+            <div className="relative">
+                <span
+                    className={`px-2 py-0.5 rounded cursor-pointer ${windowMenuOpen ? 'bg-ae-hover' : 'hover:bg-ae-hover'}`}
+                    onClick={() => { setWindowMenuOpen(!windowMenuOpen); setFileMenuOpen(false); setCompMenuOpen(false) }}
+                >
+                    Window
+                </span>
+                {windowMenuOpen && (
+                    <>
+                        <div className="fixed inset-0 z-40" onClick={() => setWindowMenuOpen(false)} />
+                        <div className="absolute top-full left-0 mt-1 w-56 bg-ae-panel border border-ae-border rounded shadow-xl z-50 py-1 flex flex-col">
+                            <div className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer"
+                                onClick={() => { setShowTabCustomizerModal(true); setWindowMenuOpen(false) }}>
+                                Customize Tab Styles & Layout...
+                            </div>
+                            <div className="h-px bg-ae-border my-1" />
+                            <div className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer"
+                                onClick={() => { resetWorkspaceLayout(); setWindowMenuOpen(false); setStatusMessage('Workspace layout reset.') }}>
+                                Reset Workspace Layout
                             </div>
                         </div>
                     </>
