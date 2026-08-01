@@ -22,6 +22,7 @@ export function createNullLayer(comp) {
         motionBlur: false,
         blendMode: 'source-over',
         parentId: null,
+        masks: [],
         // Null objects span the full comp duration (no actual asset)
         clips: [{
             id: 'c' + Date.now() + 1,

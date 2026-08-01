@@ -153,6 +153,10 @@ export default class RenderEngine {
 
       for (let i = tracks.length - 1; i >= 0; i--) {
         const track = tracks[i];
+
+        // Skip hidden layers entirely — no rendering, no audio
+        if (track.visible === false) continue;
+
         const clip = track.clips?.find(
           (c) => timeOffset >= c.start && timeOffset < c.start + c.duration
         );
@@ -334,10 +338,48 @@ export default class RenderEngine {
           } else if (track.type === 'camera' || clip.isCamera) {
             // Cameras are invisible
           } else if (track.visible !== false) {
+            
+            // Apply layer masks
+            if (track.masks && track.masks.length > 0) {
+              ctx.beginPath();
+              track.masks.forEach(mask => {
+                 if (mask.type === 'rect') {
+                     if (mask.roundness) {
+                         ctx.roundRect(mask.x - mask.width/2, mask.y - mask.height/2, mask.width, mask.height, mask.roundness);
+                     } else {
+                         ctx.rect(mask.x - mask.width/2, mask.y - mask.height/2, mask.width, mask.height);
+                     }
+                 } else if (mask.type === 'ellipse') {
+                     ctx.ellipse(mask.x, mask.y, mask.rx, mask.ry, 0, 0, Math.PI * 2);
+                 } else if (mask.type === 'path' && mask.points && mask.points.length > 0) {
+                     ctx.moveTo(mask.points[0].x, mask.points[0].y);
+                     for (let j = 1; j < mask.points.length; j++) {
+                         const pt = mask.points[j];
+                         const prev = mask.points[j-1];
+                         if (pt.handleIn && prev.handleOut) {
+                             ctx.bezierCurveTo(prev.x + prev.handleOut.x, prev.y + prev.handleOut.y, pt.x + pt.handleIn.x, pt.y + pt.handleIn.y, pt.x, pt.y);
+                         } else {
+                             ctx.lineTo(pt.x, pt.y);
+                         }
+                     }
+                     if (mask.closed) {
+                         const pt = mask.points[0];
+                         const prev = mask.points[mask.points.length - 1];
+                         if (pt.handleIn && prev.handleOut) {
+                             ctx.bezierCurveTo(prev.x + prev.handleOut.x, prev.y + prev.handleOut.y, pt.x + pt.handleIn.x, pt.y + pt.handleIn.y, pt.x, pt.y);
+                         } else {
+                             ctx.closePath();
+                         }
+                     }
+                 }
+              });
+              ctx.clip();
+            }
+
             let drawn = false;
             try {
               if (asset && (asset.type === 'video' || asset.type === 'image')) {
-                ctx.save(); // Isolate clip() region
+                ctx.save(); // Isolate clip() region for video/image boundaries
                 ctx.beginPath();
                 ctx.rect(-w / 2, -h / 2, w, h);
                 ctx.clip();
@@ -352,6 +394,53 @@ export default class RenderEngine {
               } else if (clip.isSolid || track.type === 'solid') {
                 ctx.fillStyle = clip.solidColor || track.color || '#ffffff';
                 ctx.fillRect(-w / 2, -h / 2, w, h);
+                drawn = true;
+              } else if (clip.isShape || track.type === 'shape') {
+                const paths = clip.paths || [];
+                if (paths.length > 0) {
+                    ctx.beginPath();
+                    paths.forEach(path => {
+                        if (path.type === 'rect') {
+                            if (path.roundness) {
+                                ctx.roundRect(path.x - path.width/2, path.y - path.height/2, path.width, path.height, path.roundness);
+                            } else {
+                                ctx.rect(path.x - path.width/2, path.y - path.height/2, path.width, path.height);
+                            }
+                        } else if (path.type === 'ellipse') {
+                            ctx.ellipse(path.x, path.y, path.rx, path.ry, 0, 0, Math.PI * 2);
+                        } else if (path.type === 'path' && path.points && path.points.length > 0) {
+                            ctx.moveTo(path.points[0].x, path.points[0].y);
+                            for (let j = 1; j < path.points.length; j++) {
+                                const pt = path.points[j];
+                                const prev = path.points[j-1];
+                                if (pt.handleIn && prev.handleOut) {
+                                    ctx.bezierCurveTo(prev.x + prev.handleOut.x, prev.y + prev.handleOut.y, pt.x + pt.handleIn.x, pt.y + pt.handleIn.y, pt.x, pt.y);
+                                } else {
+                                    ctx.lineTo(pt.x, pt.y);
+                                }
+                            }
+                            if (path.closed) {
+                                const pt = path.points[0];
+                                const prev = path.points[path.points.length - 1];
+                                if (pt.handleIn && prev.handleOut) {
+                                    ctx.bezierCurveTo(prev.x + prev.handleOut.x, prev.y + prev.handleOut.y, pt.x + pt.handleIn.x, pt.y + pt.handleIn.y, pt.x, pt.y);
+                                } else {
+                                    ctx.closePath();
+                                }
+                            }
+                        }
+                    });
+                    
+                    if (clip.fill) {
+                        ctx.fillStyle = clip.fill;
+                        ctx.fill();
+                    }
+                    if (clip.strokeWidth > 0 && clip.stroke) {
+                        ctx.strokeStyle = clip.stroke;
+                        ctx.lineWidth = clip.strokeWidth;
+                        ctx.stroke();
+                    }
+                }
                 drawn = true;
               } else if (track.type === 'text') {
                 const opts = track.textOptions;

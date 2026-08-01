@@ -1,7 +1,7 @@
 import React from 'react'
 import useStore from '../store/useStore'
 import { LAYER_TYPES } from '../layers/LayerTypes'
-import { MousePointer2, Hand, Search, Type } from 'lucide-react'
+import { MousePointer2, Hand, Search, Type, PenTool, Square, Circle } from 'lucide-react'
 
 export default function ToolBar() {
     const activeTool = useStore(state => state.activeTool)
@@ -36,6 +36,28 @@ export default function ToolBar() {
                 onClick={() => setActiveTool('text')}
             >
                 <Type size={14} />
+            </button>
+            <div className="w-px h-5 bg-ae-border mx-1"></div>
+            <button 
+                className={`tool-btn w-7 h-7 rounded flex items-center justify-center text-sm ${activeTool === 'pen' ? 'bg-ae-active text-white' : 'text-ae-muted hover:text-white hover:bg-ae-hover'}`}
+                title="Pen Tool (Draw Shape/Mask)"
+                onClick={() => setActiveTool('pen')}
+            >
+                <PenTool size={14} />
+            </button>
+            <button 
+                className={`tool-btn w-7 h-7 rounded flex items-center justify-center text-sm ${activeTool === 'rect' ? 'bg-ae-active text-white' : 'text-ae-muted hover:text-white hover:bg-ae-hover'}`}
+                title="Rectangle Tool"
+                onClick={() => setActiveTool('rect')}
+            >
+                <Square size={14} />
+            </button>
+            <button 
+                className={`tool-btn w-7 h-7 rounded flex items-center justify-center text-sm ${activeTool === 'ellipse' ? 'bg-ae-active text-white' : 'text-ae-muted hover:text-white hover:bg-ae-hover'}`}
+                title="Ellipse Tool"
+                onClick={() => setActiveTool('ellipse')}
+            >
+                <Circle size={14} />
             </button>
             <div className="flex-1"></div>
             <button className="tool-btn px-2 h-7 rounded flex items-center gap-1 text-2xs hover:bg-ae-hover">

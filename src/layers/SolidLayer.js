@@ -14,6 +14,7 @@ export function createSolidLayer(comp, name = 'Solid', color = '#ffffff', width 
         blendMode: 'normal',
         transform: makeDefaultTransform(comp.width, comp.height),
         parentId: null,
+        masks: [],
         clips: [{
             id: 'clip_' + Date.now(),
             assetId: null, // No asset backing needed

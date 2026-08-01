@@ -10,6 +10,7 @@ export const LAYER_TYPES = {
     CAMERA:      'camera',
     SOLID:       'solid',
     TEXT:        'text',
+    SHAPE:       'shape',
 }
 
 /** Default transform shape used by every layer */
@@ -39,4 +40,5 @@ export const LAYER_META = {
     [LAYER_TYPES.CAMERA]:      { label: 'Camera',      icon: '📷', color: '#80cbc4' },
     [LAYER_TYPES.SOLID]:       { label: 'Solid',       icon: '⬜', color: '#e0e0e0' },
     [LAYER_TYPES.TEXT]:        { label: 'Text',        icon: '📝', color: '#ff8a65' },
+    [LAYER_TYPES.SHAPE]:       { label: 'Shape Layer', icon: '⭐', color: '#ffab40' },
 }

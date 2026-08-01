@@ -108,6 +108,61 @@ export default function AlignPanel() {
             tracks: comp.tracks.map(t => {
                 if (t.id !== selectedTrack) return t
 
+                const clip = t.clips?.find(c => currentTime >= c.start && currentTime <= c.start + c.duration) || t.clips?.[0];
+                const transform = t.transform || {};
+                const scaleVal = getInterpolatedValue(transform.scale, currentTime) || [100, 100];
+                const scX = (Array.isArray(scaleVal) ? scaleVal[0] : scaleVal) / 100;
+                const scY = (Array.isArray(scaleVal) ? scaleVal[1] : scaleVal) / 100;
+
+                let minX = 0, maxX = 0, minY = 0, maxY = 0;
+                let gizmoCX = 0, gizmoCY = 0;
+
+                if (t.type === 'shape' || clip?.isShape) {
+                    const paths = clip?.paths || [];
+                    if (paths.length > 0) {
+                        let mxX = Infinity, lxX = -Infinity, mxY = Infinity, lxY = -Infinity;
+                        paths.forEach(p => {
+                            if (p.type === 'rect') {
+                                const hw = (p.width || 0) / 2;
+                                const hh = (p.height || 0) / 2;
+                                mxX = Math.min(mxX, p.x - hw); lxX = Math.max(lxX, p.x + hw);
+                                mxY = Math.min(mxY, p.y - hh); lxY = Math.max(lxY, p.y + hh);
+                            } else if (p.type === 'ellipse') {
+                                const rx = p.rx || 0; const ry = p.ry || 0;
+                                mxX = Math.min(mxX, p.x - rx); lxX = Math.max(lxX, p.x + rx);
+                                mxY = Math.min(mxY, p.y - ry); lxY = Math.max(lxY, p.y + ry);
+                            } else if (p.type === 'path' && p.points) {
+                                p.points.forEach(pt => {
+                                    mxX = Math.min(mxX, pt.x); lxX = Math.max(lxX, pt.x);
+                                    mxY = Math.min(mxY, pt.y); lxY = Math.max(lxY, pt.y);
+                                });
+                            }
+                        });
+                        if (mxX !== Infinity) {
+                            minX = mxX; maxX = lxX;
+                            minY = mxY; maxY = lxY;
+                            gizmoCX = (minX + maxX) / 2;
+                            gizmoCY = (minY + maxY) / 2;
+                        }
+                    }
+                } else if (t.type === 'text') {
+                    const opts = t.textOptions || {};
+                    const fontSize = opts.fontSize || 100;
+                    const text = opts.text || '';
+                    const lines = text.split('\n');
+                    const maxLen = Math.max(...lines.map(l => l.length), 1);
+                    const w = maxLen * fontSize * 0.65;
+                    const h = lines.length * fontSize * 1.2;
+                    minX = -w / 2; maxX = w / 2;
+                    minY = -h / 2; maxY = h / 2;
+                } else {
+                    const asset = clip ? assets.find(a => a.id === clip.assetId) : null;
+                    let w = clip?.solidWidth || asset?.width || compWidth;
+                    let h = clip?.solidHeight || asset?.height || compHeight;
+                    minX = -w / 2; maxX = w / 2;
+                    minY = -h / 2; maxY = h / 2;
+                }
+
                 const oldProp = t.transform?.position;
                 const newProp = typeof oldProp === 'number' || Array.isArray(oldProp)
                     ? { value: oldProp, keyframes: [] }
@@ -119,12 +174,12 @@ export default function AlignPanel() {
                 const pos = [...currentPos];
 
                 switch (type) {
-                    case 'left': pos[0] = 0; break
-                    case 'centerH': pos[0] = compWidth / 2; break
-                    case 'right': pos[0] = compWidth; break
-                    case 'top': pos[1] = 0; break
-                    case 'centerV': pos[1] = compHeight / 2; break
-                    case 'bottom': pos[1] = compHeight; break
+                    case 'left': pos[0] = 0 - minX * scX; break
+                    case 'centerH': pos[0] = compWidth / 2 - gizmoCX * scX; break
+                    case 'right': pos[0] = compWidth - maxX * scX; break
+                    case 'top': pos[1] = 0 - minY * scY; break
+                    case 'centerV': pos[1] = compHeight / 2 - gizmoCY * scY; break
+                    case 'bottom': pos[1] = compHeight - maxY * scY; break
                 }
 
                 const existingIdx = newProp.keyframes.findIndex(k => Math.abs(k.time - currentTime) < 0.01);
@@ -157,15 +212,15 @@ export default function AlignPanel() {
         }))
     }
 
-    const [bounceHeight, setBounceHeight] = React.useState(1.0)
-    const updateSelectedKeyframesBounceParams = useStore(state => state.updateSelectedKeyframesBounceParams)
+
 
     const handleApplyBounce = () => {
         if (!selectedTrackObj) {
-            addToast('Select a layer or keyframes in the timeline to apply Bounce physics controls.', 'warning', 'No Selection');
+            addToast('Select a layer with keyframes to apply Bounce easing.', 'warning', 'No Selection');
             return;
         }
 
+        // Add the bounce controller effect to the layer (for controls in Effect Controls panel)
         const hasBouncePlugin = selectedTrackObj.effects?.some(e => e.id === 'keyframe-bounce-controller');
         if (!hasBouncePlugin) {
             const bouncePlugin = getEffectById('keyframe-bounce-controller');
@@ -175,28 +230,33 @@ export default function AlignPanel() {
             }
         }
 
+        // Set bounce easing on selected keyframes (or all keyframes on the track)
         setKeyframeEasing('bounce');
-        focusTab('effect-controls');
-        addToast(`Applied Bounce Easing & Physics Controls to ${selectedTrackObj.name}`, 'success', 'Bounce Controller Added');
+
+        // Switch to Effect Controls panel so user can tweak the parameters
+        focusTab('effectControls');
+        addToast(`Applied Bounce easing to "${selectedTrackObj.name}" — adjust controls in Effect Controls panel`, 'success', 'Bounce Applied');
     };
 
     const handleApplyElastic = () => {
-        const selectedKeyframes = useStore.getState().selectedKeyframes || [];
-        if (selectedKeyframes.length > 0) {
-            setKeyframeEasing('elastic');
-            updateSelectedKeyframesBounceParams({ height: bounceHeight });
-            addToast(`Applied Elastic Spring easing to ${selectedKeyframes.length} selected keyframe(s)!`, 'success', 'Elastic Easing Applied');
+        if (!selectedTrackObj) {
+            addToast('Select a layer with keyframes to apply Elastic easing.', 'warning', 'No Selection');
             return;
         }
 
-        if (!selectedTrackObj) {
-            addToast('Select keyframe(s) in the timeline to apply Elastic easing.', 'warning', 'No Keyframe Selected');
-            return;
+        // Add the bounce controller effect (same controls work for elastic too)
+        const hasBouncePlugin = selectedTrackObj.effects?.some(e => e.id === 'keyframe-bounce-controller');
+        if (!hasBouncePlugin) {
+            const bouncePlugin = getEffectById('keyframe-bounce-controller');
+            if (bouncePlugin) {
+                const newEffect = { ...bouncePlugin, instanceId: Date.now() };
+                addTrackEffect(selectedTrackObj.id, newEffect);
+            }
         }
 
         setKeyframeEasing('elastic');
-        updateSelectedKeyframesBounceParams({ height: bounceHeight });
-        addToast(`Applied Elastic Spring easing to keyframes on ${selectedTrackObj.name}`, 'success', 'Elastic Easing Applied');
+        focusTab('effectControls');
+        addToast(`Applied Elastic Spring easing to "${selectedTrackObj.name}" — adjust controls in Effect Controls panel`, 'success', 'Elastic Applied');
     };
 
     const hasSelection = !!selectedTrack
@@ -297,26 +357,9 @@ export default function AlignPanel() {
                             <span>Elastic Spring</span>
                         </button>
                     </div>
-                    {/* Keyframe Bounce Parameter Slider Controls */}
-                    <div className="bg-black/30 border border-ae-border/60 rounded p-2.5 space-y-1.5 mt-2">
-                        <div className="flex items-center justify-between">
-                            <span className="text-[10px] text-ae-muted font-medium">Bounce Amplitude / Overshoot</span>
-                            <span className="text-[10px] font-mono font-bold text-ae-accent">{Math.round(bounceHeight * 100)}%</span>
-                        </div>
-                        <input
-                            type="range"
-                            min="0.2"
-                            max="2.5"
-                            step="0.05"
-                            value={bounceHeight}
-                            onChange={(e) => {
-                                const val = parseFloat(e.target.value);
-                                setBounceHeight(val);
-                                updateSelectedKeyframesBounceParams({ height: val });
-                            }}
-                            className="w-full h-1.5 bg-ae-hover rounded accent-ae-accent cursor-pointer"
-                        />
-                    </div>
+                    <p className="text-[9px] text-ae-muted/60 leading-tight mt-1">
+                        Controls appear in the <strong className="text-ae-accent/80">Effect Controls</strong> panel after applying.
+                    </p>
 
                     <div className="grid grid-cols-2 gap-2 pt-1">
                         <button

@@ -23,6 +23,7 @@ export function createAdjustmentLayer(comp) {
         motionBlur: false,
         blendMode: 'source-over',
         parentId: null,
+        masks: [],
         // Adjustment layers have a single full-duration clip (no media asset)
         clips: [{
             id: 'c' + Date.now(),

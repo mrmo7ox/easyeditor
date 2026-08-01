@@ -11,6 +11,7 @@ export const createTextLayer = (comp, text = 'New Text', options = {}) => {
         expanded: false,
         blendMode: 'source-over',
         motionBlur: false,
+        masks: [],
         transform: {
             ...makeDefaultTransform(comp.width, comp.height),
             fontSize: { value: options.fontSize || 100, keyframes: [] },

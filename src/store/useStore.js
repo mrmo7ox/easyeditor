@@ -5,6 +5,7 @@ import { createNullLayer } from '../layers/NullLayer';
 import { createCameraLayer } from '../layers/CameraLayer';
 import { createSolidLayer } from '../layers/SolidLayer';
 import { createTextLayer } from '../layers/TextLayer';
+import { createShapeLayer } from '../layers/ShapeLayer';
 import { LAYER_TYPES } from '../layers/LayerTypes';
 import { getInterpolatedValue } from '../utils/interpolation';
 
@@ -381,6 +382,9 @@ const useStore = create((set, get) => ({
             if (options.x !== undefined && options.y !== undefined) {
                 track.transform.position.value = [options.x, options.y];
             }
+        }
+        else if (layerType === LAYER_TYPES.SHAPE) {
+            track = createShapeLayer(comp, options.name, options.paths, options.fill, options.stroke, options.strokeWidth);
         }
         else return;
         updateActiveComposition(c => ({ ...c, tracks: [track, ...(c.tracks || [])] }));

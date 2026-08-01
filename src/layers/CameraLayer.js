@@ -22,6 +22,7 @@ export function createCameraLayer(comp) {
         motionBlur: false,
         blendMode: 'source-over',
         parentId: null,
+        masks: [],
         clips: [{
             id: 'c' + Date.now() + 2,
             assetId: null,

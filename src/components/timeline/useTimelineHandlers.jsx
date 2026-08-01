@@ -299,6 +299,7 @@ export function useTimelineHandlers({
                     color: '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0'),
                     visible: true, locked: false, expanded: false,
                     motionBlur: false, blendMode: 'source-over', parentId: null,
+                    masks: [],
                     transform: isAudio ? {
                         volume: { value: 100, keyframes: [] }
                     } : {

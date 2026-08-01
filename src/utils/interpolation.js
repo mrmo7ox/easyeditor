@@ -103,8 +103,8 @@ export function getInterpolatedValue(property, currentTime, parentTransform = nu
         }
     }
 
-    const dynamicBounceParams = (k2.easing === 'bounce' || k1.easing === 'bounce')
-        ? (k2.bounceParams || k1.bounceParams || extractBounceParamsFromTransform(parentTransform, currentTime))
+    const dynamicBounceParams = (k2.easing === 'bounce' || k1.easing === 'bounce' || k2.easing === 'elastic' || k1.easing === 'elastic')
+        ? (extractBounceParamsFromTransform(parentTransform, currentTime) || k2.bounceParams || k1.bounceParams)
         : null;
 
     // Interpolate value

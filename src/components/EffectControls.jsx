@@ -125,6 +125,70 @@ export default function EffectControls() {
                         <span className="text-[10px] text-ae-muted font-mono">{effects.length} Effect{effects.length !== 1 ? 's' : ''}</span>
                     </div>
 
+                    {selectedTrack.type === 'shape' && (() => {
+                        const shapeClip = selectedTrack.clips?.[0] || {};
+                        const currentFill = shapeClip.fill || '#ffab40';
+                        const currentStroke = shapeClip.stroke || '#ffffff';
+                        const currentStrokeWidth = shapeClip.strokeWidth ?? 0;
+
+                        const updateShapeProp = (key, val) => {
+                            updateActiveComposition(comp => ({
+                                ...comp,
+                                tracks: comp.tracks.map(t => {
+                                    if (t.id === selectedTrack.id) {
+                                        return {
+                                            ...t,
+                                            clips: (t.clips || []).map(c => ({ ...c, [key]: val }))
+                                        };
+                                    }
+                                    return t;
+                                })
+                            }));
+                        };
+
+                        return (
+                            <div className="bg-black/30 border border-ae-border/60 rounded p-2.5 space-y-2">
+                                <div className="font-semibold text-ae-text text-xs pb-1 border-b border-white/10 flex items-center gap-1.5">
+                                    <span className="text-ae-accent font-bold">★</span> Shape Options
+                                </div>
+                                <div className="space-y-2 pt-1">
+                                    <div className="flex justify-between items-center text-2xs">
+                                        <span className="text-ae-muted">Fill Color</span>
+                                        <div className="flex items-center gap-1.5">
+                                            <input
+                                                type="color"
+                                                className="w-5 h-5 bg-transparent rounded border border-ae-border cursor-pointer"
+                                                value={currentFill}
+                                                onChange={(e) => updateShapeProp('fill', e.target.value)}
+                                            />
+                                            <span className="font-mono text-[10px] text-ae-muted">{currentFill}</span>
+                                        </div>
+                                    </div>
+                                    <div className="flex justify-between items-center text-2xs">
+                                        <span className="text-ae-muted">Stroke Color</span>
+                                        <div className="flex items-center gap-1.5">
+                                            <input
+                                                type="color"
+                                                className="w-5 h-5 bg-transparent rounded border border-ae-border cursor-pointer"
+                                                value={currentStroke}
+                                                onChange={(e) => updateShapeProp('stroke', e.target.value)}
+                                            />
+                                            <span className="font-mono text-[10px] text-ae-muted">{currentStroke}</span>
+                                        </div>
+                                    </div>
+                                    <div className="flex justify-between items-center text-2xs">
+                                        <span className="text-ae-muted">Stroke Width (px)</span>
+                                        <ScrubbableInput
+                                            className="w-14 bg-black/40 border border-ae-border rounded px-1 text-ae-accent font-mono text-right outline-none focus:border-ae-accent"
+                                            value={currentStrokeWidth}
+                                            onChange={(val) => updateShapeProp('strokeWidth', Math.max(0, val))}
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })()}
+
                     {effects.length === 0 ? (
                         <div className="p-4 text-center text-ae-muted text-2xs bg-black/20 rounded border border-ae-border/40 my-4 space-y-1">
                             <Sparkles className="w-5 h-5 mx-auto opacity-40 mb-1" />
