@@ -233,9 +233,19 @@ export default function EffectControls() {
                                                         </button>
                                                         <span className="text-ae-muted">{ctrl.label}</span>
                                                     </div>
-                                                    {ctrl.type === 'select' ? (
+                                                    {ctrl.type === 'color' ? (
+                                                        <div className="flex items-center gap-1">
+                                                            <input
+                                                                type="color"
+                                                                value={transform[paramKey] ?? ctrl.default ?? '#000000'}
+                                                                onChange={(e) => updateTransform(paramKey, e.target.value)}
+                                                                className="w-5 h-5 rounded border border-ae-border bg-transparent cursor-pointer p-0"
+                                                            />
+                                                            <span className="font-mono text-[10px] text-ae-accent">{transform[paramKey] ?? ctrl.default ?? '#000000'}</span>
+                                                        </div>
+                                                    ) : ctrl.type === 'select' ? (
                                                         <select
-                                                            className="w-16 bg-black/40 border border-ae-border rounded px-1 text-ae-accent font-mono text-xs outline-none focus:border-ae-accent cursor-pointer"
+                                                            className="w-20 bg-black/40 border border-ae-border rounded px-1 py-0.5 text-ae-accent font-mono text-2xs outline-none focus:border-ae-accent cursor-pointer"
                                                             value={transform[paramKey] ?? ctrl.default ?? 'out'}
                                                             onChange={(e) => updateTransform(paramKey, e.target.value)}
                                                         >
@@ -243,6 +253,13 @@ export default function EffectControls() {
                                                                 <option key={opt} value={opt}>{opt}</option>
                                                             ))}
                                                         </select>
+                                                    ) : ctrl.type === 'checkbox' ? (
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={!!(transform[paramKey] ?? ctrl.default)}
+                                                            onChange={(e) => updateTransform(paramKey, e.target.checked ? 1 : 0)}
+                                                            className="accent-ae-accent w-3.5 h-3.5 cursor-pointer"
+                                                        />
                                                     ) : (
                                                         <ScrubbableInput
                                                             className="w-14 bg-black/40 border border-ae-border rounded px-1 text-ae-accent font-mono text-right outline-none focus:border-ae-accent"

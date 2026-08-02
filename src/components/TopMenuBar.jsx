@@ -1,5 +1,6 @@
 import React, { useState, useRef } from 'react'
 import useStore from '../store/useStore'
+import { generateProjectId } from '../store/storage'
 
 export default function TopMenuBar() {
     const setShowShortcutsModal = useStore(state => state.setShowShortcutsModal)
@@ -28,7 +29,14 @@ export default function TopMenuBar() {
             addToast('Please open a composition to export.', 'warning', 'No Active Composition')
             return
         }
-        setIsExporting(true)
+        const state = useStore.getState()
+        state.addToRenderQueue({
+            compId: activeCompositionId,
+            format: 'mp4',
+            exportAlpha: state.exportAlpha,
+            fps: 30
+        })
+        state.openRenderQueue()
     }
 
     const handleExport = () => {
@@ -110,7 +118,7 @@ export default function TopMenuBar() {
                             </div>
                             <div className="h-px bg-ae-border my-1" />
                             <div className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer" onClick={handleExportVideo}>
-                                Export Video (.webm)
+                                Add to Render Queue
                             </div>
                             <div className="h-px bg-ae-border my-1" />
                             <div className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer"

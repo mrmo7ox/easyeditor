@@ -7,7 +7,6 @@ import TabCustomizerModal from "./components/layout/TabCustomizerModal"
 import CustomAlertDialog from "./components/CustomAlertDialog"
 import StatusBar from "./components/StatusBar"
 import Modals from "./components/Modals"
-import RenderModal from './components/RenderModal'
 import ShortcutsModal from "./components/ShortcutsModal"
 import SolidModal from "./components/SolidModal"
 import GlobalContextMenu from "./components/GlobalContextMenu"
@@ -175,8 +174,16 @@ function App() {
       else if (e.code === shortcuts.prevKeyframe) { e.preventDefault(); jumpToPrevKeyframe() }
       else if (e.code === shortcuts.easyEase) { e.preventDefault(); setKeyframeEasing("bezier") }
       else if (e.code === shortcuts.deleteKeyframes) { e.preventDefault(); deleteSelection() }
-      else if (e.code === shortcuts.workAreaStart || e.code === 'KeyN') { e.preventDefault(); useStore.getState().setWorkAreaStart() }
-      else if (e.code === shortcuts.workAreaEnd || e.code === 'KeyV') { e.preventDefault(); useStore.getState().setWorkAreaEnd() }
+      else if (e.code === 'KeyB') { e.preventDefault(); useStore.getState().setWorkAreaStart() }
+      else if (e.code === 'KeyN') { e.preventDefault(); useStore.getState().setWorkAreaEnd() }
+      else if (e.code === 'KeyV') { e.preventDefault(); useStore.getState().setActiveTool('selection') }
+      else if (e.code === 'KeyH') { e.preventDefault(); useStore.getState().setActiveTool('hand') }
+      else if (e.code === 'KeyG') { e.preventDefault(); useStore.getState().setActiveTool('pen') }
+      else if (e.code === 'KeyQ') {
+        e.preventDefault();
+        const currentTool = useStore.getState().activeTool;
+        useStore.getState().setActiveTool(currentTool === 'rect' ? 'ellipse' : 'rect');
+      }
       else if (e.code === shortcuts.revealPosition) { e.preventDefault(); revealTrackProperty("position") }
       else if (e.code === shortcuts.revealScale) { e.preventDefault(); revealTrackProperty("scale") }
       else if (e.code === shortcuts.revealRotation) { e.preventDefault(); revealTrackProperty("rotation") }
@@ -234,7 +241,6 @@ function App() {
         </div>
         <StatusBar />
         <Modals />
-        <RenderModal />
         <ShortcutsModal />
         <SolidModal />
         <TabCustomizerModal />

@@ -158,12 +158,12 @@ export function getInterpolatedValue(property, currentTime, parentTransform = nu
 }
 
 export function getInterpolatedTransform(trackTransform, currentTime) {
-    if (!trackTransform) return { position: [0,0], scale: [100, 100], rotation: 0, opacity: 100, volume: 100 };
+    if (!trackTransform) return { position: [960, 540], scale: [100, 100], rotation: 0, opacity: 100, volume: 100 };
     let scale = getInterpolatedValue(trackTransform.scale ?? [100, 100], currentTime, trackTransform);
     if (typeof scale === 'number') scale = [scale, scale];
 
     const result = {
-        position: getInterpolatedValue(trackTransform.position ?? [0,0], currentTime, trackTransform),
+        position: getInterpolatedValue(trackTransform.position ?? [960, 540], currentTime, trackTransform),
         scale: scale,
         rotation: getInterpolatedValue(trackTransform.rotation ?? 0, currentTime, trackTransform),
         opacity: getInterpolatedValue(trackTransform.opacity ?? 100, currentTime, trackTransform),

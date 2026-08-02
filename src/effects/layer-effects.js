@@ -1,0 +1,267 @@
+/**
+ * layer-effects.js
+ * 25 Essential Video & Layer Effects for EasyEditor
+ * (Drop Shadow, Chroma Key, Blur, Color Correction, Glow, Glitch, CRT Scanlines, etc.)
+ */
+
+export const LAYER_EFFECTS = [
+  // --- 1. STYLIZE ---
+  {
+    id: "drop-shadow",
+    name: "Drop Shadow",
+    category: "Stylize",
+    controls: [
+      { id: "color", label: "Shadow Color", type: "color", default: "#000000" },
+      { id: "opacity", label: "Opacity (%)", type: "number", min: 0, max: 100, default: 75 },
+      { id: "angle", label: "Angle (°)", type: "number", min: 0, max: 360, default: 135 },
+      { id: "distance", label: "Distance (px)", type: "number", min: 0, max: 200, default: 15 },
+      { id: "blur", label: "Softness / Blur (px)", type: "number", min: 0, max: 100, default: 10 }
+    ]
+  },
+  {
+    id: "outer-glow",
+    name: "Outer Glow",
+    category: "Stylize",
+    controls: [
+      { id: "color", label: "Glow Color", type: "color", default: "#00ffff" },
+      { id: "intensity", label: "Intensity (%)", type: "number", min: 0, max: 100, default: 80 },
+      { id: "radius", label: "Glow Radius (px)", type: "number", min: 0, max: 150, default: 25 },
+      { id: "threshold", label: "Threshold (%)", type: "number", min: 0, max: 100, default: 10 }
+    ]
+  },
+  {
+    id: "stroke-border",
+    name: "Stroke / Border",
+    category: "Stylize",
+    controls: [
+      { id: "color", label: "Border Color", type: "color", default: "#ffffff" },
+      { id: "size", label: "Border Size (px)", type: "number", min: 1, max: 50, default: 5 },
+      { id: "opacity", label: "Opacity (%)", type: "number", min: 0, max: 100, default: 100 }
+    ]
+  },
+  {
+    id: "vignette",
+    name: "Vignette",
+    category: "Stylize",
+    controls: [
+      { id: "amount", label: "Amount (%)", type: "number", min: 0, max: 100, default: 50 },
+      { id: "midpoint", label: "Midpoint (%)", type: "number", min: 0, max: 100, default: 50 },
+      { id: "feather", label: "Feather (px)", type: "number", min: 0, max: 200, default: 80 }
+    ]
+  },
+  {
+    id: "glitch-rgb",
+    name: "Glitch & RGB Shift",
+    category: "Stylize",
+    controls: [
+      { id: "offset", label: "RGB Split (px)", type: "number", min: 0, max: 50, default: 12 },
+      { id: "frequency", label: "Glitch Speed", type: "number", min: 0, max: 20, default: 8 },
+      { id: "sliceNoise", label: "Slice Distortion (%)", type: "number", min: 0, max: 100, default: 30 }
+    ]
+  },
+  {
+    id: "chromatic-aberration",
+    name: "Chromatic Aberration",
+    category: "Stylize",
+    controls: [
+      { id: "redShiftX", label: "Red Shift X (px)", type: "number", min: -50, max: 50, default: 5 },
+      { id: "redShiftY", label: "Red Shift Y (px)", type: "number", min: -50, max: 50, default: 0 },
+      { id: "blueShiftX", label: "Blue Shift X (px)", type: "number", min: -50, max: 50, default: -5 },
+      { id: "blueShiftY", label: "Blue Shift Y (px)", type: "number", min: -50, max: 50, default: 0 }
+    ]
+  },
+  {
+    id: "crt-scanlines",
+    name: "CRT Scanlines & Retro TV",
+    category: "Stylize",
+    controls: [
+      { id: "density", label: "Line Density", type: "number", min: 2, max: 20, default: 6 },
+      { id: "opacity", label: "Line Opacity (%)", type: "number", min: 0, max: 100, default: 40 },
+      { id: "noise", label: "TV Static Noise (%)", type: "number", min: 0, max: 100, default: 15 }
+    ]
+  },
+
+  // --- 2. KEYING & MATTING ---
+  {
+    id: "mask-cutout",
+    name: "Mask Effect (Keyframeable)",
+    category: "Keying & Matting",
+    controls: [
+      { id: "shape", label: "Mask Shape (0:Rect, 1:Ellipse)", type: "number", min: 0, max: 1, default: 0 },
+      { id: "x", label: "Mask Position X (px)", type: "number", min: -2000, max: 2000, default: 0 },
+      { id: "y", label: "Mask Position Y (px)", type: "number", min: -2000, max: 2000, default: 0 },
+      { id: "width", label: "Mask Width (px)", type: "number", min: 0, max: 4000, default: 400 },
+      { id: "height", label: "Mask Height (px)", type: "number", min: 0, max: 4000, default: 300 },
+      { id: "expansion", label: "Mask Expansion (%)", type: "number", min: 0, max: 300, default: 100 },
+      { id: "opacity", label: "Mask Opacity (%)", type: "number", min: 0, max: 100, default: 100 },
+      { id: "invert", label: "Invert Mask (0:No, 1:Yes)", type: "number", min: 0, max: 1, default: 0 }
+    ]
+  },
+  {
+    id: "chroma-key",
+    name: "Chroma Key / Green Screen Remover",
+    category: "Keying & Matting",
+    controls: [
+      { id: "keyColor", label: "Key Color", type: "color", default: "#00ff00" },
+      { id: "tolerance", label: "Similarity / Tolerance", type: "number", min: 0, max: 100, default: 35 },
+      { id: "smoothness", label: "Edge Smoothness", type: "number", min: 0, max: 50, default: 15 },
+      { id: "spill", label: "Spill Suppression (%)", type: "number", min: 0, max: 100, default: 60 }
+    ]
+  },
+
+  // --- 3. BLUR & SHARPEN ---
+  {
+    id: "gaussian-blur",
+    name: "Gaussian Blur",
+    category: "Blur & Sharpen",
+    controls: [
+      { id: "radius", label: "Blur Radius (px)", type: "number", min: 0, max: 100, default: 15 }
+    ]
+  },
+  {
+    id: "directional-blur",
+    name: "Directional Motion Blur",
+    category: "Blur & Sharpen",
+    controls: [
+      { id: "angle", label: "Blur Angle (°)", type: "number", min: 0, max: 360, default: 0 },
+      { id: "length", label: "Blur Length (px)", type: "number", min: 0, max: 100, default: 20 }
+    ]
+  },
+  {
+    id: "box-blur",
+    name: "Box Blur",
+    category: "Blur & Sharpen",
+    controls: [
+      { id: "blurX", label: "Horizontal Blur (px)", type: "number", min: 0, max: 100, default: 10 },
+      { id: "blurY", label: "Vertical Blur (px)", type: "number", min: 0, max: 100, default: 10 }
+    ]
+  },
+  {
+    id: "sharpen",
+    name: "Sharpen",
+    category: "Blur & Sharpen",
+    controls: [
+      { id: "amount", label: "Sharpen Amount (%)", type: "number", min: 0, max: 200, default: 50 }
+    ]
+  },
+
+  // --- 4. COLOR CORRECTION ---
+  {
+    id: "brightness-contrast",
+    name: "Brightness & Contrast",
+    category: "Color Correction",
+    controls: [
+      { id: "brightness", label: "Brightness", type: "number", min: -100, max: 100, default: 0 },
+      { id: "contrast", label: "Contrast", type: "number", min: -100, max: 100, default: 0 }
+    ]
+  },
+  {
+    id: "hue-saturation",
+    name: "Hue / Saturation & Lightness",
+    category: "Color Correction",
+    controls: [
+      { id: "hue", label: "Hue Shift (°)", type: "number", min: -180, max: 180, default: 0 },
+      { id: "saturation", label: "Saturation (%)", type: "number", min: -100, max: 100, default: 0 },
+      { id: "lightness", label: "Lightness (%)", type: "number", min: -100, max: 100, default: 0 }
+    ]
+  },
+  {
+    id: "color-tint",
+    name: "Color Tint / Balance",
+    category: "Color Correction",
+    controls: [
+      { id: "blackTint", label: "Map Black To", type: "color", default: "#000000" },
+      { id: "whiteTint", label: "Map White To", type: "color", default: "#ffffff" },
+      { id: "amount", label: "Tint Amount (%)", type: "number", min: 0, max: 100, default: 100 }
+    ]
+  },
+  {
+    id: "color-overlay",
+    name: "Solid Color Overlay",
+    category: "Color Correction",
+    controls: [
+      { id: "color", label: "Overlay Color", type: "color", default: "#ff0055" },
+      { id: "opacity", label: "Opacity (%)", type: "number", min: 0, max: 100, default: 50 }
+    ]
+  },
+  {
+    id: "gradient-map",
+    name: "Gradient Map Colorize",
+    category: "Color Correction",
+    controls: [
+      { id: "startColor", label: "Shadow Color", type: "color", default: "#0f0c29" },
+      { id: "endColor", label: "Highlight Color", type: "color", default: "#24243e" },
+      { id: "amount", label: "Mix Amount (%)", type: "number", min: 0, max: 100, default: 80 }
+    ]
+  },
+  {
+    id: "sepia",
+    name: "Sepia / Retro Filter",
+    category: "Color Correction",
+    controls: [
+      { id: "amount", label: "Sepia Amount (%)", type: "number", min: 0, max: 100, default: 80 }
+    ]
+  },
+  {
+    id: "invert-colors",
+    name: "Invert Colors",
+    category: "Color Correction",
+    controls: [
+      { id: "amount", label: "Invert Amount (%)", type: "number", min: 0, max: 100, default: 100 }
+    ]
+  },
+  {
+    id: "threshold",
+    name: "Threshold (High Contrast)",
+    category: "Color Correction",
+    controls: [
+      { id: "cutoff", label: "Threshold Level", type: "number", min: 0, max: 255, default: 128 }
+    ]
+  },
+  {
+    id: "posterize",
+    name: "Posterize",
+    category: "Color Correction",
+    controls: [
+      { id: "levels", label: "Color Levels", type: "number", min: 2, max: 32, default: 6 }
+    ]
+  },
+
+  // --- 5. TRANSFORM & DISTORT ---
+  {
+    id: "pixelate",
+    name: "Pixelate / Mosaic",
+    category: "Transform & Distort",
+    controls: [
+      { id: "blockSize", label: "Block Size (px)", type: "number", min: 2, max: 100, default: 12 }
+    ]
+  },
+  {
+    id: "noise-grain",
+    name: "Noise & Film Grain",
+    category: "Transform & Distort",
+    controls: [
+      { id: "amount", label: "Noise Amount (%)", type: "number", min: 0, max: 100, default: 25 },
+      { id: "monochrome", label: "Monochrome Grain", type: "number", min: 0, max: 1, default: 1 }
+    ]
+  },
+  {
+    id: "mirror-flip",
+    name: "Mirror / Flip",
+    category: "Transform & Distort",
+    controls: [
+      { id: "flipH", label: "Flip Horizontal", type: "number", min: 0, max: 1, default: 1 },
+      { id: "flipV", label: "Flip Vertical", type: "number", min: 0, max: 1, default: 0 }
+    ]
+  },
+  {
+    id: "emboss",
+    name: "Emboss Filter",
+    category: "Transform & Distort",
+    controls: [
+      { id: "depth", label: "Relief Depth", type: "number", min: 1, max: 10, default: 3 }
+    ]
+  }
+];
+
+export default LAYER_EFFECTS;

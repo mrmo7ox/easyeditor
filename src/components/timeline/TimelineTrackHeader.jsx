@@ -553,6 +553,50 @@ export default function TimelineTrackHeader({
                                             ))}
                                         </>
                                     )}
+
+                                    {/* Masks Properties Sub-Group */}
+                                    {track.masks && track.masks.length > 0 && (
+                                        <>
+                                            <div
+                                                onClick={() => toggleTrackGroup(track.id, 'Masks', true)}
+                                                className="pl-6 pr-2 h-5 bg-black/40 border-b border-white/5 text-[10px] font-semibold flex items-center gap-1 cursor-pointer hover:bg-white/5 select-none transition-colors"
+                                            >
+                                                {isGroupOpen(track.id, 'Masks', true) ? (
+                                                    <ChevronDown className="w-3 h-3 text-amber-400" />
+                                                ) : (
+                                                    <ChevronRight className="w-3 h-3 text-ae-muted" />
+                                                )}
+                                                <span className="uppercase tracking-wider text-amber-400 font-mono text-[9px]">Masks</span>
+                                            </div>
+
+                                            {isGroupOpen(track.id, 'Masks', true) && track.masks.map((mask, mIdx) => (
+                                                <React.Fragment key={mask.id || mIdx}>
+                                                    <div
+                                                        onClick={() => toggleTrackGroup(track.id, `Mask-${mask.id || mIdx}`, true)}
+                                                        className="pl-8 pr-2 h-5 bg-black/30 border-b border-white/5 text-[10px] font-semibold flex items-center gap-1 cursor-pointer hover:bg-white/5 select-none transition-colors"
+                                                    >
+                                                        {isGroupOpen(track.id, `Mask-${mask.id || mIdx}`, true) ? (
+                                                            <ChevronDown className="w-3 h-3 text-amber-300" />
+                                                        ) : (
+                                                            <ChevronRight className="w-3 h-3 text-ae-muted" />
+                                                        )}
+                                                        <div className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0 ml-0.5" style={{ backgroundColor: mask.color || '#ffab40' }} />
+                                                        <span className="uppercase tracking-wider text-amber-300 font-mono text-[9px] truncate">Mask {mIdx + 1} ({mask.type})</span>
+                                                    </div>
+
+                                                    {isGroupOpen(track.id, `Mask-${mask.id || mIdx}`, true) && (
+                                                        <>
+                                                            {renderInlineProperty(track.id, track.transform, 'Position X', `mask_${mask.id}_x`, false, null, 'px')}
+                                                            {renderInlineProperty(track.id, track.transform, 'Position Y', `mask_${mask.id}_y`, false, null, 'px')}
+                                                            {renderInlineProperty(track.id, track.transform, 'Width', `mask_${mask.id}_width`, false, null, 'px')}
+                                                            {renderInlineProperty(track.id, track.transform, 'Height', `mask_${mask.id}_height`, false, null, 'px')}
+                                                            {renderInlineProperty(track.id, track.transform, 'Expansion', `mask_${mask.id}_expansion`, false, null, '%')}
+                                                        </>
+                                                    )}
+                                                </React.Fragment>
+                                            ))}
+                                        </>
+                                    )}
                                 </div>
                             );
                         })()}

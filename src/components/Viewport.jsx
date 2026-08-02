@@ -6,6 +6,14 @@ import RenderEngine from '../engine/RenderEngine'
 
 const HANDLE_SIZE = 8
 
+const MASK_COLORS = [
+    '#ff5252', '#ff4081', '#e040fb', '#7c4dff',
+    '#536def', '#448aff', '#40c4ff', '#1de9b6',
+    '#64dd17', '#ffd600', '#ffab40', '#ff6e40'
+];
+
+const getRandomMaskColor = () => MASK_COLORS[Math.floor(Math.random() * MASK_COLORS.length)];
+
 export default function Viewport() {
   const activeCompositionId = useStore(state => state.activeCompositionId)
   const activeComp = useStore(state => state.assets.find(a => a.id === activeCompositionId))
@@ -90,35 +98,46 @@ export default function Viewport() {
       if (e.key === 'Enter' || e.key === 'Escape') {
          const prev = drawingPreviewRef.current;
          if (prev && prev.type === 'path' && prev.points && prev.points.length > 1) {
-              setDrawingPreview(null);
-              const shape = { id: 'shape_' + Date.now() + Math.random().toString(36).slice(2, 5), type: 'path', points: prev.points, closed: e.key === 'Enter' };
               const store = useStore.getState();
               const trackId = store.selectedTrack;
               const activeCompState = store.assets.find(a => a.id === store.activeCompositionId);
               const track = activeCompState?.tracks?.find(t => t.id === trackId);
               
-              if (track) {
-                  if (track.type === 'shape') {
-                      store.updateActiveComposition(c => ({
-                          ...c,
-                          tracks: c.tracks.map(t => {
-                              if (t.id === track.id) {
-                                  const currentTime = useStore.getState().currentTime;
-                                  const clip = t.clips?.find(cl => currentTime >= cl.start && currentTime <= cl.start + cl.duration) || t.clips[0];
-                                  if (clip) {
-                                      const newClip = { ...clip, paths: [...(clip.paths || []), shape] };
-                                      return { ...t, clips: t.clips.map(cl => cl.id === clip.id ? newClip : cl) };
-                                  }
+              const toolMode = store.toolMode || 'auto';
+              const isMask = track && (toolMode === 'mask' || (toolMode === 'auto' && track) || (toolMode !== 'shape' && track));
+              const shape = { id: (isMask ? 'mask_' : 'shape_') + Date.now() + Math.random().toString(36).slice(2, 5), color: isMask ? getRandomMaskColor() : undefined, type: 'path', points: prev.points, closed: e.key === 'Enter' };
+              
+              if (isMask && track) {
+                  store.updateActiveComposition(c => ({
+                      ...c,
+                      tracks: c.tracks.map(t => {
+                          if (t.id === trackId) {
+                              const transform = { ...(t.transform || {}) };
+                              transform[`mask_${shape.id}_x`] = { value: 0, keyframes: [] };
+                              transform[`mask_${shape.id}_y`] = { value: 0, keyframes: [] };
+                              transform[`mask_${shape.id}_width`] = { value: 200, keyframes: [] };
+                              transform[`mask_${shape.id}_height`] = { value: 200, keyframes: [] };
+                              transform[`mask_${shape.id}_expansion`] = { value: 100, keyframes: [] };
+                              return { ...t, transform, masks: [...(t.masks || []), shape] };
+                          }
+                          return t;
+                      })
+                  }));
+              } else if (track && track.type === 'shape' && toolMode === 'shape') {
+                  const currentTime = store.currentTime;
+                  store.updateActiveComposition(c => ({
+                      ...c,
+                      tracks: c.tracks.map(t => {
+                          if (t.id === track.id) {
+                              const clip = t.clips?.find(cl => currentTime >= cl.start && currentTime <= cl.start + cl.duration) || t.clips[0];
+                              if (clip) {
+                                  const newClip = { ...clip, paths: [...(clip.paths || []), shape] };
+                                  return { ...t, clips: t.clips.map(cl => cl.id === clip.id ? newClip : cl) };
                               }
-                              return t;
-                          })
-                      }));
-                  } else {
-                      store.updateActiveComposition(c => ({
-                          ...c,
-                          tracks: c.tracks.map(t => t.id === trackId ? { ...t, masks: [...(t.masks || []), shape] } : t)
-                      }));
-                  }
+                          }
+                          return t;
+                      })
+                  }));
               } else {
                   store.addSpecialLayer('shape', { paths: [shape], fill: store.accentColor || '#ffab40', stroke: null });
               }
@@ -771,8 +790,12 @@ export default function Viewport() {
                   const trackId = store.selectedTrack;
                   const track = activeComp?.tracks?.find(t => t.id === trackId);
                   
-                  const startLocal = unprojectCoordinates(prev.startX, prev.startY, trackId);
-                  const currentLocal = unprojectCoordinates(mCx, mCy, trackId);
+                  const toolMode = store.toolMode || 'auto';
+                  const isMask = track && (toolMode === 'mask' || (toolMode === 'auto' && track) || (toolMode !== 'shape' && track));
+                  const targetTrackId = isMask ? trackId : (track && track.type === 'shape' ? trackId : null);
+                  
+                  const startLocal = unprojectCoordinates(prev.startX, prev.startY, targetTrackId);
+                  const currentLocal = unprojectCoordinates(mCx, mCy, targetTrackId);
                   
                   let width = 0;
                   let height = 0;
@@ -803,7 +826,8 @@ export default function Viewport() {
                   
                   if (width > 5 && height > 5) {
                       const shape = {
-                          id: 'shape_' + Date.now() + Math.random().toString(36).slice(2, 5),
+                          id: (isMask ? 'mask_' : 'shape_') + Date.now() + Math.random().toString(36).slice(2, 5),
+                          color: isMask ? getRandomMaskColor() : undefined,
                           type: prev.type, x, y,
                           width: prev.type === 'rect' ? width : undefined,
                           height: prev.type === 'rect' ? height : undefined,
@@ -812,27 +836,36 @@ export default function Viewport() {
                           roundness: 0
                       };
                       
-                      if (track) {
-                          if (track.type === 'shape') {
-                              store.updateActiveComposition(c => ({
-                                  ...c,
-                                  tracks: c.tracks.map(t => {
-                                      if (t.id === track.id) {
-                                          const clip = t.clips?.find(cl => currentTime >= cl.start && currentTime <= cl.start + cl.duration) || t.clips[0];
-                                          if (clip) {
-                                              const newClip = { ...clip, paths: [...(clip.paths || []), shape] };
-                                              return { ...t, clips: t.clips.map(cl => cl.id === clip.id ? newClip : cl) };
-                                          }
+                      if (isMask && track) {
+                          store.updateActiveComposition(c => ({
+                              ...c,
+                              tracks: c.tracks.map(t => {
+                                  if (t.id === track.id) {
+                                      const transform = { ...(t.transform || {}) };
+                                      transform[`mask_${shape.id}_x`] = { value: shape.x || 0, keyframes: [] };
+                                      transform[`mask_${shape.id}_y`] = { value: shape.y || 0, keyframes: [] };
+                                      transform[`mask_${shape.id}_width`] = { value: shape.width || (shape.rx ? shape.rx * 2 : 200), keyframes: [] };
+                                      transform[`mask_${shape.id}_height`] = { value: shape.height || (shape.ry ? shape.ry * 2 : 200), keyframes: [] };
+                                      transform[`mask_${shape.id}_expansion`] = { value: 100, keyframes: [] };
+                                      return { ...t, transform, masks: [...(t.masks || []), shape] };
+                                  }
+                                  return t;
+                              })
+                          }));
+                      } else if (track && track.type === 'shape' && toolMode === 'shape') {
+                          store.updateActiveComposition(c => ({
+                              ...c,
+                              tracks: c.tracks.map(t => {
+                                  if (t.id === track.id) {
+                                      const clip = t.clips?.find(cl => currentTime >= cl.start && currentTime <= cl.start + cl.duration) || t.clips[0];
+                                      if (clip) {
+                                          const newClip = { ...clip, paths: [...(clip.paths || []), shape] };
+                                          return { ...t, clips: t.clips.map(cl => cl.id === clip.id ? newClip : cl) };
                                       }
-                                      return t;
-                                  })
-                              }));
-                          } else {
-                              store.updateActiveComposition(c => ({
-                                  ...c,
-                                  tracks: c.tracks.map(t => t.id === track.id ? { ...t, masks: [...(t.masks || []), shape] } : t)
-                              }));
-                          }
+                                  }
+                                  return t;
+                              })
+                          }));
                       } else {
                           store.addSpecialLayer('shape', { paths: [shape], fill: store.accentColor || '#ffab40', stroke: null });
                       }
@@ -855,7 +888,12 @@ export default function Viewport() {
           
           const store = useStore.getState();
           const trackId = store.selectedTrack;
-          const localCoords = unprojectCoordinates(cx, cy, trackId);
+          const track = activeComp?.tracks?.find(t => t.id === trackId);
+
+          const toolMode = store.toolMode || 'auto';
+          const isMask = track && (toolMode === 'mask' || (toolMode === 'auto' && track) || (toolMode !== 'shape' && track));
+          const targetTrackId = isMask ? trackId : (track && track.type === 'shape' ? trackId : null);
+          const localCoords = unprojectCoordinates(cx, cy, targetTrackId);
 
           const prev = drawingPreviewRef.current;
           if (prev && prev.type === 'path') {
@@ -863,30 +901,38 @@ export default function Viewport() {
               if (prev.points.length > 2 && dist < 10 / viewZoom) {
                   // Close and commit path
                   setDrawingPreview(null);
-                  const shape = { id: 'shape_' + Date.now() + Math.random().toString(36).slice(2, 5), type: 'path', points: prev.points, closed: true };
-                  const track = activeComp?.tracks?.find(t => t.id === trackId);
+                  const shape = { id: (isMask ? 'mask_' : 'shape_') + Date.now() + Math.random().toString(36).slice(2, 5), color: isMask ? getRandomMaskColor() : undefined, type: 'path', points: prev.points, closed: true };
                   
-                  if (track) {
-                      if (track.type === 'shape') {
-                          store.updateActiveComposition(c => ({
-                              ...c,
-                              tracks: c.tracks.map(t => {
-                                  if (t.id === track.id) {
-                                      const clip = t.clips?.find(cl => currentTime >= cl.start && currentTime <= cl.start + cl.duration) || t.clips[0];
-                                      if (clip) {
-                                          const newClip = { ...clip, paths: [...(clip.paths || []), shape] };
-                                          return { ...t, clips: t.clips.map(cl => cl.id === clip.id ? newClip : cl) };
-                                      }
+                  if (isMask && track) {
+                      store.updateActiveComposition(c => ({
+                          ...c,
+                          tracks: c.tracks.map(t => {
+                              if (t.id === trackId) {
+                                  const transform = { ...(t.transform || {}) };
+                                  transform[`mask_${shape.id}_x`] = { value: 0, keyframes: [] };
+                                  transform[`mask_${shape.id}_y`] = { value: 0, keyframes: [] };
+                                  transform[`mask_${shape.id}_width`] = { value: 200, keyframes: [] };
+                                  transform[`mask_${shape.id}_height`] = { value: 200, keyframes: [] };
+                                  transform[`mask_${shape.id}_expansion`] = { value: 100, keyframes: [] };
+                                  return { ...t, transform, masks: [...(t.masks || []), shape] };
+                              }
+                              return t;
+                          })
+                      }));
+                  } else if (track && track.type === 'shape' && toolMode === 'shape') {
+                      store.updateActiveComposition(c => ({
+                          ...c,
+                          tracks: c.tracks.map(t => {
+                              if (t.id === track.id) {
+                                  const clip = t.clips?.find(cl => currentTime >= cl.start && currentTime <= cl.start + cl.duration) || t.clips[0];
+                                  if (clip) {
+                                      const newClip = { ...clip, paths: [...(clip.paths || []), shape] };
+                                      return { ...t, clips: t.clips.map(cl => cl.id === clip.id ? newClip : cl) };
                                   }
-                                  return t;
-                              })
-                          }));
-                      } else {
-                          store.updateActiveComposition(c => ({
-                              ...c,
-                              tracks: c.tracks.map(t => t.id === trackId ? { ...t, masks: [...(t.masks || []), shape] } : t)
-                          }));
-                      }
+                              }
+                              return t;
+                          })
+                      }));
                   } else {
                       store.addSpecialLayer('shape', { paths: [shape], fill: store.accentColor || '#ffab40', stroke: null });
                   }
@@ -969,7 +1015,7 @@ export default function Viewport() {
 
         <button
           onClick={() => setShowAlpha(!showAlpha)}
-          className={`text-[10px] px-2.5 py-0.5 border rounded transition-colors font-bold ${showAlpha ? 'border-ae-accent text-white bg-ae-accent font-bold shadow-md' : 'border-ae-border text-ae-muted hover:text-white hover:bg-ae-hover'}`}
+          className={`text-[10px] px-2.5 py-0.5 border rounded transition-all font-bold ${showAlpha ? 'border-emerald-400 text-white bg-emerald-500 shadow-md shadow-emerald-500/20 font-bold' : 'border-ae-border text-ae-muted hover:text-white hover:bg-ae-hover'}`}
           title="Toggle Transparency Grid (+ Alpha Background)"
         >Alpha</button>
 
@@ -1028,7 +1074,12 @@ export default function Viewport() {
           >
             <div
               className={`absolute inset-0 transition-opacity duration-150 pointer-events-none ${showAlpha ? 'opacity-100' : 'opacity-0'}`}
-              style={{ backgroundImage: 'linear-gradient(45deg,#383838 25%,transparent 25%),linear-gradient(-45deg,#383838 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#383838 75%),linear-gradient(-45deg,transparent 75%,#383838 75%)', backgroundSize: '20px 20px', backgroundPosition: '0 0,0 10px,10px -10px,-10px 0', backgroundColor: '#1e1e1e' }}
+              style={{
+                backgroundImage: 'linear-gradient(45deg, #e0e0e0 25%, transparent 25%), linear-gradient(-45deg, #e0e0e0 25%, transparent 25%), linear-gradient(45deg, transparent 75%, #e0e0e0 75%), linear-gradient(-45deg, transparent 75%, #e0e0e0 75%)',
+                backgroundSize: '20px 20px',
+                backgroundPosition: '0 0, 0 10px, 10px -10px, -10px 0',
+                backgroundColor: '#ffffff'
+              }}
             />
 
             <canvas
@@ -1204,6 +1255,7 @@ export default function Viewport() {
                         const renderShapes = (shapes, isMask) => {
                             if (!shapes) return;
                             shapes.forEach((shape, shapeIdx) => {
+                                const mColor = shape.color || (isMask ? '#ffab40' : pColor);
                                 if (shape.type === 'path' && shape.points) {
                                     shape.points.forEach((pt, ptIdx) => {
                                         elementsToRender.push(
@@ -1214,11 +1266,11 @@ export default function Viewport() {
                                                         <line 
                                                             x1={pt.x} y1={pt.y} 
                                                             x2={pt.x + pt.handleIn.x} y2={pt.y + pt.handleIn.y} 
-                                                            stroke="#ffab40" strokeWidth={1/viewZoom} 
+                                                            stroke={mColor} strokeWidth={1/viewZoom} 
                                                         />
                                                         <circle 
                                                             cx={pt.x + pt.handleIn.x} cy={pt.y + pt.handleIn.y} r={3/viewZoom} 
-                                                            fill="#ffab40" stroke="#ffffff" strokeWidth={1/viewZoom}
+                                                            fill={mColor} stroke="#ffffff" strokeWidth={1/viewZoom}
                                                             className="cursor-pointer"
                                                             style={{ pointerEvents: 'all' }}
                                                             onMouseDown={(e) => handleVertexDrag(e, isMask, shapeIdx, ptIdx, 'handleIn')}
@@ -1232,11 +1284,11 @@ export default function Viewport() {
                                                         <line 
                                                             x1={pt.x} y1={pt.y} 
                                                             x2={pt.x + pt.handleOut.x} y2={pt.y + pt.handleOut.y} 
-                                                            stroke="#ffab40" strokeWidth={1/viewZoom} 
+                                                            stroke={mColor} strokeWidth={1/viewZoom} 
                                                         />
                                                         <circle 
                                                             cx={pt.x + pt.handleOut.x} cy={pt.y + pt.handleOut.y} r={3/viewZoom} 
-                                                            fill="#ffab40" stroke="#ffffff" strokeWidth={1/viewZoom}
+                                                            fill={mColor} stroke="#ffffff" strokeWidth={1/viewZoom}
                                                             className="cursor-pointer"
                                                             style={{ pointerEvents: 'all' }}
                                                             onMouseDown={(e) => handleVertexDrag(e, isMask, shapeIdx, ptIdx, 'handleOut')}
@@ -1247,7 +1299,7 @@ export default function Viewport() {
                                                 {/* Main Vertex Square */}
                                                 <rect 
                                                     x={pt.x - 3/viewZoom} y={pt.y - 3/viewZoom} width={6/viewZoom} height={6/viewZoom} 
-                                                    fill="white" stroke={pColor} strokeWidth={1/viewZoom}
+                                                    fill="white" stroke={mColor} strokeWidth={1/viewZoom}
                                                     className="cursor-move"
                                                     style={{ pointerEvents: 'all' }}
                                                     onMouseDown={(e) => handleVertexDrag(e, isMask, shapeIdx, ptIdx)}
@@ -1270,7 +1322,7 @@ export default function Viewport() {
                                             <rect
                                                 key={`shape-${isMask ? 'mask' : 'shape'}-${shapeIdx}-corner-${cIdx}`}
                                                 x={cx - 3/viewZoom} y={cy - 3/viewZoom} width={6/viewZoom} height={6/viewZoom}
-                                                fill="white" stroke={pColor} strokeWidth={1/viewZoom}
+                                                fill="white" stroke={mColor} strokeWidth={1/viewZoom}
                                                 className="cursor-nwse-resize"
                                                 style={{ pointerEvents: 'all' }}
                                                 onMouseDown={(e) => handleVertexDrag(e, isMask, shapeIdx, -1, 'rect-handle')}
@@ -1285,7 +1337,7 @@ export default function Viewport() {
                                         <g key={`shape-${isMask ? 'mask' : 'shape'}-${shapeIdx}-roundness`}>
                                             <circle 
                                                 cx={rx} cy={ry} r={4/viewZoom} 
-                                                fill="white" stroke={pColor} strokeWidth={1/viewZoom}
+                                                fill="white" stroke={mColor} strokeWidth={1/viewZoom}
                                                 className="cursor-nwse-resize"
                                                 style={{ pointerEvents: 'all' }}
                                                 onMouseDown={(e) => handleVertexDrag(e, isMask, shapeIdx, -1, 'roundness')}
@@ -1307,7 +1359,7 @@ export default function Viewport() {
                                             <rect
                                                 key={`shape-${isMask ? 'mask' : 'shape'}-${shapeIdx}-ellipse-${eIdx}`}
                                                 x={cx - 3/viewZoom} y={cy - 3/viewZoom} width={6/viewZoom} height={6/viewZoom}
-                                                fill="white" stroke={pColor} strokeWidth={1/viewZoom}
+                                                fill="white" stroke={mColor} strokeWidth={1/viewZoom}
                                                 className="cursor-nwse-resize"
                                                 style={{ pointerEvents: 'all' }}
                                                 onMouseDown={(e) => handleVertexDrag(e, isMask, shapeIdx, -1, 'ellipse-handle')}

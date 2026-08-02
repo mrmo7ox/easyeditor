@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { saveProjectToLocal } from './storage';
+import { saveProjectToLocal, generateProjectId } from './storage';
 import { createAdjustmentLayer } from '../layers/AdjustmentLayer';
 import { createNullLayer } from '../layers/NullLayer';
 import { createCameraLayer } from '../layers/CameraLayer';
@@ -31,6 +31,7 @@ export const TAB_DEFINITIONS = {
     viewport: { id: 'viewport', label: 'Composition', iconName: 'Monitor' },
     effectsBrowser: { id: 'effectsBrowser', label: 'Effects & Presets', iconName: 'Sparkles' },
     timeline: { id: 'timeline', label: 'Timeline', iconName: 'Film' },
+    renderQueue: { id: 'renderQueue', label: 'Render Queue', iconName: 'Layers' },
 };
 
 export const DEFAULT_WORKSPACE_LAYOUT = {
@@ -105,10 +106,50 @@ const useStore = create((set, get) => ({
     expandedGraphProps: [],
     activeTool: 'selection',
     setActiveTool: (tool) => set({ activeTool: tool }),
+    toolMode: 'auto', // 'auto', 'mask', 'shape'
+    setToolMode: (mode) => set({ toolMode: mode }),
     showAlpha: false,
     setShowAlpha: (val) => set(state => ({ showAlpha: typeof val === 'function' ? val(state.showAlpha) : val })),
     exportAlpha: true,
     setExportAlpha: (exportAlpha) => set({ exportAlpha }),
+
+    // --- RENDER QUEUE ---
+    renderQueue: [],
+    addToRenderQueue: (item) => set((state) => {
+        const newItem = {
+            id: 'rq_' + Date.now() + Math.random().toString(36).slice(2, 5),
+            status: 'queued', // 'queued', 'rendering', 'done', 'failed'
+            progress: 0,
+            ...item
+        };
+        return { renderQueue: [...state.renderQueue, newItem] };
+    }),
+    removeFromRenderQueue: (id) => set((state) => ({
+        renderQueue: state.renderQueue.filter(i => i.id !== id)
+    })),
+    updateRenderQueueItem: (id, updates) => set((state) => ({
+        renderQueue: state.renderQueue.map(i => i.id === id ? { ...i, ...updates } : i)
+    })),
+    clearRenderQueue: () => set({ renderQueue: [] }),
+    openRenderQueue: () => {
+        const state = get();
+        // Check if renderQueue is in any slot
+        let foundSlot = null;
+        for (const [slotKey, slotData] of Object.entries(state.workspaceLayout.slots)) {
+            if (slotData.tabs.includes('renderQueue')) {
+                foundSlot = slotKey;
+                break;
+            }
+        }
+        
+        if (foundSlot) {
+            state.setActiveTabInSlot(foundSlot, 'renderQueue');
+        } else {
+            // Force it into bottomSlot
+            state.moveTabToSlot('renderQueue', 'bottomSlot');
+            state.setActiveTabInSlot('bottomSlot', 'renderQueue');
+        }
+    },
 
     collapsedGroups: {},
     toggleTrackGroup: (trackId, groupName, defaultOpen = false) => set((state) => {

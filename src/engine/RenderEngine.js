@@ -1,6 +1,338 @@
 import { getInterpolatedTransform } from '../utils/interpolation';
 import { getAllEffects } from '../text-effects';
 
+function applyPreLayerEffects(ctx, track, transform) {
+  if (!track.effects || track.effects.length === 0) return;
+
+  let filters = [];
+
+  track.effects.forEach((effect) => {
+    const getVal = (id, def) => transform[`effect_${effect.instanceId}_${id}`] ?? def;
+
+    switch (effect.id) {
+      case 'gaussian-blur': {
+        const radius = getVal('radius', 15);
+        if (radius > 0) filters.push(`blur(${radius}px)`);
+        break;
+      }
+      case 'brightness-contrast': {
+        const b = getVal('brightness', 0);
+        const c = getVal('contrast', 0);
+        if (b !== 0) filters.push(`brightness(${100 + b}%)`);
+        if (c !== 0) filters.push(`contrast(${100 + c}%)`);
+        break;
+      }
+      case 'hue-saturation': {
+        const h = getVal('hue', 0);
+        const s = getVal('saturation', 0);
+        const l = getVal('lightness', 0);
+        if (h !== 0) filters.push(`hue-rotate(${h}deg)`);
+        if (s !== 0) filters.push(`saturate(${100 + s}%)`);
+        if (l !== 0) filters.push(`brightness(${100 + l}%)`);
+        break;
+      }
+      case 'invert-colors': {
+        const amt = getVal('amount', 100);
+        if (amt > 0) filters.push(`invert(${amt}%)`);
+        break;
+      }
+      case 'sepia': {
+        const amt = getVal('amount', 80);
+        if (amt > 0) filters.push(`sepia(${amt}%)`);
+        break;
+      }
+      case 'drop-shadow': {
+        const color = getVal('color', '#000000');
+        const opacity = getVal('opacity', 75) / 100;
+        const angle = (getVal('angle', 135) * Math.PI) / 180;
+        const dist = getVal('distance', 15);
+        const blur = getVal('blur', 10);
+
+        const r = parseInt(color.slice(1, 3), 16) || 0;
+        const g = parseInt(color.slice(3, 5), 16) || 0;
+        const b = parseInt(color.slice(5, 7), 16) || 0;
+
+        ctx.shadowColor = `rgba(${r}, ${g}, ${b}, ${opacity})`;
+        ctx.shadowBlur = blur;
+        ctx.shadowOffsetX = Math.cos(angle) * dist;
+        ctx.shadowOffsetY = Math.sin(angle) * dist;
+        break;
+      }
+      case 'outer-glow': {
+        const color = getVal('color', '#00ffff');
+        const intensity = getVal('intensity', 80) / 100;
+        const radius = getVal('radius', 25);
+        const r = parseInt(color.slice(1, 3), 16) || 0;
+        const g = parseInt(color.slice(3, 5), 16) || 0;
+        const b = parseInt(color.slice(5, 7), 16) || 0;
+
+        ctx.shadowColor = `rgba(${r}, ${g}, ${b}, ${intensity})`;
+        ctx.shadowBlur = radius;
+        ctx.shadowOffsetX = 0;
+        ctx.shadowOffsetY = 0;
+        break;
+      }
+      case 'box-blur': {
+        const bx = getVal('blurX', 10);
+        const by = getVal('blurY', 10);
+        const avg = (bx + by) / 2;
+        if (avg > 0) filters.push(`blur(${avg}px)`);
+        break;
+      }
+      case 'mask-cutout': {
+        const shapeType = getVal('shape', 0);
+        const mx = getVal('x', 0);
+        const my = getVal('y', 0);
+        const exp = getVal('expansion', 100) / 100;
+        const mw = getVal('width', 400) * exp;
+        const mh = getVal('height', 300) * exp;
+        const opacity = getVal('opacity', 100) / 100;
+        const invert = getVal('invert', 0);
+
+        ctx.globalAlpha *= opacity;
+        ctx.beginPath();
+        if (invert > 0) {
+            ctx.rect(-10000, -10000, 20000, 20000);
+        }
+        if (shapeType === 1) {
+            ctx.ellipse(mx, my, Math.max(0.1, mw / 2), Math.max(0.1, mh / 2), 0, 0, Math.PI * 2);
+        } else {
+            ctx.rect(mx - mw / 2, my - mh / 2, mw, mh);
+        }
+        if (invert > 0) {
+            ctx.clip('evenodd');
+        } else {
+            ctx.clip();
+        }
+        break;
+      }
+    }
+  });
+
+  if (filters.length > 0) {
+    ctx.filter = filters.join(' ');
+  }
+}
+
+function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
+  if (!track.effects || track.effects.length === 0) return;
+
+  track.effects.forEach((effect) => {
+    const getVal = (id, def) => transform[`effect_${effect.instanceId}_${id}`] ?? def;
+
+    switch (effect.id) {
+      case 'chroma-key': {
+        const keyColor = getVal('keyColor', '#00ff00');
+        const tol = getVal('tolerance', 35);
+        const smooth = getVal('smoothness', 15);
+        const spill = getVal('spill', 60);
+
+        const kr = parseInt(keyColor.slice(1, 3), 16) || 0;
+        const kg = parseInt(keyColor.slice(3, 5), 16) || 0;
+        const kb = parseInt(keyColor.slice(5, 7), 16) || 0;
+
+        const rw = Math.max(1, Math.min(2048, Math.round(w)));
+        const rh = Math.max(1, Math.min(2048, Math.round(h)));
+
+        try {
+          const imgData = ctx.getImageData(-rw / 2, -rh / 2, rw, rh);
+          const data = imgData.data;
+
+          for (let i = 0; i < data.length; i += 4) {
+            const r = data[i];
+            const g = data[i + 1];
+            const b = data[i + 2];
+
+            const diff = Math.sqrt((r - kr) ** 2 + (g - kg) ** 2 + (b - kb) ** 2) / 4.41;
+
+            if (diff < tol) {
+              data[i + 3] = 0;
+            } else if (diff < tol + smooth) {
+              const alphaRatio = (diff - tol) / smooth;
+              data[i + 3] = Math.round(data[i + 3] * alphaRatio);
+            }
+
+            if (spill > 0 && g > r && g > b) {
+              const maxVal = Math.max(r, b);
+              const excess = g - maxVal;
+              data[i + 1] = Math.round(g - excess * (spill / 100));
+            }
+          }
+          ctx.putImageData(imgData, -rw / 2, -rh / 2);
+        } catch (e) {}
+        break;
+      }
+      case 'vignette': {
+        const amt = getVal('amount', 50) / 100;
+        const midpoint = getVal('midpoint', 50) / 100;
+        const feather = getVal('feather', 80);
+
+        const radius = Math.max(w, h) / 2;
+        const grad = ctx.createRadialGradient(0, 0, radius * midpoint, 0, 0, radius + feather);
+        grad.addColorStop(0, 'rgba(0,0,0,0)');
+        grad.addColorStop(1, `rgba(0,0,0,${amt})`);
+
+        ctx.fillStyle = grad;
+        ctx.fillRect(-w / 2, -h / 2, w, h);
+        break;
+      }
+      case 'pixelate': {
+        const blockSize = Math.max(2, getVal('blockSize', 12));
+        const rw = Math.max(1, Math.round(w));
+        const rh = Math.max(1, Math.round(h));
+        try {
+          const imgData = ctx.getImageData(-rw / 2, -rh / 2, rw, rh);
+          const data = imgData.data;
+
+          for (let y = 0; y < rh; y += blockSize) {
+            for (let x = 0; x < rw; x += blockSize) {
+              const pixelIdx = (y * rw + x) * 4;
+              const pr = data[pixelIdx];
+              const pg = data[pixelIdx + 1];
+              const pb = data[pixelIdx + 2];
+              const pa = data[pixelIdx + 3];
+
+              for (let by = 0; by < blockSize && (y + by) < rh; by++) {
+                for (let bx = 0; bx < blockSize && (x + bx) < rw; bx++) {
+                  const idx = ((y + by) * rw + (x + bx)) * 4;
+                  data[idx] = pr;
+                  data[idx + 1] = pg;
+                  data[idx + 2] = pb;
+                  data[idx + 3] = pa;
+                }
+              }
+            }
+          }
+          ctx.putImageData(imgData, -rw / 2, -rh / 2);
+        } catch (e) {}
+        break;
+      }
+      case 'stroke-border': {
+        const color = getVal('color', '#ffffff');
+        const size = getVal('size', 5);
+        const opacity = getVal('opacity', 100) / 100;
+
+        ctx.save();
+        ctx.globalAlpha *= opacity;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = size;
+        ctx.strokeRect(-w / 2, -h / 2, w, h);
+        ctx.restore();
+        break;
+      }
+      case 'color-overlay': {
+        const color = getVal('color', '#ff0055');
+        const opacity = getVal('opacity', 50) / 100;
+
+        ctx.save();
+        ctx.globalCompositeOperation = 'source-atop';
+        ctx.fillStyle = color;
+        ctx.globalAlpha *= opacity;
+        ctx.fillRect(-w / 2, -h / 2, w, h);
+        ctx.restore();
+        break;
+      }
+      case 'threshold': {
+        const cutoff = getVal('cutoff', 128);
+        const rw = Math.max(1, Math.round(w));
+        const rh = Math.max(1, Math.round(h));
+        try {
+          const imgData = ctx.getImageData(-rw / 2, -rh / 2, rw, rh);
+          const data = imgData.data;
+          for (let i = 0; i < data.length; i += 4) {
+            const gray = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+            const v = gray >= cutoff ? 255 : 0;
+            data[i] = v; data[i + 1] = v; data[i + 2] = v;
+          }
+          ctx.putImageData(imgData, -rw / 2, -rh / 2);
+        } catch (e) {}
+        break;
+      }
+      case 'posterize': {
+        const levels = Math.max(2, getVal('levels', 6));
+        const step = 255 / (levels - 1);
+        const rw = Math.max(1, Math.round(w));
+        const rh = Math.max(1, Math.round(h));
+        try {
+          const imgData = ctx.getImageData(-rw / 2, -rh / 2, rw, rh);
+          const data = imgData.data;
+          for (let i = 0; i < data.length; i += 4) {
+            data[i] = Math.round(Math.round(data[i] / step) * step);
+            data[i + 1] = Math.round(Math.round(data[i + 1] / step) * step);
+            data[i + 2] = Math.round(Math.round(data[i + 2] / step) * step);
+          }
+          ctx.putImageData(imgData, -rw / 2, -rh / 2);
+        } catch (e) {}
+        break;
+      }
+      case 'noise-grain': {
+        const amt = getVal('amount', 25) / 100;
+        const mono = getVal('monochrome', 1);
+        const rw = Math.max(1, Math.round(w));
+        const rh = Math.max(1, Math.round(h));
+        try {
+          const imgData = ctx.getImageData(-rw / 2, -rh / 2, rw, rh);
+          const data = imgData.data;
+          for (let i = 0; i < data.length; i += 4) {
+            if (data[i + 3] > 0 && Math.random() < amt) {
+              const noiseVal = (Math.random() - 0.5) * 100 * amt;
+              if (mono) {
+                data[i] = Math.min(255, Math.max(0, data[i] + noiseVal));
+                data[i + 1] = Math.min(255, Math.max(0, data[i + 1] + noiseVal));
+                data[i + 2] = Math.min(255, Math.max(0, data[i + 2] + noiseVal));
+              } else {
+                data[i] = Math.min(255, Math.max(0, data[i] + (Math.random() - 0.5) * 100 * amt));
+                data[i + 1] = Math.min(255, Math.max(0, data[i + 1] + (Math.random() - 0.5) * 100 * amt));
+                data[i + 2] = Math.min(255, Math.max(0, data[i + 2] + (Math.random() - 0.5) * 100 * amt));
+              }
+            }
+          }
+          ctx.putImageData(imgData, -rw / 2, -rh / 2);
+        } catch (e) {}
+        break;
+      }
+      case 'crt-scanlines': {
+        const density = Math.max(2, getVal('density', 6));
+        const opacity = getVal('opacity', 40) / 100;
+
+        ctx.save();
+        ctx.fillStyle = `rgba(0, 0, 0, ${opacity})`;
+        for (let y = -h / 2; y < h / 2; y += density * 2) {
+          ctx.fillRect(-w / 2, y, w, density);
+        }
+        ctx.restore();
+        break;
+      }
+      case 'glitch-rgb': {
+        const offset = getVal('offset', 12);
+        const sliceNoise = getVal('sliceNoise', 30) / 100;
+        const rw = Math.max(1, Math.round(w));
+        const rh = Math.max(1, Math.round(h));
+        try {
+          const imgData = ctx.getImageData(-rw / 2, -rh / 2, rw, rh);
+          const copy = new Uint8ClampedArray(imgData.data);
+          const data = imgData.data;
+
+          const off = Math.round(offset);
+          for (let y = 0; y < rh; y++) {
+            const shift = (Math.random() < sliceNoise) ? Math.round((Math.random() - 0.5) * off * 2) : off;
+            for (let x = 0; x < rw; x++) {
+              const srcIdx = (y * rw + x) * 4;
+              const rIdx = (y * rw + Math.min(rw - 1, Math.max(0, x + shift))) * 4;
+              const bIdx = (y * rw + Math.min(rw - 1, Math.max(0, x - shift))) * 4;
+
+              data[srcIdx] = copy[rIdx];
+              data[srcIdx + 2] = copy[bIdx + 2];
+            }
+          }
+          ctx.putImageData(imgData, -rw / 2, -rh / 2);
+        } catch (e) {}
+        break;
+      }
+    }
+  });
+}
+
 export default class RenderEngine {
   constructor(canvas, getState) {
     this.canvas = canvas;
@@ -295,6 +627,57 @@ export default class RenderEngine {
                 ctx.rotate(bRot);
                 ctx.scale(bScaleX, bScaleY);
 
+                if (track.masks && track.masks.length > 0) {
+                  ctx.beginPath();
+                  track.masks.forEach(mask => {
+                     const mx = bTrans[`mask_${mask.id}_x`] ?? mask.x;
+                     const my = bTrans[`mask_${mask.id}_y`] ?? mask.y;
+                     const baseW = mask.width ?? (mask.rx ? mask.rx * 2 : 200);
+                     const baseH = mask.height ?? (mask.ry ? mask.ry * 2 : 200);
+                     const mw = bTrans[`mask_${mask.id}_width`] ?? baseW;
+                     const mh = bTrans[`mask_${mask.id}_height`] ?? baseH;
+                     const exp = (bTrans[`mask_${mask.id}_expansion`] ?? 100) / 100;
+                     const finalW = mw * exp;
+                     const finalH = mh * exp;
+
+                     if (mask.type === 'rect') {
+                         if (mask.roundness) {
+                             ctx.roundRect(mx - finalW/2, my - finalH/2, finalW, finalH, mask.roundness);
+                         } else {
+                             ctx.rect(mx - finalW/2, my - finalH/2, finalW, finalH);
+                         }
+                     } else if (mask.type === 'ellipse') {
+                         ctx.ellipse(mx, my, Math.max(0.1, finalW/2), Math.max(0.1, finalH/2), 0, 0, Math.PI * 2);
+                     } else if (mask.type === 'path' && mask.points && mask.points.length > 0) {
+                         const pt0 = mask.points[0];
+                         const offX = mx - (mask.x || 0);
+                         const offY = my - (mask.y || 0);
+                         ctx.moveTo(pt0.x + offX, pt0.y + offY);
+                         for (let j = 1; j < mask.points.length; j++) {
+                             const pt = mask.points[j];
+                             const prev = mask.points[j-1];
+                             const px = pt.x + offX;
+                             const py = pt.y + offY;
+                             if (pt.handleIn && prev.handleOut) {
+                                 ctx.bezierCurveTo(
+                                   prev.x + prev.handleOut.x + offX, prev.y + prev.handleOut.y + offY,
+                                   pt.x + pt.handleIn.x + offX, pt.y + pt.handleIn.y + offY,
+                                   px, py
+                                 );
+                             } else {
+                                 ctx.lineTo(px, py);
+                             }
+                         }
+                         if (mask.closed) {
+                             ctx.closePath();
+                         }
+                     }
+                  });
+                  ctx.clip();
+                }
+
+                applyPreLayerEffects(ctx, track, bTrans);
+
                 try {
                   if (clip.isSolid || track.type === 'solid') {
                     ctx.fillStyle = clip.solidColor || track.color || '#2D8CFF';
@@ -343,46 +726,56 @@ export default class RenderEngine {
             if (track.masks && track.masks.length > 0) {
               ctx.beginPath();
               track.masks.forEach(mask => {
+                 const mx = transform[`mask_${mask.id}_x`] ?? mask.x;
+                 const my = transform[`mask_${mask.id}_y`] ?? mask.y;
+                 const baseW = mask.width ?? (mask.rx ? mask.rx * 2 : 200);
+                 const baseH = mask.height ?? (mask.ry ? mask.ry * 2 : 200);
+                 const mw = transform[`mask_${mask.id}_width`] ?? baseW;
+                 const mh = transform[`mask_${mask.id}_height`] ?? baseH;
+                 const exp = (transform[`mask_${mask.id}_expansion`] ?? 100) / 100;
+                 const finalW = mw * exp;
+                 const finalH = mh * exp;
+
                  if (mask.type === 'rect') {
                      if (mask.roundness) {
-                         ctx.roundRect(mask.x - mask.width/2, mask.y - mask.height/2, mask.width, mask.height, mask.roundness);
+                         ctx.roundRect(mx - finalW/2, my - finalH/2, finalW, finalH, mask.roundness);
                      } else {
-                         ctx.rect(mask.x - mask.width/2, mask.y - mask.height/2, mask.width, mask.height);
+                         ctx.rect(mx - finalW/2, my - finalH/2, finalW, finalH);
                      }
                  } else if (mask.type === 'ellipse') {
-                     ctx.ellipse(mask.x, mask.y, mask.rx, mask.ry, 0, 0, Math.PI * 2);
+                     ctx.ellipse(mx, my, Math.max(0.1, finalW/2), Math.max(0.1, finalH/2), 0, 0, Math.PI * 2);
                  } else if (mask.type === 'path' && mask.points && mask.points.length > 0) {
-                     ctx.moveTo(mask.points[0].x, mask.points[0].y);
+                     const pt0 = mask.points[0];
+                     const offX = mx - (mask.x || 0);
+                     const offY = my - (mask.y || 0);
+                     ctx.moveTo(pt0.x + offX, pt0.y + offY);
                      for (let j = 1; j < mask.points.length; j++) {
                          const pt = mask.points[j];
                          const prev = mask.points[j-1];
+                         const px = pt.x + offX;
+                         const py = pt.y + offY;
                          if (pt.handleIn && prev.handleOut) {
-                             ctx.bezierCurveTo(prev.x + prev.handleOut.x, prev.y + prev.handleOut.y, pt.x + pt.handleIn.x, pt.y + pt.handleIn.y, pt.x, pt.y);
+                             ctx.bezierCurveTo(
+                               prev.x + prev.handleOut.x + offX, prev.y + prev.handleOut.y + offY,
+                               pt.x + pt.handleIn.x + offX, pt.y + pt.handleIn.y + offY,
+                               px, py
+                             );
                          } else {
-                             ctx.lineTo(pt.x, pt.y);
+                             ctx.lineTo(px, py);
                          }
                      }
                      if (mask.closed) {
-                         const pt = mask.points[0];
-                         const prev = mask.points[mask.points.length - 1];
-                         if (pt.handleIn && prev.handleOut) {
-                             ctx.bezierCurveTo(prev.x + prev.handleOut.x, prev.y + prev.handleOut.y, pt.x + pt.handleIn.x, pt.y + pt.handleIn.y, pt.x, pt.y);
-                         } else {
-                             ctx.closePath();
-                         }
+                         ctx.closePath();
                      }
                  }
               });
               ctx.clip();
             }
 
+            applyPreLayerEffects(ctx, track, transform);
             let drawn = false;
             try {
               if (asset && (asset.type === 'video' || asset.type === 'image')) {
-                ctx.save(); // Isolate clip() region for video/image boundaries
-                ctx.beginPath();
-                ctx.rect(-w / 2, -h / 2, w, h);
-                ctx.clip();
                 if (asset.type === 'video' && isVideoReady) {
                   ctx.drawImage(mediaEl, -w / 2, -h / 2, w, h);
                   drawn = true;
@@ -390,7 +783,6 @@ export default class RenderEngine {
                   ctx.drawImage(mediaEl, -w / 2, -h / 2, w, h);
                   drawn = true;
                 }
-                ctx.restore(); // Release clip() region
               } else if (clip.isSolid || track.type === 'solid') {
                 ctx.fillStyle = clip.solidColor || track.color || '#ffffff';
                 ctx.fillRect(-w / 2, -h / 2, w, h);
@@ -431,13 +823,16 @@ export default class RenderEngine {
                         }
                     });
                     
-                    if (clip.fill) {
-                        ctx.fillStyle = clip.fill;
+                    const fillColor = clip.fill || track.fill || track.color || '#ffab40';
+                    if (fillColor && fillColor !== 'none') {
+                        ctx.fillStyle = fillColor;
                         ctx.fill();
                     }
-                    if (clip.strokeWidth > 0 && clip.stroke) {
-                        ctx.strokeStyle = clip.stroke;
-                        ctx.lineWidth = clip.strokeWidth;
+                    const strokeWidth = clip.strokeWidth ?? track.strokeWidth ?? 0;
+                    const strokeColor = clip.stroke || track.stroke || '#ffffff';
+                    if (strokeWidth > 0 && strokeColor && strokeColor !== 'none') {
+                        ctx.strokeStyle = strokeColor;
+                        ctx.lineWidth = strokeWidth;
                         ctx.stroke();
                     }
                 }
@@ -625,6 +1020,9 @@ export default class RenderEngine {
                 ctx.translate(-w / 2, -h / 2);
                 drawComposition(asset.id, timeOffset - clip.start);
                 drawn = true;
+              }
+              if (drawn) {
+                applyPostLayerEffects(ctx, track, transform, w, h, timeOffset - clip.start);
               }
             } catch (e) {
               drawn = false;

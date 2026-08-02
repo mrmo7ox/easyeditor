@@ -8,6 +8,7 @@ import AlignPanel from '../AlignPanel'
 import Viewport from '../Viewport'
 import EffectsBrowser from '../EffectsBrowser'
 import Timeline from '../Timeline'
+import RenderQueue from '../RenderQueue'
 
 const ICON_MAP = {
     Folder,
@@ -108,6 +109,7 @@ export default function DockPanel({ slotKey }) {
             case 'viewport': return <Viewport />
             case 'effectsBrowser': return <EffectsBrowser />
             case 'timeline': return <Timeline />
+            case 'renderQueue': return <RenderQueue />
             default:
                 return (
                     <div className="p-4 text-center text-ae-muted text-2xs">

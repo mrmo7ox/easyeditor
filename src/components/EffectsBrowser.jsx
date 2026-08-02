@@ -11,10 +11,14 @@ export default function EffectsBrowser() {
     const addTrackEffect = useStore(state => state.addTrackEffect);
     const setStatusMessage = useStore(state => state.setStatusMessage);
 
+    const [searchQuery, setSearchQuery] = useState('');
     const [expanded, setExpanded] = useState({
-        'Text Effects': true,
-        'Text Effects > Text [In]': true,
-        'Text Effects > Text [Out]': true,
+        'Stylize': true,
+        'Keying & Matting': true,
+        'Blur & Sharpen': true,
+        'Color Correction': true,
+        'Transform & Distort': true,
+        'Text Effects': true
     });
 
     let selectedTrack = null;
@@ -22,7 +26,10 @@ export default function EffectsBrowser() {
         selectedTrack = activeComp.tracks?.find(t => t.id === selectedTrackId);
     }
 
-    const effects = getAllEffects();
+    const allEffects = getAllEffects();
+    const effects = searchQuery.trim() 
+        ? allEffects.filter(fx => fx.name.toLowerCase().includes(searchQuery.toLowerCase()) || fx.category.toLowerCase().includes(searchQuery.toLowerCase()))
+        : allEffects;
 
     // Group into Parent -> Subcategory hierarchy
     const tree = {};
@@ -57,6 +64,16 @@ export default function EffectsBrowser() {
             <div className="h-7 bg-ae-surface border-b border-ae-border flex items-center px-3 shrink-0 panel-header">
                 <Sparkles className="w-3.5 h-3.5 mr-1.5 text-ae-accent" />
                 <span className="text-2xs font-semibold">Effects & Presets</span>
+            </div>
+
+            <div className="p-1.5 border-b border-ae-border/60">
+                <input
+                    type="text"
+                    placeholder="Search effects..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="w-full bg-ae-app border border-ae-border rounded px-2 py-1 text-2xs text-ae-text placeholder-ae-muted outline-none focus:border-ae-accent"
+                />
             </div>
 
             <div className="flex-1 overflow-y-auto p-2 text-2xs space-y-1 custom-scrollbar">

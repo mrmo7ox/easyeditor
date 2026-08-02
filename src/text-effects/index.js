@@ -11,6 +11,8 @@ import GlitchOut from './GlitchOut';
 import BounceEffect from './BounceEffect';
 import KeyframeBounceController from './KeyframeBounceController';
 
+import LAYER_EFFECTS from '../effects/layer-effects';
+
 export const TEXT_EFFECTS = {
     [Typewriter.id]: Typewriter,
     [FadeInChar.id]: FadeInChar,
@@ -25,6 +27,11 @@ export const TEXT_EFFECTS = {
     [WavyText.id]: WavyText,
     [GlitchOut.id]: GlitchOut,
 };
+
+// Add all 25 Layer Video Effects
+LAYER_EFFECTS.forEach(fx => {
+    TEXT_EFFECTS[fx.id] = fx;
+});
 
 export const getEffectById = (id) => TEXT_EFFECTS[id];
 export const getAllEffects = () => Object.values(TEXT_EFFECTS);
