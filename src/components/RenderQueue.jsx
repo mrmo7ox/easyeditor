@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react'
 import useStore from '../store/useStore'
-import { Play, Layers, Trash2, CheckCircle2, AlertCircle, StopCircle, X, Film, Download } from 'lucide-react'
+import { Play, Layers, Trash2, CheckCircle2, AlertCircle, StopCircle, X, Film, Download, RotateCcw } from 'lucide-react'
 import JSZip from 'jszip'
 
 export default function RenderQueue() {
@@ -11,16 +11,7 @@ export default function RenderQueue() {
     const assets = useStore(state => state.assets)
     const setIsPlaying = useStore(state => state.setIsPlaying)
     const addToast = useStore(state => state.addToast)
-
-    const [isRenderingAll, setIsRenderingAll] = useState(false)
-    const [currentRenderingId, setCurrentRenderingId] = useState(null)
-    const mediaRecorderRef = useRef(null)
-    const chunksRef = useRef([])
-    const isRenderingAllRef = useRef(false)
-
-    useEffect(() => {
-        isRenderingAllRef.current = isRenderingAll;
-    }, [isRenderingAll])
+    const isExporting = useStore(state => state.isExporting)
 
     const startRenderQueue = async () => {
         useStore.getState().setStartRenderCommand(true)
@@ -41,16 +32,16 @@ export default function RenderQueue() {
                 <div className="flex items-center gap-2">
                     <button 
                         onClick={clearRenderQueue}
-                        disabled={isRenderingAll || queue.length === 0}
+                        disabled={isExporting || queue.length === 0}
                         className="p-1 rounded hover:bg-ae-hover text-ae-muted hover:text-white disabled:opacity-50"
                         title="Clear Queue"
                     >
                         <Trash2 className="w-3.5 h-3.5" />
                     </button>
-                    {!isRenderingAll ? (
+                    {!isExporting ? (
                         <button
                             onClick={startRenderQueue}
-                            disabled={queue.length === 0 || queue.every(i => i.status === 'done')}
+                            disabled={queue.length === 0}
                             className="px-3 py-1 rounded bg-ae-accent hover:bg-ae-accent/80 text-white font-medium text-xs flex items-center gap-1.5 transition-colors disabled:opacity-50"
                         >
                             <Play className="w-3.5 h-3.5" />
@@ -78,9 +69,10 @@ export default function RenderQueue() {
                 ) : (
                     queue.map((item, idx) => {
                         const comp = assets.find(a => a.id === item.compId)
-                        const isRendering = item.id === currentRenderingId
+                        const isItemRendering = item.status === 'rendering' || item.status === 'zipping'
+                        const isItemDisabled = isExporting || isItemRendering || item.status === 'done'
                         return (
-                            <div key={item.id} className={`bg-ae-surface border rounded overflow-hidden transition-colors ${isRendering ? 'border-ae-accent' : 'border-ae-border'}`}>
+                            <div key={item.id} className={`bg-ae-surface border rounded overflow-hidden transition-colors ${isItemRendering ? 'border-ae-accent' : 'border-ae-border'}`}>
                                 {/* Item Header */}
                                 <div className="px-3 py-2 bg-black/20 flex items-center justify-between border-b border-ae-border">
                                     <div className="flex items-center gap-2 font-medium text-xs">
@@ -95,14 +87,31 @@ export default function RenderQueue() {
                                                 href={item.downloadUrl} 
                                                 download={item.downloadName || `render-${item.id}.${item.format === 'png-sequence' ? 'zip' : item.format}`}
                                                 className="text-ae-muted hover:text-white"
+                                                title="Download Render"
                                             >
                                                 <Download className="w-3.5 h-3.5" />
                                             </a>
                                         )}
+                                        {(item.status === 'done' || item.status === 'failed') && (
+                                            <button
+                                                onClick={() => {
+                                                    if (item.downloadUrl) {
+                                                        try { URL.revokeObjectURL(item.downloadUrl); } catch (_) {}
+                                                    }
+                                                    updateRenderQueueItem(item.id, { status: 'pending', downloadUrl: null, downloadName: null, progress: 0 });
+                                                }}
+                                                disabled={isExporting}
+                                                className="text-ae-muted hover:text-white disabled:opacity-50 transition-colors"
+                                                title="Render Again"
+                                            >
+                                                <RotateCcw className="w-3.5 h-3.5" />
+                                            </button>
+                                        )}
                                         <button 
                                             onClick={() => removeFromRenderQueue(item.id)}
-                                            disabled={isRendering}
+                                            disabled={isExporting || isItemRendering}
                                             className="text-ae-muted hover:text-red-400 disabled:opacity-50"
+                                            title="Remove Item"
                                         >
                                             <X className="w-3 h-3" />
                                         </button>
@@ -116,13 +125,42 @@ export default function RenderQueue() {
                                         <select 
                                             value={item.format}
                                             onChange={(e) => updateRenderQueueItem(item.id, { format: e.target.value })}
-                                            disabled={isRendering || item.status === 'done'}
+                                            disabled={isItemDisabled}
                                             className="bg-black/40 border border-ae-border rounded px-2 py-0.5 outline-none text-white"
                                         >
                                             <option value="mp4">MP4 Video</option>
                                             <option value="mov">MOV (QuickTime)</option>
                                             <option value="webm">WebM Video</option>
                                             <option value="png-sequence">PNG Sequence (Zip)</option>
+                                        </select>
+                                    </div>
+
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-ae-muted">Resolution:</span>
+                                        <select
+                                            value={item.resScale || 1.0}
+                                            onChange={(e) => updateRenderQueueItem(item.id, { resScale: parseFloat(e.target.value) || 1.0 })}
+                                            disabled={isItemDisabled}
+                                            className="bg-black/40 border border-ae-border rounded px-2 py-0.5 outline-none text-white"
+                                        >
+                                            <option value={1.0}>100% Full ({comp ? `${comp.width}x${comp.height}` : 'Full'})</option>
+                                            <option value={0.75}>75% ({comp ? `${Math.round(comp.width * 0.75)}x${Math.round(comp.height * 0.75)}` : '75%'})</option>
+                                            <option value={0.5}>50% Half ({comp ? `${Math.round(comp.width * 0.5)}x${Math.round(comp.height * 0.5)}` : '50%'})</option>
+                                            <option value={0.25}>25% Quarter ({comp ? `${Math.round(comp.width * 0.25)}x${Math.round(comp.height * 0.25)}` : '25%'})</option>
+                                        </select>
+                                    </div>
+
+                                    <div className="flex items-center gap-2">
+                                        <span className="text-ae-muted">Quality:</span>
+                                        <select
+                                            value={item.qualityPreset || (item.highQuality ? 'high' : 'standard')}
+                                            onChange={(e) => updateRenderQueueItem(item.id, { qualityPreset: e.target.value })}
+                                            disabled={isItemDisabled}
+                                            className="bg-black/40 border border-ae-border rounded px-2 py-0.5 outline-none text-white"
+                                        >
+                                            <option value="draft">Draft (4 Motion Blur Samples)</option>
+                                            <option value="standard">Standard (12 Motion Blur Samples)</option>
+                                            <option value="high">High (24 Motion Blur Samples + 2x SSAA)</option>
                                         </select>
                                     </div>
                                     
@@ -132,7 +170,7 @@ export default function RenderQueue() {
                                                 type="checkbox"
                                                 checked={item.exportAlpha}
                                                 onChange={(e) => updateRenderQueueItem(item.id, { exportAlpha: e.target.checked })}
-                                                disabled={isRendering || item.status === 'done'}
+                                                disabled={isItemDisabled}
                                                 className="accent-ae-accent cursor-pointer"
                                             />
                                             <span className="text-ae-text">Include Alpha</span>
@@ -145,11 +183,30 @@ export default function RenderQueue() {
                                             type="number" 
                                             value={item.fps}
                                             onChange={(e) => updateRenderQueueItem(item.id, { fps: parseInt(e.target.value) || 30 })}
-                                            disabled={isRendering || item.status === 'done'}
+                                            disabled={isItemDisabled}
                                             className="bg-black/40 border border-ae-border rounded px-2 py-0.5 w-14 outline-none text-white text-center"
                                             min="1" max="120"
                                         />
                                     </div>
+
+                                    {item.format !== 'png-sequence' && (
+                                        <div className="flex items-center gap-2">
+                                            <span className="text-ae-muted">Bitrate:</span>
+                                            <select
+                                                value={item.bitrate || 10000000}
+                                                onChange={(e) => updateRenderQueueItem(item.id, { bitrate: parseInt(e.target.value) || 10000000 })}
+                                                disabled={isItemDisabled}
+                                                className="bg-black/40 border border-ae-border rounded px-2 py-0.5 outline-none text-white"
+                                            >
+                                                <option value={5000000}>5 Mbps</option>
+                                                <option value={8000000}>8 Mbps</option>
+                                                <option value={10000000}>10 Mbps (Default)</option>
+                                                <option value={12000000}>12 Mbps</option>
+                                                <option value={20000000}>20 Mbps (High)</option>
+                                                <option value={50000000}>50 Mbps (Max)</option>
+                                            </select>
+                                        </div>
+                                    )}
 
                                     <div className="flex items-center gap-1.5">
                                         <span className="text-ae-muted">Work Area:</span>
@@ -163,7 +220,7 @@ export default function RenderQueue() {
                                                 const end = item.workArea ? item.workArea[1] : (comp?.duration || 10);
                                                 updateRenderQueueItem(item.id, { workArea: [start, Math.max(start + 0.1, end)] });
                                             }}
-                                            disabled={isRendering || item.status === 'done'}
+                                            disabled={isItemDisabled}
                                             className="bg-black/40 border border-ae-border rounded px-1.5 py-0.5 w-14 outline-none text-white text-center"
                                             title="Work Area Start (seconds)"
                                         />
@@ -178,7 +235,7 @@ export default function RenderQueue() {
                                                 const start = item.workArea ? item.workArea[0] : 0;
                                                 updateRenderQueueItem(item.id, { workArea: [Math.min(start, end - 0.1), end] });
                                             }}
-                                            disabled={isRendering || item.status === 'done'}
+                                            disabled={isItemDisabled}
                                             className="bg-black/40 border border-ae-border rounded px-1.5 py-0.5 w-14 outline-none text-white text-center"
                                             title="Work Area End (seconds)"
                                         />
@@ -187,19 +244,22 @@ export default function RenderQueue() {
                                 </div>
 
                                 {/* Progress Bar */}
-                                {(isRendering || item.status === 'done' || item.status === 'zipping') && (
-                                    <div className="px-3 pb-2 pt-1 flex items-center gap-2">
-                                        <div className="flex-1 h-1.5 bg-black/50 rounded-full overflow-hidden">
-                                            <div 
-                                                className={`h-full transition-all duration-100 ${item.status === 'done' ? 'bg-green-500' : 'bg-ae-accent'}`}
-                                                style={{ width: `${item.progress}%` }}
-                                            />
+                                {(isItemRendering || item.status === 'done') && (() => {
+                                    const safeProgress = (item.progress !== undefined && item.progress !== null && !isNaN(item.progress) && isFinite(item.progress)) ? Math.min(100, Math.max(0, item.progress)) : 0;
+                                    return (
+                                        <div className="px-3 pb-2 pt-1 flex items-center gap-2">
+                                            <div className="flex-1 h-1.5 bg-black/50 rounded-full overflow-hidden">
+                                                <div 
+                                                    className={`h-full transition-all duration-100 ${item.status === 'done' ? 'bg-green-500' : 'bg-ae-accent'}`}
+                                                    style={{ width: `${safeProgress}%` }}
+                                                />
+                                            </div>
+                                            <span className="text-[10px] font-mono text-ae-muted w-10 text-right">
+                                                {item.status === 'zipping' ? 'ZIP' : `${Math.round(safeProgress)}%`}
+                                            </span>
                                         </div>
-                                        <span className="text-[10px] font-mono text-ae-muted w-10 text-right">
-                                            {item.status === 'zipping' ? 'ZIP' : `${Math.round(item.progress)}%`}
-                                        </span>
-                                    </div>
-                                )}
+                                    );
+                                })()}
                             </div>
                         )
                     })

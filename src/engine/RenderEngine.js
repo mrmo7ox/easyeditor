@@ -1,5 +1,6 @@
 import { getInterpolatedTransform } from '../utils/interpolation';
 import { getAllEffects } from '../text-effects';
+import { buildAudioEffectChain, updateAudioEffectChain } from '../utils/audioEffects';
 
 function applyPreLayerEffects(ctx, track, transform) {
   if (!track.effects || track.effects.length === 0) return;
@@ -339,7 +340,11 @@ export default class RenderEngine {
     this.getState = getState;
     this.animationFrameId = null;
     this.mediaElements = new Map();
+    this.mediaAudioNodes = new Map(); // stores source and effect chains
     this.isRunning = false;
+    
+    // Lazy load AudioContext to comply with browser autoplay policies
+    this.audioContext = null;
 
     // Track previous state for dirty checking
     this.prevTime = null;
@@ -417,28 +422,31 @@ export default class RenderEngine {
     const currentComp = assets.find((a) => a.id === activeCompositionId);
     if (!currentComp) return;
 
-    // Engine is responsible for matching canvas dimensions to the active comp
-    const compW = currentComp.width || 1920;
-    const compH = currentComp.height || 1080;
-    
-    // Disable DPR scaling during export so we output exact composition dimensions 
-    // AND prevent canvas resizing which breaks canvas.captureStream()
-    const dpr = isExporting ? 1 : Math.max(2, window.devicePixelRatio || 1);
-    const targetW = compW * dpr;
-    const targetH = compH * dpr;
+    // Engine is responsible for matching canvas dimensions to the active comp and scaling for export
+    const resScale = isExporting ? (state.exportResScale || 1.0) : 1.0;
+    const baseW = currentComp.width || 1920;
+    const baseH = currentComp.height || 1080;
+    const compW = Math.max(16, Math.round(baseW * resScale));
+    const compH = Math.max(16, Math.round(baseH * resScale));
+
+    // Use 2x DPR scaling during export if exportSuperSample is enabled for 2x SSAA Anti-Aliasing
+    const exportDpr = state.exportSuperSample ? 2 : 1;
+    const dpr = isExporting ? exportDpr : Math.max(2, window.devicePixelRatio || 1);
+    const targetW = Math.round(compW * dpr);
+    const targetH = Math.round(compH * dpr);
 
     if (this.canvas.width !== targetW) this.canvas.width = targetW;
     if (this.canvas.height !== targetH) this.canvas.height = targetH;
 
     const ctx = this.canvas.getContext('2d');
     ctx.save();
-    ctx.scale(dpr, dpr);
+    ctx.scale(resScale * dpr, resScale * dpr);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 
     ctx.clearRect(0, 0, compW, compH);
 
-    const isTransparent = showAlpha || (isExporting && exportAlpha !== false);
+    const isTransparent = showAlpha || (isExporting && exportAlpha === true);
     if (!isTransparent) {
       ctx.fillStyle = currentComp.bgColor || '#000000';
       ctx.fillRect(0, 0, compW, compH);
@@ -558,13 +566,79 @@ export default class RenderEngine {
 
           if (mediaEl && (asset.type === 'video' || asset.type === 'audio')) {
             usedMediaIds.add(asset.id);
-            mediaEl.muted = track.audioEnabled === false;
+            
             // Audio volume from transform, default 100
             const vol =
               transform.volume !== undefined
                 ? Math.max(0, Math.min(100, transform.volume)) / 100
                 : 1;
-            if (mediaEl.volume !== vol) mediaEl.volume = vol;
+
+            const audioEffects = (track.effects || []).filter(e => e.id.startsWith('audio-'));
+
+            // Initialize AudioContext if audio effects exist or if audio nodes already exist for this asset
+            if ((audioEffects.length > 0 || this.mediaAudioNodes.has(asset.id)) && !this.audioContext) {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                if (AudioContextClass) this.audioContext = new AudioContextClass();
+            }
+
+            if (this.audioContext) {
+                if (this.audioContext.state === 'suspended' && isPlaying) {
+                    this.audioContext.resume().catch(() => {});
+                }
+
+                let audioNodeData = this.mediaAudioNodes.get(asset.id);
+                if (!audioNodeData) {
+                    try {
+                        const source = this.audioContext.createMediaElementSource(mediaEl);
+                        const masterGain = this.audioContext.createGain();
+                        masterGain.connect(this.audioContext.destination);
+                        audioNodeData = { source, masterGain, chainNodes: null, currentEffectsStr: '' };
+                        this.mediaAudioNodes.set(asset.id, audioNodeData);
+                    } catch(e) {
+                        console.warn("Could not create MediaElementSource", e);
+                    }
+                }
+
+                if (audioNodeData) {
+                    const effectsStr = JSON.stringify(audioEffects.map(e => `${e.id}_${e.instanceId}`));
+                    
+                    // If effects changed (added, removed, or reordered), rebuild graph
+                    if (audioNodeData.currentEffectsStr !== effectsStr) {
+                        audioNodeData.source.disconnect();
+                        if (audioNodeData.chainNodes) {
+                            try { audioNodeData.chainNodes.input.disconnect(); } catch (_) {}
+                            try { audioNodeData.chainNodes.output.disconnect(); } catch (_) {}
+                            audioNodeData.chainNodes = null;
+                        }
+
+                        if (audioEffects.length > 0) {
+                            audioNodeData.chainNodes = buildAudioEffectChain(this.audioContext, audioEffects);
+                            audioNodeData.source.connect(audioNodeData.chainNodes.input);
+                            audioNodeData.chainNodes.output.connect(audioNodeData.masterGain);
+                        } else {
+                            audioNodeData.source.connect(audioNodeData.masterGain);
+                        }
+                        audioNodeData.currentEffectsStr = effectsStr;
+                    }
+
+                    // Update effect parameters if nodes exist
+                    if (audioNodeData.chainNodes && audioEffects.length > 0) {
+                        updateAudioEffectChain(this.audioContext, audioNodeData.chainNodes, audioEffects, transform, false);
+                    }
+
+                    // Control volume and mute via masterGain
+                    const targetGain = track.audioEnabled === false ? 0 : vol;
+                    audioNodeData.masterGain.gain.setTargetAtTime(targetGain, this.audioContext.currentTime, 0.01);
+
+                    // Ensure media element itself is unmuted so audio streams to WebAudio graph
+                    mediaEl.muted = false;
+                    mediaEl.volume = 1;
+                }
+            } else {
+                // AudioContext not instantiated, fallback to default HTMLMediaElement volume/mute
+                mediaEl.muted = track.audioEnabled === false;
+                if (mediaEl.volume !== vol) mediaEl.volume = vol;
+            }
 
             const targetTime = timeOffset - clip.start + (clip.sourceOffset || 0);
             const drift = Math.abs(mediaEl.currentTime - targetTime);
@@ -585,9 +659,13 @@ export default class RenderEngine {
         ctx.globalCompositeOperation = blendMode;
 
         let renderedWithBlur = false;
-        if (track.motionBlur && isPlaying) {
-          const blurDuration = 1 / (comp.fps || 30);
-          const shutterSamples = 8;
+        const compMotionBlur = comp.motionBlurEnabled !== false;
+        if (track.motionBlur && compMotionBlur && (isPlaying || isExporting)) {
+          const shutterAngle = comp.shutterAngle !== undefined ? comp.shutterAngle : 180;
+          const blurDuration = (shutterAngle / 360) * (1 / (comp.fps || 30));
+          const shutterSamples = isExporting
+            ? (state.exportShutterSamples || comp.exportShutterSamples || 24)
+            : (comp.shutterSamples || 8);
 
           // Only blur if the layer is actually moving
           if (timeOffset > 0) {

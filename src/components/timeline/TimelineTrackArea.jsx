@@ -139,9 +139,14 @@ export default function TimelineTrackArea({
                 {activeComp?.tracks?.map((track, i) => {
                     const isSelected = selectedTrack === track.id
                     
-                    const isAudioTrack = track.type === 'audio' || (track.clips && track.clips.length > 0 && track.clips.every(c => {
+                    const isPureAudioTrack = track.type === 'audio' || (track.clips && track.clips.length > 0 && track.clips.every(c => {
                         const a = assets.find(ass => ass.id === c.assetId);
                         return a && a.type === 'audio';
+                    }));
+
+                    const hasAudio = track.type === 'audio' || track.type === 'video' || track.type === 'composition' || track.transform?.volume !== undefined || (track.clips && track.clips.some(c => {
+                        const a = assets.find(ass => ass.id === c.assetId);
+                        return a && (a.type === 'audio' || a.type === 'video' || a.type === 'composition');
                     }));
 
                     return (
@@ -187,13 +192,13 @@ export default function TimelineTrackArea({
                                             }}
                                         >
                                             {/* Audio Waveform visualizer */}
-                                            {asset && asset.type === 'audio' && (
+                                            {asset && (asset.type === 'audio' || asset.type === 'video') && asset.url && (
                                                 <AudioWaveform 
                                                     url={asset.url}
                                                     duration={clip.duration}
                                                     sourceOffset={clip.sourceOffset || 0}
                                                     zoom={zoom}
-                                                    color={track.color || '#2D8CFF'}
+                                                    color={asset.type === 'video' ? 'rgba(255, 255, 255, 0.45)' : (track.color || '#2D8CFF')}
                                                 />
                                             )}
                                             
@@ -278,7 +283,7 @@ export default function TimelineTrackArea({
                                         )}
 
                                         {/* TRANSFORM GROUP - OPEN BY DEFAULT */}
-                                        {!isAudioTrack && (
+                                        {!isPureAudioTrack && (
                                             <>
                                                 <div className="h-5 bg-black/40 border-b border-white/5" />
                                                 {isGroupOpen(track.id, 'Transform', true) && (
@@ -293,7 +298,16 @@ export default function TimelineTrackArea({
                                         )}
                                         {track.transform.fov && renderExpandedPropRow(track, 'fov')}
                                         {track.transform.zoom && renderExpandedPropRow(track, 'zoom')}
-                                        {isAudioTrack && renderExpandedPropRow(track.transform.volume ? track : { ...track, transform: { ...track.transform, volume: { value: 100, keyframes: [] } } }, 'volume')}
+                                        
+                                        {/* AUDIO GROUP */}
+                                        {hasAudio && (
+                                            <>
+                                                <div className="h-5 bg-black/40 border-b border-white/5" />
+                                                {isGroupOpen(track.id, 'Audio', true) && (
+                                                    renderExpandedPropRow(track.transform.volume ? track : { ...track, transform: { ...track.transform, volume: { value: 100, keyframes: [] } } }, 'volume')
+                                                )}
+                                            </>
+                                        )}
                                         
                                         {/* EFFECTS GROUP - Collapsed by default */}
                                         {track.effects && track.effects.length > 0 && (

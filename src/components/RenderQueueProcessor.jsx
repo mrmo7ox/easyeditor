@@ -2,7 +2,13 @@ import React, { useEffect, useRef } from 'react'
 import useStore from '../store/useStore'
 import RenderEngine from '../engine/RenderEngine'
 import JSZip from 'jszip'
+import { Output, Mp4OutputFormat, MovOutputFormat, WebMOutputFormat, BufferTarget, CanvasSource, AudioBufferSource } from 'mediabunny'
+import { buildAudioEffectChain, updateAudioEffectChain } from '../utils/audioEffects'
+import { getInterpolatedTransform } from '../utils/interpolation'
 
+// ------------------------------------------------------------
+// RenderQueueProcessor Component
+// ------------------------------------------------------------
 export default function RenderQueueProcessor() {
     const queue = useStore(state => state.renderQueue)
     const updateRenderQueueItem = useStore(state => state.updateRenderQueueItem)
@@ -17,6 +23,7 @@ export default function RenderQueueProcessor() {
     const chunksRef = useRef([])
     const isRenderingAllRef = useRef(false)
     const headlessCanvasRef = useRef(null)
+    const downsampleCanvasRef = useRef(null)
 
     useEffect(() => {
         if (startRenderCommand && !isRenderingAllRef.current) {
@@ -38,271 +45,548 @@ export default function RenderQueueProcessor() {
         return document.getElementById('viewport-canvas');
     }
 
-    const renderSequenceItem = (item, comp) => {
-        return new Promise((resolve, reject) => {
-            console.log(`[RenderQueueProcessor] 🖼️ Starting PNG Sequence render for "${comp.name}" (${comp.width}x${comp.height})`);
-            const zip = new JSZip()
-            const fpsValue = item.fps || comp.fps || 30
-            const workArea = item.workArea || [0, comp.duration]
-            const duration = Math.max(0.1, workArea[1] - workArea[0])
-            const totalFrames = Math.ceil(duration * fpsValue)
-            const frameDuration = 1 / fpsValue
-            
-            let currentFrame = 0
-            useStore.setState({ currentTime: workArea[0] })
+    /**
+     * Downsamples a 2x SSAA super-sampled canvas to target 1x resolution with high-quality anti-aliased image smoothing
+     */
+    const getEncodingCanvas = (renderCanvas, comp, isHighQuality, resScale = 1.0) => {
+        const targetW = Math.max(16, Math.round((comp.width || 1920) * resScale));
+        const targetH = Math.max(16, Math.round((comp.height || 1080) * resScale));
 
-            const canvas = getCanvas()
-            if (!canvas) {
-                console.error('[RenderQueueProcessor] ❌ Canvas element not found!');
-                return reject(new Error('Canvas element not found'))
-            }
+        if (!isHighQuality && resScale === 1.0) return renderCanvas;
 
-            canvas.width = comp.width || 1920;
-            canvas.height = comp.height || 1080;
+        if (!downsampleCanvasRef.current) {
+            downsampleCanvasRef.current = document.createElement('canvas');
+        }
+        const dsCanvas = downsampleCanvasRef.current;
 
-            const engine = new RenderEngine(canvas, () => useStore.getState());
-            engine.start();
-            
-            const renderNextFrame = () => {
-                if (!isRenderingAllRef.current) {
-                    engine.stop();
-                    console.log('[RenderQueueProcessor] ⚠️ Render sequence cancelled by user.');
-                    return reject(new Error('Render cancelled'))
-                }
-                
-                requestAnimationFrame(() => {
-                    requestAnimationFrame(() => {
-                        canvas.toBlob((blob) => {
-                            if (!blob) {
-                                engine.stop();
-                                console.error('[RenderQueueProcessor] ❌ Failed to generate blob for frame', currentFrame);
-                                return reject(new Error('Failed to generate image blob'))
-                            }
-                            const frameName = `frame_${String(currentFrame).padStart(5, '0')}.png`
-                            zip.file(frameName, blob)
-                            
-                            currentFrame++
-                            const progress = (currentFrame / totalFrames) * 100
-                            updateRenderQueueItem(item.id, { progress: Math.min(100, Math.max(0, progress)) })
-                            
-                            if (currentFrame <= totalFrames) {
-                                const newTime = workArea[0] + (currentFrame * frameDuration)
-                                useStore.setState({ currentTime: Math.min(newTime, workArea[1]) })
-                                setTimeout(renderNextFrame, 10)
-                            } else {
-                                engine.stop();
-                                console.log('[RenderQueueProcessor] 📦 PNG frames complete. Generating ZIP archive...');
-                                updateRenderQueueItem(item.id, { progress: 100, status: 'zipping' })
-                                zip.generateAsync({ type: 'blob' }).then((zipBlob) => {
-                                    console.log(`[RenderQueueProcessor] 💾 ZIP generated (${(zipBlob.size / 1024 / 1024).toFixed(2)} MB). Triggering download...`);
-                                    const url = URL.createObjectURL(zipBlob)
-                                    const downloadName = `${comp.name.replace(/\s+/g, '_')}_Sequence.zip`;
-                                    updateRenderQueueItem(item.id, { downloadUrl: url, downloadName })
-                                    
-                                    const a = document.createElement('a')
-                                    a.href = url
-                                    a.download = downloadName
-                                    document.body.appendChild(a)
-                                    a.click()
-                                    document.body.removeChild(a)
-                                    resolve()
-                                }).catch(err => {
-                                    engine.stop();
-                                    console.error('[RenderQueueProcessor] ❌ ZIP generation failed:', err);
-                                    reject(err)
-                                })
-                            }
-                        }, 'image/png')
-                    })
-                })
-            }
-            
-            setTimeout(renderNextFrame, 300)
-        })
+        if (dsCanvas.width !== targetW) dsCanvas.width = targetW;
+        if (dsCanvas.height !== targetH) dsCanvas.height = targetH;
+
+        const ctx = dsCanvas.getContext('2d');
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.clearRect(0, 0, targetW, targetH);
+        ctx.drawImage(renderCanvas, 0, 0, renderCanvas.width, renderCanvas.height, 0, 0, targetW, targetH);
+        return dsCanvas;
     }
 
-    const renderVideoItem = (item, comp) => {
-        return new Promise((resolve, reject) => {
-            const fpsValue = item.fps || comp.fps || 30
-            const workArea = item.workArea || [0, comp.duration]
-            console.log(`[RenderQueueProcessor] 🎬 Starting Video render for "${comp.name}" | Format: ${item.format} | Target FPS: ${fpsValue} | WorkArea: ${workArea[0]}s - ${workArea[1]}s`);
-            
-            useStore.setState({ currentTime: workArea[0] })
-            setIsPlaying(true)
+    /**
+     * Deterministic Frame-by-Frame Media Synchronization:
+     * Sets currentTime directly, forces all video/audio elements to seek to exact target time,
+     * awaits seeked/canplay events, and triggers drawFrame on RenderEngine.
+     */
+    const syncFrameMedia = async (t, comp, engine) => {
+        useStore.setState({ currentTime: t, isPlaying: false });
 
-            const canvas = getCanvas()
-            if (!canvas) {
-                console.error('[RenderQueueProcessor] ❌ Export canvas not found!');
-                return reject(new Error('Export canvas not found'))
-            }
+        // Initial draw pass to update RenderEngine state and internal mediaElements map
+        engine.drawFrame();
 
-            canvas.width = comp.width || 1920;
-            canvas.height = comp.height || 1080;
+        const mediaElements = window.__mediaElements || engine.mediaElements;
+        const seekPromises = [];
 
-            // Instantiate dedicated RenderEngine for this export canvas
-            const engine = new RenderEngine(canvas, () => useStore.getState());
-            engine.start();
-
-            console.log('[RenderQueueProcessor] 🎨 Dedicated RenderEngine initialized & started on export canvas');
-
-            let finalStream = canvas.captureStream(fpsValue)
-            console.log(`[RenderQueueProcessor] 📡 Captured stream from canvas (${finalStream.getVideoTracks().length} video tracks)`);
-
-            // Audio Mixing
-            let audioCtx = null
-            const mediaEls = window.__mediaElements
-            if (mediaEls && mediaEls.size > 0) {
-                try {
-                    const AudioContext = window.AudioContext || window.webkitAudioContext
-                    if (AudioContext) {
-                        audioCtx = new AudioContext()
-                        const dest = audioCtx.createMediaStreamDestination()
-                        let addedAudio = false
-                        mediaEls.forEach((mediaEl) => {
-                            if (mediaEl && (mediaEl.tagName === 'VIDEO' || mediaEl.tagName === 'AUDIO')) {
-                                const capture = mediaEl.captureStream || mediaEl.mozCaptureStream
-                                if (capture) {
-                                    const elStream = capture.call(mediaEl)
-                                    if (elStream && elStream.getAudioTracks().length > 0) {
-                                        const source = audioCtx.createMediaStreamSource(elStream)
-                                        source.connect(dest)
-                                        addedAudio = true
-                                    }
+        if (mediaElements && mediaElements.size > 0) {
+            mediaElements.forEach((mediaEl) => {
+                if (mediaEl && mediaEl.tagName === 'VIDEO') {
+                    if (mediaEl.seeking || (mediaEl.readyState < 2 && mediaEl.src)) {
+                        seekPromises.push(new Promise((resolve) => {
+                            let finished = false;
+                            const done = () => {
+                                if (!finished) {
+                                    finished = true;
+                                    mediaEl.removeEventListener('seeked', done);
+                                    mediaEl.removeEventListener('canplay', done);
+                                    mediaEl.removeEventListener('error', done);
+                                    resolve();
                                 }
-                            }
-                        })
-                        if (addedAudio) {
-                            finalStream = new MediaStream([
-                                ...finalStream.getVideoTracks(),
-                                ...dest.stream.getAudioTracks()
-                            ])
-                            console.log('[RenderQueueProcessor] 🔊 Audio tracks successfully mixed into output stream');
-                        }
+                            };
+                            mediaEl.addEventListener('seeked', done);
+                            mediaEl.addEventListener('canplay', done);
+                            mediaEl.addEventListener('error', done);
+                            setTimeout(done, 150);
+                        }));
                     }
-                } catch (e) {
-                    console.warn('[RenderQueueProcessor] ⚠️ Audio mixing fallback:', e)
+                }
+            });
+        }
+
+        if (seekPromises.length > 0) {
+            await Promise.all(seekPromises);
+        }
+
+        // Force exact frame render after media seek completes
+        engine.forceRender();
+    }
+
+    /**
+     * Offline Audio Mix:
+     * Decodes source audio files for all audio/video clips in composition into AudioBuffers,
+     * uses OfflineAudioContext to render the exact mixed audio track for the work area's duration,
+     * respecting each clip's start time, duration, source offset, and volume keyframes.
+     */
+    const renderOfflineMixedAudioTrack = async (comp, workArea, assets, fpsValue, frameDuration) => {
+        try {
+            const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+            if (!AudioContextClass) return null;
+
+            const workDuration = Math.max(0.1, workArea[1] - workArea[0]);
+            const sampleRate = 48000;
+            const totalSamples = Math.ceil(workDuration * sampleRate);
+
+            const offlineCtx = new OfflineAudioContext(2, totalSamples, sampleRate);
+            let hasActiveAudio = false;
+
+            const audioFetchCache = new Map();
+
+            for (const track of comp.tracks || []) {
+                if (track.audioEnabled === false) continue;
+                for (const clip of track.clips || []) {
+                    const clipStart = clip.start || 0;
+                    const clipDuration = clip.duration || 10;
+                    const clipEnd = clipStart + clipDuration;
+
+                    if (clipStart >= workArea[1] || clipEnd <= workArea[0]) continue;
+
+                    const asset = assets.find(a => a.id === clip.assetId);
+                    if (!asset || (asset.type !== 'audio' && asset.type !== 'video') || !asset.url) continue;
+
+                    try {
+                        let audioBuffer = audioFetchCache.get(asset.url);
+                        if (!audioBuffer) {
+                            const res = await fetch(asset.url);
+                            const arrayBuffer = await res.arrayBuffer();
+                            audioBuffer = await offlineCtx.decodeAudioData(arrayBuffer);
+                            audioFetchCache.set(asset.url, audioBuffer);
+                        }
+
+                        if (!audioBuffer || audioBuffer.numberOfChannels === 0) continue;
+
+                        let playTimeInWorkArea = clipStart - workArea[0];
+                        let sourceOffset = clip.sourceOffset || 0;
+                        let durationToPlay = clip.duration || (audioBuffer.duration - sourceOffset);
+
+                        if (playTimeInWorkArea < 0) {
+                            const clipOverlapCut = Math.abs(playTimeInWorkArea);
+                            sourceOffset += clipOverlapCut;
+                            durationToPlay -= clipOverlapCut;
+                            playTimeInWorkArea = 0;
+                        }
+
+                        durationToPlay = Math.min(durationToPlay, workDuration - playTimeInWorkArea);
+                        if (durationToPlay <= 0) continue;
+
+                        const sourceNode = offlineCtx.createBufferSource();
+                        sourceNode.buffer = audioBuffer;
+
+                        const gainNode = offlineCtx.createGain();
+                        const baseVol = clip.volume !== undefined 
+                            ? Math.max(0, Math.min(100, clip.volume)) / 100 
+                            : (track.volume !== undefined ? Math.max(0, Math.min(100, track.volume)) / 100 : 1);
+
+                        gainNode.gain.setValueAtTime(baseVol, 0);
+
+                        // Respect volume keyframes if present
+                        if (clip.keyframes && clip.keyframes.volume && Array.isArray(clip.keyframes.volume)) {
+                            const sortedKfs = [...clip.keyframes.volume].sort((a, b) => a.time - b.time);
+                            sortedKfs.forEach(kf => {
+                                const kfTimeInWorkArea = kf.time - workArea[0];
+                                const kfVol = Math.max(0, Math.min(100, kf.value)) / 100;
+                                if (kfTimeInWorkArea >= 0 && kfTimeInWorkArea <= workDuration) {
+                                    gainNode.gain.linearRampToValueAtTime(kfVol, kfTimeInWorkArea);
+                                }
+                            });
+                        }
+
+                        sourceNode.connect(gainNode);
+
+                        let lastNode = gainNode;
+                        
+                        // Handle Audio Effects
+                        const audioEffects = track.effects?.filter(e => e.id.startsWith('audio-'));
+                        if (audioEffects && audioEffects.length > 0) {
+                            const chainNodes = buildAudioEffectChain(offlineCtx, audioEffects);
+                            lastNode.connect(chainNodes.input);
+                            lastNode = chainNodes.output;
+                            
+                            // Sample effects for every frame to support keyframed audio effects
+                            const numFrames = Math.ceil(durationToPlay / frameDuration);
+                            for (let i = 0; i <= numFrames; i++) {
+                                const localTimeOffset = playTimeInWorkArea + (i * frameDuration);
+                                const compTimeOffset = workArea[0] + localTimeOffset;
+                                const transform = getInterpolatedTransform(track.transform, compTimeOffset);
+                                updateAudioEffectChain(offlineCtx, chainNodes, audioEffects, transform, true, localTimeOffset);
+                            }
+                        }
+
+                        lastNode.connect(offlineCtx.destination);
+
+                        sourceNode.start(playTimeInWorkArea, sourceOffset, durationToPlay);
+                        hasActiveAudio = true;
+                    } catch (e) {
+                        console.warn('[RenderQueueProcessor] Offline audio decode warning for clip:', clip.id, e);
+                    }
                 }
             }
 
-            let mimeType = 'video/webm; codecs=vp9'
-            if (!MediaRecorder.isTypeSupported(mimeType)) {
-                mimeType = 'video/webm; codecs=vp8'
-            }
-            if (!MediaRecorder.isTypeSupported(mimeType)) {
-                mimeType = 'video/webm'
-            }
+            if (!hasActiveAudio) return null;
 
-            console.log(`[RenderQueueProcessor] 🎥 MediaRecorder chosen mimeType: "${mimeType}" for requested format: "${item.format}"`);
+            console.log('[RenderQueueProcessor] 🔊 Rendering offline mixed audio track with OfflineAudioContext...');
+            const renderedBuffer = await offlineCtx.startRendering();
+            console.log(`[RenderQueueProcessor] 🎵 Offline audio mix complete: ${renderedBuffer.duration.toFixed(2)}s (${renderedBuffer.numberOfChannels} ch, ${renderedBuffer.sampleRate} Hz)`);
+            return renderedBuffer;
+        } catch (err) {
+            console.warn('[RenderQueueProcessor] ⚠️ Offline audio rendering failed, skipping audio:', err);
+            return null;
+        }
+    }
 
-            let recorder
-            const recorderOptions = { 
-                mimeType,
-                videoBitsPerSecond: 50000000, // 50 Mbps for high quality / pixel perfect
-                audioBitsPerSecond: 320000    // 320 kbps for high quality audio
-            };
-            
-            try {
-                recorder = new MediaRecorder(finalStream, recorderOptions)
-            } catch (e) {
-                console.warn('[RenderQueueProcessor] ⚠️ Primary MediaRecorder init failed, falling back to default:', e);
-                recorder = new MediaRecorder(finalStream, { videoBitsPerSecond: 50000000 })
-            }
+    const renderSequenceItem = async (item, comp) => {
+        console.log(`[RenderQueueProcessor] 🖼️ Starting Offline PNG Sequence render for "${comp.name}" (${comp.width}x${comp.height}) | HighQuality 2x SSAA: ${!!item.highQuality}`);
+        const zip = new JSZip()
+        const fpsValue = item.fps || comp.fps || 30
+        const workArea = item.workArea || [0, comp.duration]
+        const duration = Math.max(0.1, workArea[1] - workArea[0])
+        const totalFrames = Math.ceil(duration * fpsValue)
+        const frameDuration = 1 / fpsValue
 
-            mediaRecorderRef.current = recorder
-            chunksRef.current = []
+        setIsPlaying(false)
 
-            recorder.ondataavailable = (e) => {
-                if (e.data && e.data.size > 0) {
-                    chunksRef.current.push(e.data)
-                    console.log(`[RenderQueueProcessor] 📦 Received chunk: ${e.data.size} bytes (Total chunks: ${chunksRef.current.length})`);
-                }
-            }
+        const canvas = getCanvas()
+        if (!canvas) throw new Error('Canvas element not found')
 
-            recorder.onstop = () => {
+        const engine = new RenderEngine(canvas, () => useStore.getState());
+
+        for (let currentFrame = 0; currentFrame < totalFrames; currentFrame++) {
+            if (!isRenderingAllRef.current) {
                 engine.stop();
-                let ext = item.format || 'webm'
-                if (item.format === 'mov') ext = 'mov'
-                else if (item.format === 'mp4') ext = 'mp4'
-                else if (recorder.mimeType?.includes('mp4')) ext = 'mp4'
-                else ext = 'webm'
-                
-                const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'video/webm' })
-                const sizeMB = (blob.size / 1024 / 1024).toFixed(2);
-                console.log(`[RenderQueueProcessor] 💾 Recording stopped. Final blob size: ${sizeMB} MB (${blob.size} bytes) | Format: .${ext}`);
+                throw new Error('Render cancelled');
+            }
 
-                const url = URL.createObjectURL(blob)
+            const t = workArea[0] + (currentFrame * frameDuration);
+            await syncFrameMedia(t, comp, engine);
+
+            const frameCanvas = getEncodingCanvas(canvas, comp, item.highQuality, item.resScale || 1.0);
+
+            await new Promise((resolve, reject) => {
+                frameCanvas.toBlob((blob) => {
+                    if (!blob) return reject(new Error(`Failed blob on frame ${currentFrame}`));
+                    const frameName = `frame_${String(currentFrame).padStart(5, '0')}.png`;
+                    zip.file(frameName, blob);
+                    resolve();
+                }, 'image/png');
+            });
+
+            const rawProgress = totalFrames > 0 ? ((currentFrame + 1) / totalFrames) * 100 : 0;
+            const safeProgress = isNaN(rawProgress) || !isFinite(rawProgress) ? 0 : Math.min(100, Math.max(0, rawProgress));
+            updateRenderQueueItem(item.id, { progress: safeProgress });
+
+            if (currentFrame % 5 === 0) {
+                await new Promise(r => setTimeout(r, 0));
+            }
+        }
+
+        engine.stop();
+        if (!isRenderingAllRef.current) {
+            console.log('[RenderQueueProcessor] 🛑 Render cancelled before zipping. Skipping download.');
+            return;
+        }
+
+        updateRenderQueueItem(item.id, { progress: 100, status: 'zipping' });
+        const zipBlob = await zip.generateAsync({ type: 'blob' });
+
+        if (!isRenderingAllRef.current) {
+            console.log('[RenderQueueProcessor] 🛑 Render cancelled after zipping. Skipping download.');
+            return;
+        }
+
+        const url = URL.createObjectURL(zipBlob);
+        const downloadName = `${comp.name.replace(/\s+/g, '_')}_Sequence.zip`;
+        updateRenderQueueItem(item.id, { downloadUrl: url, downloadName });
+        
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = downloadName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+    }
+
+    /**
+     * Mediabunny + WebCodecs Video Renderer:
+     * Supports MP4, MOV, and WebM formats with automatic audio track encoding.
+     * WebM route supports alpha transparency and VP9 codec.
+     */
+    const renderWithMediabunny = async (item, comp, engine, canvas, totalFrames, fpsValue, frameDuration, workArea, videoBitsPerSecond) => {
+        const formatType = item.format || 'mp4';
+        const isWebM = formatType === 'webm' || item.exportAlpha === true;
+        const isMov = formatType === 'mov';
+
+        let outputFormat;
+        let codec = 'avc';
+        let mimeType = 'video/mp4';
+        let ext = 'mp4';
+
+        if (isWebM) {
+            outputFormat = new WebMOutputFormat();
+            codec = 'vp9';
+            mimeType = 'video/webm';
+            ext = 'webm';
+        } else if (isMov) {
+            outputFormat = new MovOutputFormat();
+            codec = 'avc';
+            mimeType = 'video/quicktime';
+            ext = 'mov';
+        } else {
+            outputFormat = new Mp4OutputFormat();
+            codec = 'avc';
+            mimeType = 'video/mp4';
+            ext = 'mp4';
+        }
+
+        const resScale = item.resScale || 1.0;
+        console.log(`[RenderQueueProcessor] 🐰 Using Mediabunny WebCodecs offline renderer (${ext.toUpperCase()}) | FPS: ${fpsValue} | Bitrate: ${(videoBitsPerSecond / 1000000).toFixed(1)}Mbps | Codec: ${codec} | Scale: ${resScale}x`);
+
+        const encodeCanvas = getEncodingCanvas(canvas, comp, !!item.highQuality, resScale);
+
+        const target = new BufferTarget();
+        const output = new Output({
+            format: outputFormat,
+            target: target
+        });
+
+        const canvasSourceConfig = {
+            codec: codec,
+            bitrate: videoBitsPerSecond
+        };
+        if (isWebM || item.exportAlpha === true) {
+            canvasSourceConfig.alpha = 'keep';
+        }
+
+        const canvasSource = new CanvasSource(encodeCanvas, canvasSourceConfig);
+
+        output.addVideoTrack(canvasSource);
+
+        // Render offline mixed AudioBuffer using OfflineAudioContext
+        const assets = useStore.getState().assets;
+        const offlineAudioBuffer = await renderOfflineMixedAudioTrack(comp, workArea, assets, fpsValue, frameDuration);
+        let audioSource = null;
+
+        if (offlineAudioBuffer) {
+            audioSource = new AudioBufferSource({
+                codec: isWebM ? 'opus' : 'aac',
+                bitrate: 320000
+            });
+            output.addAudioTrack(audioSource);
+        }
+
+        await output.start();
+
+        if (offlineAudioBuffer && audioSource) {
+            await audioSource.add(offlineAudioBuffer);
+        }
+
+        for (let i = 0; i < totalFrames; i++) {
+            if (!isRenderingAllRef.current) {
+                output.cancel().catch(() => {});
+                throw new Error('Render cancelled');
+            }
+
+            const timestampSec = i * frameDuration;
+            const t = workArea[0] + timestampSec;
+
+            await syncFrameMedia(t, comp, engine);
+
+            if (item.highQuality) {
+                getEncodingCanvas(canvas, comp, true, resScale);
+            }
+
+            await canvasSource.add(timestampSec, frameDuration);
+
+            const rawProgress = totalFrames > 0 ? ((i + 1) / totalFrames) * 100 : 0;
+            const safeProgress = isNaN(rawProgress) || !isFinite(rawProgress) ? 0 : Math.min(100, Math.max(0, rawProgress));
+            updateRenderQueueItem(item.id, { progress: safeProgress });
+
+            if (i % 5 === 0) {
+                await new Promise(r => setTimeout(r, 0));
+            }
+        }
+
+        await output.finalize();
+
+        if (!isRenderingAllRef.current) {
+            console.log(`[RenderQueueProcessor] 🛑 Render cancelled. Skipping Mediabunny ${ext.toUpperCase()} download.`);
+            return;
+        }
+
+        const outBuffer = target.buffer;
+        const blob = new Blob([outBuffer], { type: mimeType });
+        const url = URL.createObjectURL(blob);
+        const downloadName = `${comp.name.replace(/\s+/g, '_')}_Render.${ext}`;
+
+        updateRenderQueueItem(item.id, { downloadUrl: url, downloadName });
+
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = downloadName;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+    }
+
+    const renderWithMediaRecorderOffline = async (item, comp, engine, canvas, totalFrames, fpsValue, frameDuration, workArea, videoBitsPerSecond) => {
+        const resScale = item.resScale || 1.0;
+        console.log(`[RenderQueueProcessor] 🎥 Using MediaRecorder offline frame capture fallback | HighQuality 2x SSAA: ${!!item.highQuality} | Scale: ${resScale}x`);
+        
+        const streamCanvas = getEncodingCanvas(canvas, comp, !!item.highQuality, resScale);
+        let finalStream = streamCanvas.captureStream(0);
+
+        let mimeType = 'video/webm; codecs=vp9';
+        if (!MediaRecorder.isTypeSupported(mimeType)) {
+            mimeType = 'video/webm; codecs=vp8';
+        }
+        if (!MediaRecorder.isTypeSupported(mimeType)) {
+            mimeType = 'video/webm';
+        }
+
+        const recorderOptions = {
+            mimeType,
+            videoBitsPerSecond: videoBitsPerSecond,
+            audioBitsPerSecond: 320000
+        };
+
+        let recorder;
+        try {
+            recorder = new MediaRecorder(finalStream, recorderOptions);
+        } catch (e) {
+            recorder = new MediaRecorder(finalStream);
+        }
+
+        mediaRecorderRef.current = recorder;
+        chunksRef.current = [];
+
+        recorder.ondataavailable = (e) => {
+            if (e.data && e.data.size > 0) {
+                chunksRef.current.push(e.data);
+            }
+        };
+
+        recorder.start(100);
+        const videoTrack = finalStream.getVideoTracks()[0];
+
+        for (let i = 0; i < totalFrames; i++) {
+            if (!isRenderingAllRef.current) {
+                if (recorder.state === 'recording') recorder.stop();
+                throw new Error('Render cancelled');
+            }
+
+            const t = workArea[0] + (i * frameDuration);
+            await syncFrameMedia(t, comp, engine);
+
+            if (item.highQuality) {
+                getEncodingCanvas(canvas, comp, true, resScale);
+            }
+
+            if (videoTrack && typeof videoTrack.requestFrame === 'function') {
+                videoTrack.requestFrame();
+            }
+
+            const rawProgress = totalFrames > 0 ? ((i + 1) / totalFrames) * 100 : 0;
+            const safeProgress = isNaN(rawProgress) || !isFinite(rawProgress) ? 0 : Math.min(100, Math.max(0, rawProgress));
+            updateRenderQueueItem(item.id, { progress: safeProgress });
+
+            await new Promise(r => setTimeout(r, Math.max(10, 1000 / fpsValue)));
+        }
+
+        return new Promise((resolve) => {
+            recorder.onstop = () => {
+                if (!isRenderingAllRef.current) {
+                    console.log('[RenderQueueProcessor] 🛑 Render cancelled. Skipping MediaRecorder download.');
+                    return resolve();
+                }
+
+                let ext = item.format || 'webm';
+                if (item.format === 'mov') ext = 'mov';
+                else if (item.format === 'mp4') ext = 'mp4';
+                else ext = 'webm';
+
+                const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'video/webm' });
+                const url = URL.createObjectURL(blob);
                 const downloadName = `${comp.name.replace(/\s+/g, '_')}_Render.${ext}`;
 
-                // Store url in render queue item for manual download if needed
-                updateRenderQueueItem(item.id, { downloadUrl: url, downloadName })
+                updateRenderQueueItem(item.id, { downloadUrl: url, downloadName });
                 
-                console.log(`[RenderQueueProcessor] ⬇️ Triggering auto-download: "${downloadName}"`);
-                const a = document.createElement('a')
-                a.href = url
-                a.download = downloadName
-                document.body.appendChild(a)
-                a.click()
-                document.body.removeChild(a)
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = downloadName;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                resolve();
+            };
 
-                if (audioCtx) audioCtx.close().catch(console.error)
-                resolve()
+            try { recorder.requestData(); } catch (e) {}
+            setTimeout(() => {
+                if (recorder.state === 'recording') recorder.stop();
+            }, 150);
+        });
+    }
+
+    const renderVideoItem = async (item, comp) => {
+        const fpsValue = item.fps || comp.fps || 30
+        const workArea = item.workArea || [0, comp.duration || 10]
+        
+        // Scale bitrate proportionally to composition resolution (Base: 10 Mbps for 1080p)
+        const pixels = (comp.width || 1920) * (comp.height || 1080);
+        const basePixels = 1920 * 1080;
+        const defaultBitrate = Math.round(10000000 * (pixels / basePixels));
+        const videoBitsPerSecond = item.bitrate || defaultBitrate
+
+        const duration = Math.max(0.1, workArea[1] - workArea[0])
+        const totalFrames = Math.ceil(duration * fpsValue)
+        const frameDuration = 1 / fpsValue
+
+        console.log(`[RenderQueueProcessor] 🎬 Starting Offline Deterministic Video render for "${comp.name}" | Format: ${item.format} | FPS: ${fpsValue} | Bitrate: ${(videoBitsPerSecond / 1000000).toFixed(1)}Mbps | Range: ${workArea[0]}s - ${workArea[1]}s (${totalFrames} frames)`);
+
+        setIsPlaying(false)
+
+        const canvas = getCanvas()
+        if (!canvas) throw new Error('Export canvas not found')
+
+        const engine = new RenderEngine(canvas, () => useStore.getState());
+        const hasWebCodecs = typeof window.VideoEncoder === 'function' && typeof window.VideoFrame === 'function';
+
+        // Mediabunny WebCodecs Renderer supporting MP4, MOV, and WebM (with Alpha)
+        if (hasWebCodecs) {
+            try {
+                return await renderWithMediabunny(item, comp, engine, canvas, totalFrames, fpsValue, frameDuration, workArea, videoBitsPerSecond);
+            } catch (mbErr) {
+                console.warn(`[RenderQueueProcessor] ⚠️ Mediabunny ${item.format} export failed, falling back to MediaRecorder offline render:`, mbErr);
             }
+        }
 
-            const recorderStartTime = performance.now()
-            recorder.start(100) // Collect chunks every 100ms
-            console.log('[RenderQueueProcessor] ▶️ MediaRecorder started');
-            
-            // Progress tracker
-            const interval = setInterval(() => {
-                if (!isRenderingAllRef.current) {
-                    clearInterval(interval)
-                    engine.stop();
-                    setIsPlaying(false)
-                    if (mediaRecorderRef.current?.state === 'recording') {
-                        mediaRecorderRef.current.stop()
-                    }
-                    console.log('[RenderQueueProcessor] ⚠️ Render loop cancelled by user');
-                    return reject(new Error('Render cancelled'))
-                }
-
-                const current = useStore.getState().currentTime
-                const duration = Math.max(0.1, workArea[1] - workArea[0])
-                const progress = ((current - workArea[0]) / duration) * 100
-
-                updateRenderQueueItem(item.id, { progress: Math.min(100, Math.max(0, progress)) })
-                console.log(`[RenderQueueProcessor] ⏳ Progress: ${Math.round(progress)}% (${current.toFixed(2)}s / ${workArea[1]}s)`);
-
-                if (current >= workArea[1]) {
-                    clearInterval(interval)
-                    setIsPlaying(false)
-
-                    const elapsed = performance.now() - recorderStartTime;
-                    const minDuration = 1500; // Minimum 1.5s real time for MediaRecorder encoder init
-                    const waitTime = Math.max(150, minDuration - elapsed);
-
-                    console.log(`[RenderQueueProcessor] 🏁 Reached end of work area (Elapsed: ${Math.round(elapsed)}ms). Flushing & stopping MediaRecorder in ${Math.round(waitTime)}ms...`);
-                    
-                    try { mediaRecorderRef.current?.requestData() } catch (e) {}
-                    setTimeout(() => {
-                        if (mediaRecorderRef.current?.state === 'recording') {
-                            mediaRecorderRef.current.stop()
-                        }
-                    }, waitTime)
-                }
-            }, 100)
-        })
+        return await renderWithMediaRecorderOffline(item, comp, engine, canvas, totalFrames, fpsValue, frameDuration, workArea, videoBitsPerSecond);
     }
 
     const startRenderQueue = async () => {
         isRenderingAllRef.current = true
-        useStore.setState({ isExporting: true })
+        useStore.setState({ isExporting: true, isPlaying: false })
         console.log('[RenderQueueProcessor] 🏁 startRenderQueue invoked. Setting isExporting: true');
 
         const originalCompId = useStore.getState().activeCompositionId
         const originalWorkArea = useStore.getState().workArea
-        const currentQueue = useStore.getState().renderQueue;
+        let currentQueue = useStore.getState().renderQueue;
 
         console.log(`[RenderQueueProcessor] 📋 Queue contains ${currentQueue.length} items.`);
+
+        if (currentQueue.length > 0 && currentQueue.every(item => item.status === 'done')) {
+            console.log('[RenderQueueProcessor] 🔄 All items in queue are done. Resetting all items to pending for re-render...');
+            currentQueue.forEach(item => {
+                if (item.downloadUrl) {
+                    try { URL.revokeObjectURL(item.downloadUrl); } catch (_) {}
+                }
+                updateRenderQueueItem(item.id, { status: 'pending', downloadUrl: null, downloadName: null, progress: 0 });
+            });
+            currentQueue = useStore.getState().renderQueue;
+        }
 
         for (let i = 0; i < currentQueue.length; i++) {
             const item = currentQueue[i]
@@ -324,15 +608,38 @@ export default function RenderQueueProcessor() {
             }
 
             const itemWorkArea = item.workArea || [0, comp.duration || 10];
-            console.log(`[RenderQueueProcessor] 🎯 Setting activeComp: ${item.compId}, exportAlpha: ${item.exportAlpha}, workArea: [${itemWorkArea[0]}, ${itemWorkArea[1]}]`);
+
+            const qualityPreset = item.qualityPreset || (item.highQuality ? 'high' : 'standard');
+            let exportShutterSamples = 12;
+            let exportSuperSample = false;
+
+            if (qualityPreset === 'draft') {
+                exportShutterSamples = 4;
+                exportSuperSample = false;
+            } else if (qualityPreset === 'standard') {
+                exportShutterSamples = 12;
+                exportSuperSample = false;
+            } else if (qualityPreset === 'high') {
+                exportShutterSamples = 24;
+                exportSuperSample = true;
+            }
+
+            const resScale = item.resScale || 1.0;
+
+            console.log(`[RenderQueueProcessor] 🎯 Setting activeComp: ${item.compId}, exportAlpha: ${item.exportAlpha}, workArea: [${itemWorkArea[0]}, ${itemWorkArea[1]}], Format: ${item.format}, Preset: ${qualityPreset}, Scale: ${resScale}x`);
 
             useStore.setState({ 
                 activeCompositionId: item.compId,
                 exportAlpha: item.exportAlpha,
-                workArea: itemWorkArea
+                exportSuperSample: exportSuperSample,
+                exportShutterSamples: exportShutterSamples,
+                exportResScale: resScale,
+                workArea: itemWorkArea,
+                currentTime: itemWorkArea[0],
+                isPlaying: false
             })
             
-            await new Promise(r => setTimeout(r, 300))
+            await new Promise(r => setTimeout(r, 100))
 
             try {
                 if (item.format === 'png-sequence') {
@@ -355,6 +662,8 @@ export default function RenderQueueProcessor() {
         isRenderingAllRef.current = false
         useStore.setState({ 
             isExporting: false, 
+            exportSuperSample: false,
+            exportResScale: 1.0,
             activeCompositionId: originalCompId, 
             workArea: originalWorkArea,
             startRenderCommand: false 

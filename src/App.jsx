@@ -10,6 +10,7 @@ import StatusBar from "./components/StatusBar"
 import Modals from "./components/Modals"
 import ShortcutsModal from "./components/ShortcutsModal"
 import SolidModal from "./components/SolidModal"
+import GenerateSubtitlesModal from "./components/GenerateSubtitlesModal"
 import GlobalContextMenu from "./components/GlobalContextMenu"
 import ProjectManager from "./components/ProjectManager"
 
@@ -277,6 +278,7 @@ function App() {
         <Modals />
         <ShortcutsModal />
         <SolidModal />
+        <GenerateSubtitlesModal />
         <TabCustomizerModal />
         <CustomAlertDialog />
         <RenderQueueProcessor />

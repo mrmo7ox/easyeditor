@@ -35,6 +35,7 @@ export default function TopMenuBar() {
             format: 'mp4',
             exportAlpha: state.exportAlpha,
             fps: 30,
+            bitrate: 10000000,
             workArea: [...state.workArea]
         })
         state.openRenderQueue()

@@ -1,8 +1,8 @@
-import React from 'react'
+import React, { useState } from 'react'
 import useStore from '../store/useStore'
 import ScrubbableInput from './ScrubbableInput'
 import { getInterpolatedTransform, getInterpolatedValue } from '../utils/interpolation'
-import { Sliders, Trash2, Sparkles } from 'lucide-react'
+import { Sliders, Trash2, Sparkles, Volume2, VolumeX, Move, Link, Unlink } from 'lucide-react'
 
 export default function EffectControls() {
     const activeCompositionId = useStore(state => state.activeCompositionId)
@@ -12,6 +12,8 @@ export default function EffectControls() {
     const removeTrackEffect = useStore(state => state.removeTrackEffect)
     const selectedClip = useStore(state => state.selectedClip)
     const currentTime = useStore(state => state.currentTime)
+
+    const [lockScaleRatio, setLockScaleRatio] = useState(true)
 
     let selectedTrack = null
     if (activeComp && selectedClip) {
@@ -25,45 +27,45 @@ export default function EffectControls() {
         updateActiveComposition(comp => {
             const newTracks = comp.tracks.map(t => {
                 if (t.id === selectedTrack.id) {
-                    const oldProp = t.transform[key];
-                    const newProp = typeof oldProp === 'number' || Array.isArray(oldProp)
-                        ? { value: oldProp, keyframes: [] }
-                        : { ...oldProp };
+                    const oldProp = t.transform?.[key];
+                    let newProp;
+                    if (typeof oldProp === 'object' && oldProp !== null && 'value' in oldProp) {
+                        newProp = { ...oldProp, keyframes: [...(oldProp.keyframes || [])] };
+                    } else {
+                        newProp = { value: oldProp ?? value, keyframes: [] };
+                    }
 
-                    newProp.keyframes = newProp.keyframes || [];
                     const time = currentTime;
                     const existingIdx = newProp.keyframes.findIndex(k => Math.abs(k.time - time) < 0.01);
-                    let targetObj = newProp;
 
                     if (existingIdx >= 0) {
-                        targetObj = newProp.keyframes[existingIdx];
+                        newProp.keyframes[existingIdx] = { ...newProp.keyframes[existingIdx], value };
                     } else if (newProp.keyframes.length > 0) {
-                        const interpolated = getInterpolatedValue(newProp, time);
                         const newKf = {
-                            id: 'k' + Date.now(),
+                            id: 'k' + Date.now() + Math.random(),
                             time: time,
-                            value: Array.isArray(interpolated) ? [...interpolated] : interpolated,
+                            value: Array.isArray(value) ? [...value] : value,
                             easing: 'linear'
                         };
                         newProp.keyframes.push(newKf);
                         newProp.keyframes.sort((a, b) => a.time - b.time);
-                        targetObj = newKf;
+                    } else {
+                        newProp.value = value;
                     }
 
-                    targetObj.value = value;
                     return {
                         ...t,
                         transform: {
                             ...t.transform,
                             [key]: newProp
                         }
-                    }
+                    };
                 }
                 return t;
-            })
-            return { ...comp, tracks: newTracks }
-        })
-    }
+            });
+            return { ...comp, tracks: newTracks };
+        });
+    };
 
     const toggleKeyframe = (key) => {
         if (!selectedTrack) return;
@@ -182,6 +184,68 @@ export default function EffectControls() {
                                             className="w-14 bg-black/40 border border-ae-border rounded px-1 text-ae-accent font-mono text-right outline-none focus:border-ae-accent"
                                             value={currentStrokeWidth}
                                             onChange={(val) => updateShapeProp('strokeWidth', Math.max(0, val))}
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+                        );
+                    })()}
+
+                    {/* Audio Options Section */}
+                    {selectedTrack && (selectedTrack.type === 'audio' || selectedTrack.type === 'video' || selectedTrack.type === 'composition' || selectedTrack.transform?.volume !== undefined || selectedTrack.clips?.some(c => {
+                        const a = assets.find(ass => ass.id === c.assetId);
+                        return a && (a.type === 'audio' || a.type === 'video' || a.type === 'composition');
+                    })) && (() => {
+                        const volumeProp = selectedTrack?.transform?.volume;
+                        const hasVolumeKf = volumeProp?.keyframes?.some(k => Math.abs(k.time - currentTime) < 0.01);
+                        const isVolumeAnimated = (volumeProp?.keyframes?.length || 0) > 0;
+                        const currentVolume = transform.volume ?? 100;
+                        const isMuted = selectedTrack?.audioEnabled === false;
+
+                        const toggleAudioEnabled = () => {
+                            updateActiveComposition(comp => ({
+                                ...comp,
+                                tracks: comp.tracks.map(t => t.id === selectedTrack.id ? { ...t, audioEnabled: t.audioEnabled === false ? true : false } : t)
+                            }));
+                        };
+
+                        return (
+                            <div className="bg-black/30 border border-ae-border/60 rounded p-2.5 space-y-2">
+                                <div className="font-semibold text-ae-text text-xs pb-1 border-b border-white/10 flex items-center justify-between">
+                                    <div className="flex items-center gap-1.5">
+                                        <Volume2 className="w-3.5 h-3.5 text-green-400" />
+                                        <span className="text-white font-bold">Audio Options</span>
+                                    </div>
+                                    <button
+                                        onClick={toggleAudioEnabled}
+                                        type="button"
+                                        className={`px-2 py-0.5 rounded text-[10px] flex items-center gap-1 font-mono transition-colors ${
+                                            isMuted ? 'bg-red-500/20 text-red-400 border border-red-500/40' : 'bg-green-500/20 text-green-400 border border-green-500/40'
+                                        }`}
+                                    >
+                                        {isMuted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
+                                        {isMuted ? 'Muted' : 'Enabled'}
+                                    </button>
+                                </div>
+                                <div className="space-y-2 pt-1">
+                                    <div className="flex justify-between items-center text-2xs group/ctrl">
+                                        <div className="flex items-center gap-1">
+                                            <button
+                                                type="button"
+                                                onClick={() => toggleKeyframe('volume')}
+                                                title={hasVolumeKf ? "Remove Volume Keyframe" : "Add Volume Keyframe"}
+                                                className={`text-[10px] transition-colors ${
+                                                    hasVolumeKf ? 'text-ae-accent font-bold scale-110' : isVolumeAnimated ? 'text-blue-400 hover:text-white' : 'text-ae-muted/30 group-hover/ctrl:text-ae-muted'
+                                                }`}
+                                            >
+                                                {hasVolumeKf || isVolumeAnimated ? '◆' : '◇'}
+                                            </button>
+                                            <span className="text-ae-muted">Volume (%)</span>
+                                        </div>
+                                        <ScrubbableInput
+                                            className="w-16 bg-black/40 border border-ae-border rounded px-1 text-ae-accent font-mono text-right outline-none focus:border-ae-accent"
+                                            value={currentVolume}
+                                            onChange={(val) => updateTransform('volume', Math.max(0, val))}
                                         />
                                     </div>
                                 </div>

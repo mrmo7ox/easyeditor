@@ -385,12 +385,13 @@ export default function Viewport() {
     return () => engine.stop()
   }, [activeComp?.id])
 
-  const gizmoTrack = activeComp?.tracks?.find(t => t.id === selectedTrack)
+  const selectedClip = useStore(state => state.selectedClip)
+  const gizmoTrack = activeComp?.tracks?.find(t => t.id === (selectedClip?.trackId || selectedTrack))
   const gizmoTransform = gizmoTrack ? getInterpolatedTransform(gizmoTrack?.transform, currentTime) : null
 
   let gizmoW = 100, gizmoH = 100, gizmoCX = 0, gizmoCY = 0
   if (gizmoTrack) {
-    const clip = gizmoTrack.clips?.find(c => currentTime >= c.start && currentTime < c.start + c.duration)
+    const clip = gizmoTrack.clips?.find(c => currentTime >= c.start && currentTime < c.start + c.duration) || gizmoTrack.clips?.[0]
     if (gizmoTrack.type === 'solid' || clip?.isSolid) {
         const asset = clip ? assets.find(a => a.id === clip.assetId) : null;
         gizmoW = clip?.solidWidth || asset?.width || compW;
@@ -452,8 +453,11 @@ export default function Viewport() {
         const asset = clip ? assets.find(a => a.id === clip.assetId) : null
         if (asset) {
             const mediaEl = window.__mediaElements?.get(asset.id);
-            gizmoW = mediaEl?.naturalWidth || mediaEl?.videoWidth || asset.width || 100;
-            gizmoH = mediaEl?.naturalHeight || mediaEl?.videoHeight || asset.height || 100;
+            gizmoW = mediaEl?.naturalWidth || mediaEl?.videoWidth || asset.width || (asset.type === 'composition' || asset.type === 'video' || asset.type === 'image' ? compW : 400);
+            gizmoH = mediaEl?.naturalHeight || mediaEl?.videoHeight || asset.height || (asset.type === 'composition' || asset.type === 'video' || asset.type === 'image' ? compH : 300);
+        } else {
+            gizmoW = gizmoTrack.width || compW || 400;
+            gizmoH = gizmoTrack.height || compH || 300;
         }
     }
   }
@@ -719,6 +723,10 @@ export default function Viewport() {
     } else {
       document.body.style.cursor = mode === 'move' ? 'grabbing' : (cursorClass || 'crosshair');
     }
+
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+
     return () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp) }
   }, [gizmoTrack, activeComp, currentTime, viewZoom, viewPan, updateActiveComposition, commitHistory, compW, compH])
 

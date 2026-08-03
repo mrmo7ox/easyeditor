@@ -19,6 +19,7 @@ export const makeDefaultTransform = (compW = 1920, compH = 1080) => ({
     scale:    { value: [100, 100], keyframes: [] },
     rotation: { value: 0,   keyframes: [] },
     opacity:  { value: 100, keyframes: [] },
+    volume:   { value: 100, keyframes: [] },
 })
 
 /** Generate a random light pastel hex (used for track colour swatches) */

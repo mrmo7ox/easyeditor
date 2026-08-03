@@ -65,18 +65,35 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
 
     const handleNodeInteraction = (e, kf, draggedDim) => {
         e.stopPropagation();
-        setSelectedKeyframes([{ trackId: track.id, propKey, keyframeId: kf.id }]);
+
+        const currentSelectedKeyframes = useStore.getState().selectedKeyframes;
+        const isAlreadySelected = currentSelectedKeyframes.some(
+            sk => sk.trackId === track.id && sk.propKey === propKey && sk.keyframeId === kf.id
+        );
+
+        let activeSelection;
+        if (!isAlreadySelected) {
+            activeSelection = [{ trackId: track.id, propKey, keyframeId: kf.id }];
+            setSelectedKeyframes(activeSelection);
+        } else {
+            activeSelection = currentSelectedKeyframes;
+        }
 
         const startX = e.clientX;
         const startY = e.clientY;
-        const initialTime = kf.time;
-        
-        let initialValue;
-        if (isArrayProperty) {
-            initialValue = idx !== null ? kf.value[idx] : kf.value[draggedDim];
-        } else {
-            initialValue = kf.value;
-        }
+
+        const currentComp = useStore.getState().assets.find(a => a.id === useStore.getState().activeCompositionId);
+
+        const initialKeyframeStates = activeSelection.map(sk => {
+            const targetTrack = currentComp?.tracks?.find(t => t.id === sk.trackId);
+            const targetProp = targetTrack?.transform?.[sk.propKey];
+            const targetKf = targetProp?.keyframes?.find(k => k.id === sk.keyframeId);
+            return {
+                ...sk,
+                initialTime: targetKf ? targetKf.time : 0,
+                initialValue: targetKf ? (Array.isArray(targetKf.value) ? [...targetKf.value] : targetKf.value) : 0
+            };
+        });
 
         const graphContainer = e.currentTarget.parentElement;
         const rect = graphContainer.getBoundingClientRect();
@@ -97,40 +114,57 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
                 }
             }
 
-            const deltaX = rawDx * secondsPerPixel;
-            const deltaY = rawDy * valuePerPixel;
-
-            const newTime = Math.max(0, initialTime + deltaX);
-            const newValue = initialValue - deltaY;
+            const deltaTime = rawDx * secondsPerPixel;
+            const deltaValue = rawDy * valuePerPixel;
 
             updateActiveComposition(comp => ({
                 ...comp,
                 tracks: comp.tracks.map(t => {
-                    if (t.id === track.id) {
-                        const prop = t.transform[propKey];
+                    let trackModified = false;
+                    const newTransform = { ...t.transform };
+
+                    Object.keys(newTransform).forEach(pKey => {
+                        const prop = newTransform[pKey];
                         if (prop && prop.keyframes) {
+                            let propModified = false;
                             const newKeyframes = prop.keyframes.map(k => {
-                                if (k.id === kf.id) {
-                                    let finalVal = Array.isArray(k.value) ? [...k.value] : k.value;
+                                const initKf = initialKeyframeStates.find(
+                                    ikf => ikf.trackId === t.id && ikf.propKey === pKey && ikf.keyframeId === k.id
+                                );
+                                if (initKf) {
+                                    propModified = true;
+                                    trackModified = true;
+
+                                    const newTime = Math.max(0, initKf.initialTime + deltaTime);
+
+                                    let finalVal = Array.isArray(initKf.initialValue) 
+                                        ? [...initKf.initialValue] 
+                                        : initKf.initialValue;
+
                                     if (Array.isArray(finalVal)) {
-                                        finalVal[idx !== null ? idx : draggedDim] = newValue;
+                                        const dimIdx = idx !== null ? idx : draggedDim;
+                                        if (dimIdx !== undefined && dimIdx !== null) {
+                                            finalVal[dimIdx] = initKf.initialValue[dimIdx] - deltaValue;
+                                        }
                                     } else {
-                                        finalVal = newValue;
+                                        finalVal = initKf.initialValue - deltaValue;
                                     }
+
                                     return { ...k, time: newTime, value: finalVal };
                                 }
                                 return k;
                             });
-                            return {
-                                ...t,
-                                transform: {
-                                    ...t.transform,
-                                    [propKey]: { ...prop, keyframes: newKeyframes.sort((a, b) => a.time - b.time) }
-                                }
-                            };
+
+                            if (propModified) {
+                                newTransform[pKey] = {
+                                    ...prop,
+                                    keyframes: newKeyframes.sort((a, b) => a.time - b.time)
+                                };
+                            }
                         }
-                    }
-                    return t;
+                    });
+
+                    return trackModified ? { ...t, transform: newTransform } : t;
                 })
             }));
         };
@@ -142,7 +176,7 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
 
         document.addEventListener('mousemove', onMouseMove);
         document.addEventListener('mouseup', onMouseUp);
-    }
+    };
 
     const handleDoubleClick = (e, kfId) => {
         e.stopPropagation();

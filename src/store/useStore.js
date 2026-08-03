@@ -125,25 +125,58 @@ const useStore = create((set, get) => ({
             return state;
         }
         const currentWorkArea = item.workArea || [...state.workArea];
+        
+        let lastSettings = {
+            format: 'mp4',
+            resScale: 1.0,
+            bitrate: 10000000,
+            qualityPreset: 'high',
+            exportAlpha: false,
+            fps: 30
+        };
+        try {
+            const saved = localStorage.getItem('easyeditor_last_export_settings');
+            if (saved) lastSettings = { ...lastSettings, ...JSON.parse(saved) };
+        } catch (e) {}
+
+        const newItem = {
+            id: 'rq_' + Date.now() + Math.random().toString(36).slice(2, 5),
+            status: 'queued',
+            progress: 0,
+            ...lastSettings,
+            ...item,
+            workArea: currentWorkArea
+        };
+        if (!newItem.qualityPreset) {
+            newItem.qualityPreset = newItem.highQuality ? 'high' : 'standard';
+        }
+        newItem.highQuality = newItem.qualityPreset === 'high';
+
         return { 
-            renderQueue: [
-                ...state.renderQueue, 
-                { 
-                    id: 'rq_' + Date.now() + Math.random().toString(36).slice(2, 5), 
-                    status: 'queued', 
-                    progress: 0, 
-                    ...item,
-                    workArea: currentWorkArea
-                }
-            ] 
+            renderQueue: [...state.renderQueue, newItem] 
         };
     }),
     removeFromRenderQueue: (id) => set((state) => ({
         renderQueue: state.renderQueue.filter(i => i.id !== id)
     })),
-    updateRenderQueueItem: (id, updates) => set((state) => ({
-        renderQueue: state.renderQueue.map(i => i.id === id ? { ...i, ...updates } : i)
-    })),
+    updateRenderQueueItem: (id, updates) => set((state) => {
+        try {
+            const saved = localStorage.getItem('easyeditor_last_export_settings');
+            const current = saved ? JSON.parse(saved) : {};
+            localStorage.setItem('easyeditor_last_export_settings', JSON.stringify({ ...current, ...updates }));
+        } catch (e) {}
+
+        return {
+            renderQueue: state.renderQueue.map(i => {
+                if (i.id !== id) return i;
+                const next = { ...i, ...updates };
+                if (updates.qualityPreset) {
+                    next.highQuality = updates.qualityPreset === 'high';
+                }
+                return next;
+            })
+        };
+    }),
     clearRenderQueue: () => set({ renderQueue: [] }),
     openRenderQueue: () => {
         const state = get();
@@ -417,6 +450,11 @@ const useStore = create((set, get) => ({
     }),
 
     setShowShortcutsModal: (show) => set({ showShortcutsModal: show }),
+    showSubtitlesModal: false,
+    subtitlesSourceTrackId: null,
+    setShowSubtitlesModal: (show) => set({ showSubtitlesModal: show }),
+    setSubtitlesSourceTrackId: (id) => set({ subtitlesSourceTrackId: id }),
+    openSubtitlesModal: (trackId) => set({ showSubtitlesModal: true, subtitlesSourceTrackId: trackId }),
     setAccentColor: (color) => set({ accentColor: color }),
     updateShortcut: (action, code) => set(state => ({ shortcuts: { ...state.shortcuts, [action]: code } })),
 
@@ -693,10 +731,28 @@ const useStore = create((set, get) => ({
         if (prevTime !== -Infinity) setCurrentTime(prevTime);
     },
     setKeyframeEasing: (easingType) => {
+        const { selectedKeyframes, selectedTrack, activeCompositionId, assets, updateActiveComposition } = get();
+
+        // Check if there are target keyframes before committing history
+        let hasTargetKeyframes = false;
+        if (selectedKeyframes.length > 0) {
+            hasTargetKeyframes = true;
+        } else if (selectedTrack) {
+            const comp = assets.find(a => a.id === activeCompositionId);
+            if (comp) {
+                const track = comp.tracks.find(t => t.id === selectedTrack);
+                if (track && track.transform) {
+                    hasTargetKeyframes = Object.values(track.transform).some(
+                        prop => prop && Array.isArray(prop.keyframes) && prop.keyframes.length > 0
+                    );
+                }
+            }
+        }
+
+        if (!hasTargetKeyframes) return;
+
         get().commitHistory();
-        const { selectedKeyframes, updateActiveComposition } = get();
-        if (selectedKeyframes.length === 0) return;
-        
+
         updateActiveComposition(comp => ({
             ...comp,
             tracks: comp.tracks.map(t => {
@@ -706,7 +762,8 @@ const useStore = create((set, get) => ({
                     if (newTransform[propKey] && newTransform[propKey].keyframes) {
                         const newKeyframes = newTransform[propKey].keyframes.map(k => {
                             const isExplicitlySelected = selectedKeyframes.some(sk => sk.trackId === t.id && sk.propKey === propKey && sk.keyframeId === k.id);
-                            if (isExplicitlySelected) {
+                            const isTrackSelected = (selectedKeyframes.length === 0 && selectedTrack === t.id);
+                            if (isExplicitlySelected || isTrackSelected) {
                                 trackUpdated = true;
                                 let newEasing = easingType;
                                 if (k.easing === 'bezier' && easingType === 'bezier') newEasing = 'linear';
@@ -721,7 +778,7 @@ const useStore = create((set, get) => ({
                                 }
 
                                 if (newEasing === 'bounce' || newEasing === 'elastic') {
-                                    newKf.bounceParams = newKf.bounceParams || { height: 1.0, bounces: 4, elasticity: 0.5 };
+                                    newKf.bounceParams = newKf.bounceParams || { height: 1.0, gravity: 1.0, frequency: 8.0, maxBounces: 4 };
                                 }
                                 return newKf;
                             }
@@ -752,7 +809,7 @@ const useStore = create((set, get) => ({
                                 return {
                                     ...k,
                                     bounceParams: {
-                                        ...(k.bounceParams || { height: 1.0 }),
+                                        ...(k.bounceParams || { height: 1.0, gravity: 1.0, frequency: 8.0, maxBounces: 4 }),
                                         ...params
                                     }
                                 };

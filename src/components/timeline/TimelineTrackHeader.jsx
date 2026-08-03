@@ -195,7 +195,7 @@ export default function TimelineTrackHeader({
     }
 
     return (
-        <div ref={headersRef} className="w-[380px] bg-ae-panel border-r border-ae-border overflow-hidden shrink-0 pb-10 z-50 relative flex flex-col">
+        <div ref={headersRef} className="w-[380px] bg-ae-panel border-r border-ae-border overflow-hidden shrink-0 pb-10 z-50 relative flex flex-col" onClick={() => { setSelectedTrack(null); useStore.getState().setSelectedClip(null); }}>
             {activeComp.tracks?.map((track, i) => {
                 const isSelected = selectedTrack === track.id
                 const rowTextColor = isSelected ? getContrastColor(accentColor) : undefined
@@ -203,10 +203,15 @@ export default function TimelineTrackHeader({
                 // Exclude current track from parent options to prevent circular dependency
                 const parentOptions = activeComp.tracks.filter(t => t.id !== track.id)
                 
-                // Dynamically determine if this is an audio track
-                const isAudioTrack = track.type === 'audio' || (track.clips && track.clips.length > 0 && track.clips.every(c => {
+                // Dynamically determine track audio/video capabilities
+                const isPureAudioTrack = track.type === 'audio' || (track.clips && track.clips.length > 0 && track.clips.every(c => {
                     const a = assets.find(ass => ass.id === c.assetId);
                     return a && a.type === 'audio';
+                }));
+
+                const hasAudio = track.type === 'audio' || track.type === 'video' || track.type === 'composition' || track.transform?.volume !== undefined || (track.clips && track.clips.some(c => {
+                    const a = assets.find(ass => ass.id === c.assetId);
+                    return a && (a.type === 'audio' || a.type === 'video' || a.type === 'composition');
                 }));
 
                 return (
@@ -224,7 +229,7 @@ export default function TimelineTrackHeader({
                             }}
                             className={`h-7 border-b border-ae-border flex items-center px-2 text-2xs cursor-pointer select-none group transition-colors ${isSelected ? 'bg-ae-accent' : (i % 2 === 0 ? 'bg-ae-track' : 'bg-ae-trackAlt')}`}
                             style={isSelected ? { backgroundColor: accentColor } : {}}
-                            onClick={() => setSelectedTrack(track.id)}
+                            onClick={(e) => { e.stopPropagation(); setSelectedTrack(track.id); }}
                             onContextMenu={(e) => handleTrackContextMenu(e, track)}
                         >
                             {/* Expand */}
@@ -278,7 +283,7 @@ export default function TimelineTrackHeader({
                             </div>
 
                             {/* Motion Blur */}
-                            {!isAudioTrack && (
+                            {!isPureAudioTrack && (
                             <div className="w-5 text-center flex items-center justify-center mr-1">
                                 <button
                                     className={`w-5 h-5 flex items-center justify-center rounded hover:bg-black/10 ${track.motionBlur ? '' : 'opacity-30'}`}
@@ -292,7 +297,7 @@ export default function TimelineTrackHeader({
                             )}
 
                             {/* Blend Mode */}
-                            {!isAudioTrack && (
+                            {!isPureAudioTrack && (
                             <select
                                 className="w-[65px] bg-[#1a1a1a] text-white text-[9px] border border-[#333] rounded outline-none mr-2 cursor-pointer hover:border-[#858585] py-0.5 px-1 shrink-0"
                                 onFocus={e => e.target.style.borderColor = accentColor}
@@ -327,7 +332,7 @@ export default function TimelineTrackHeader({
                             </span>
 
                             {/* 🔗 PARENT DROPDOWN */}
-                            {!isAudioTrack && (
+                            {!isPureAudioTrack && (
                             <div className="flex-1 flex justify-end">
                                 <div className="flex items-center gap-1 group/parent" title="Link to Parent Layer">
                                     <svg className={`w-3 h-3 ${track.parentId ? 'opacity-100' : 'opacity-20'} transition-opacity`} style={{ color: rowTextColor || 'var(--ae-muted)' }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -486,7 +491,7 @@ export default function TimelineTrackHeader({
                                     )}
 
                                     {/* TRANSFORM GROUP - OPEN BY DEFAULT */}
-                                    {!isAudioTrack && (
+                                    {!isPureAudioTrack && (
                                         <>
                                             <div
                                                 onClick={() => toggleTrackGroup(track.id, 'Transform', true)}
@@ -513,8 +518,26 @@ export default function TimelineTrackHeader({
                                     {/* Camera Specific */}
                                     {track.transform.fov && renderInlineProperty(track.id, track.transform, 'FOV', 'fov', false, null, '°')}
                                     {track.transform.zoom && renderInlineProperty(track.id, track.transform, 'Zoom', 'zoom', false, null, '%')}
-                                    {/* Audio Specific */}
-                                    {isAudioTrack && renderInlineProperty(track.id, track.transform.volume ? track.transform : { ...track.transform, volume: { value: 100, keyframes: [] } }, 'Volume', 'volume', false, null, '%')}
+                                    {/* AUDIO GROUP */}
+                                    {hasAudio && (
+                                        <>
+                                            <div
+                                                onClick={() => toggleTrackGroup(track.id, 'Audio', true)}
+                                                className="pl-6 pr-2 h-5 bg-black/40 border-b border-white/5 text-[10px] font-semibold flex items-center gap-1 cursor-pointer hover:bg-white/5 select-none transition-colors"
+                                            >
+                                                {isGroupOpen(track.id, 'Audio', true) ? (
+                                                    <ChevronDown className="w-3 h-3 text-green-400" />
+                                                ) : (
+                                                    <ChevronRight className="w-3 h-3 text-ae-muted" />
+                                                )}
+                                                <span className="uppercase tracking-wider text-green-400 font-mono text-[9px]">Audio</span>
+                                            </div>
+
+                                            {isGroupOpen(track.id, 'Audio', true) && (
+                                                renderInlineProperty(track.id, track.transform.volume ? track.transform : { ...track.transform, volume: { value: 100, keyframes: [] } }, 'Volume', 'volume', false, null, '%')
+                                            )}
+                                        </>
+                                    )}
                                     {/* Effects Properties Sub-Group - Collapsed by default */}
                                     {track.effects && track.effects.length > 0 && (
                                         <>

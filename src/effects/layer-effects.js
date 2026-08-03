@@ -261,6 +261,69 @@ export const LAYER_EFFECTS = [
     controls: [
       { id: "depth", label: "Relief Depth", type: "number", min: 1, max: 10, default: 3 }
     ]
+  },
+
+  // --- 6. AUDIO EFFECTS ---
+  {
+    id: "audio-reverb",
+    name: "Reverb",
+    category: "Audio",
+    controls: [
+      { id: "amount", label: "Reverb Amount (%)", type: "number", min: 0, max: 100, default: 50 }
+    ]
+  },
+  {
+    id: "audio-delay",
+    name: "Delay / Echo",
+    category: "Audio",
+    controls: [
+      { id: "time", label: "Delay Time (s)", type: "number", min: 0.05, max: 2.0, default: 0.5 },
+      { id: "feedback", label: "Feedback (%)", type: "number", min: 0, max: 85, default: 30 },
+      { id: "mix", label: "Dry/Wet Mix (%)", type: "number", min: 0, max: 100, default: 50 }
+    ]
+  },
+  {
+    id: "audio-eq",
+    name: "EQ (3-Band)",
+    category: "Audio",
+    controls: [
+      { id: "low", label: "Low Gain (dB)", type: "number", min: -20, max: 20, default: 0 },
+      { id: "mid", label: "Mid Gain (dB)", type: "number", min: -20, max: 20, default: 0 },
+      { id: "high", label: "High Gain (dB)", type: "number", min: -20, max: 20, default: 0 }
+    ]
+  },
+  {
+    id: "audio-lowpass",
+    name: "Low-Pass Filter (Muffle)",
+    category: "Audio",
+    controls: [
+      { id: "frequency", label: "Cutoff Frequency (Hz)", type: "number", min: 100, max: 20000, default: 3000 }
+    ]
+  },
+  {
+    id: "audio-highpass",
+    name: "High-Pass Filter (Thin / Radio)",
+    category: "Audio",
+    controls: [
+      { id: "frequency", label: "Cutoff Frequency (Hz)", type: "number", min: 20, max: 10000, default: 1000 }
+    ]
+  },
+  {
+    id: "audio-distortion",
+    name: "Distortion / Overdrive",
+    category: "Audio",
+    controls: [
+      { id: "drive", label: "Drive Amount", type: "number", min: 0, max: 200, default: 50 },
+      { id: "mix", label: "Dry/Wet Mix (%)", type: "number", min: 0, max: 100, default: 50 }
+    ]
+  },
+  {
+    id: "audio-pan",
+    name: "Stereo Panner",
+    category: "Audio",
+    controls: [
+      { id: "pan", label: "Pan (L/R)", type: "number", min: -100, max: 100, default: 0 }
+    ]
   }
 ];
 

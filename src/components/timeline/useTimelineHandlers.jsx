@@ -6,7 +6,7 @@
 import { useCallback } from 'react'
 import useStore from '../../store/useStore'
 import { LAYER_TYPES } from '../../layers/LayerTypes'
-import { Scissors, Trash2, Type, SlidersHorizontal, BoxSelect, Camera, Square } from 'lucide-react'
+import { Scissors, Trash2, Type, SlidersHorizontal, BoxSelect, Camera, Square, Sparkles } from 'lucide-react'
 
 export function useTimelineHandlers({
     activeComp,
@@ -199,33 +199,84 @@ export function useTimelineHandlers({
         e.stopPropagation()
         if (track.locked) return
         commitHistory()
+
+        let activeSelection;
         if (e.shiftKey) {
-            if (selectedKeyframes.some(sk => sk.keyframeId === kf.id))
-                setSelectedKeyframes(selectedKeyframes.filter(sk => sk.keyframeId !== kf.id))
-            else
-                setSelectedKeyframes([...selectedKeyframes, { trackId: track.id, propKey, keyframeId: kf.id }])
+            if (selectedKeyframes.some(sk => sk.keyframeId === kf.id)) {
+                activeSelection = selectedKeyframes.filter(sk => sk.keyframeId !== kf.id);
+            } else {
+                activeSelection = [...selectedKeyframes, { trackId: track.id, propKey, keyframeId: kf.id }];
+            }
+            setSelectedKeyframes(activeSelection);
         } else {
-            if (!selectedKeyframes.some(sk => sk.keyframeId === kf.id))
-                setSelectedKeyframes([{ trackId: track.id, propKey, keyframeId: kf.id }])
+            if (!selectedKeyframes.some(sk => sk.keyframeId === kf.id)) {
+                activeSelection = [{ trackId: track.id, propKey, keyframeId: kf.id }];
+                setSelectedKeyframes(activeSelection);
+            } else {
+                activeSelection = selectedKeyframes;
+            }
         }
-        const startX = e.clientX
-        const iTime  = kf.time
+
+        const startX = e.clientX;
+        const comp = useStore.getState().assets.find(a => a.id === useStore.getState().activeCompositionId);
+
+        const initialKeyframeTimes = activeSelection.map(sk => {
+            const tTrack = comp?.tracks?.find(t => t.id === sk.trackId);
+            const tProp = tTrack?.transform?.[sk.propKey];
+            const tKf = tProp?.keyframes?.find(k => k.id === sk.keyframeId);
+            return {
+                ...sk,
+                initialTime: tKf ? tKf.time : 0
+            };
+        });
+
         const onMove = (evt) => {
-            const newTime = Math.max(0, iTime + (evt.clientX - startX) / zoom)
+            const deltaTime = (evt.clientX - startX) / zoom;
             updateActiveComposition(comp => ({
                 ...comp,
                 tracks: comp.tracks.map(t => {
-                    if (t.id !== track.id) return t
-                    const prop = t.transform[propKey]
-                    if (!prop?.keyframes) return t
-                    return { ...t, transform: { ...t.transform, [propKey]: { ...prop, keyframes: prop.keyframes.map(k => k.id === kf.id ? { ...k, time: newTime } : k).sort((a, b) => a.time - b.time) } } }
+                    let trackModified = false;
+                    const newTransform = { ...t.transform };
+
+                    Object.keys(newTransform).forEach(pKey => {
+                        const prop = newTransform[pKey];
+                        if (prop && prop.keyframes) {
+                            let propModified = false;
+                            const newKeyframes = prop.keyframes.map(k => {
+                                const initKf = initialKeyframeTimes.find(
+                                    ikf => ikf.trackId === t.id && ikf.propKey === pKey && ikf.keyframeId === k.id
+                                );
+                                if (initKf) {
+                                    propModified = true;
+                                    trackModified = true;
+                                    const newTime = Math.max(0, initKf.initialTime + deltaTime);
+                                    return { ...k, time: newTime };
+                                }
+                                return k;
+                            });
+
+                            if (propModified) {
+                                newTransform[pKey] = {
+                                    ...prop,
+                                    keyframes: newKeyframes.sort((a, b) => a.time - b.time)
+                                };
+                            }
+                        }
+                    });
+
+                    return trackModified ? { ...t, transform: newTransform } : t;
                 })
-            }))
-        }
-        const onUp = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp) }
-        document.addEventListener('mousemove', onMove)
-        document.addEventListener('mouseup', onUp)
-    }, [zoom, commitHistory, selectedKeyframes, setSelectedKeyframes, updateActiveComposition, stopPlayback])
+            }));
+        };
+
+        const onUp = () => {
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+        };
+
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+    }, [zoom, commitHistory, selectedKeyframes, setSelectedKeyframes, updateActiveComposition, stopPlayback]);
 
     // ── Marquee selection ───────────────────────────────────────────────────
     const handleMarqueeStart = useCallback((e, setMarquee) => {
@@ -259,12 +310,14 @@ export function useTimelineHandlers({
                 } else setSelectedKeyframes(sel)
             } else if (!evt.shiftKey) {
                 setSelectedKeyframes([])
+                setSelectedTrack(null)
+                setSelectedClip(null)
             }
             setMarquee(null)
         }
         document.addEventListener('mousemove', onMove)
         document.addEventListener('mouseup', onUp)
-    }, [trackAreaRef, selectedKeyframes, setSelectedKeyframes, stopPlayback])
+    }, [trackAreaRef, selectedKeyframes, setSelectedKeyframes, setSelectedTrack, setSelectedClip, stopPlayback])
 
     // ── Asset drop ──────────────────────────────────────────────────────────
     const handleAssetDrop = useCallback((e, targetTrackId = null) => {
@@ -320,9 +373,17 @@ export function useTimelineHandlers({
         e.preventDefault(); e.stopPropagation()
         stopPlayback()
         setSelectedTrack(track.id)
+        const isAudioOrVideo = track.type === 'audio' || track.type === 'video' || track.type === 'composition' || (track.clips && track.clips.length > 0)
         setContextMenu({
             x: e.clientX, y: e.clientY,
             options: [
+                ...(isAudioOrVideo ? [
+                    {
+                        label: 'Generate Subtitles...',
+                        icon: <Sparkles size={14} className="text-ae-accent" />,
+                        onClick: () => useStore.getState().openSubtitlesModal(track.id)
+                    }
+                ] : []),
                 { label: 'Cut Layer (Split at Playhead)', icon: <Scissors size={14} />, onClick: () => splitTrack(track.id) },
                 { label: 'Delete Layer', icon: <Trash2 size={14} />, onClick: () => deleteSelection() },
             ]
