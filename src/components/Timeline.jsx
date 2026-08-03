@@ -83,31 +83,24 @@ export default function Timeline() {
         trackAreaRef, rulerRef, trackRefs
     })
 
-    // Playback loop
+    // Playback loop (UI updates only, global time ticked by App.jsx)
     useEffect(() => {
         // Only run loop if playing
         const state = useStore.getState();
         if (!state.isPlaying || !activeComp) return;
-        let lastTime = performance.now();
-        let rafId;
-        const fps = activeComp.fps || 30;
-        const frameTime = 1000 / fps;
         
-        const loop = (now) => {
-            if (now - lastTime >= frameTime) {
-                lastTime = now - ((now - lastTime) % frameTime);
-                useStore.getState().tickTime();
+        let rafId;
+        
+        const loop = () => {
+            // Auto-scroll timeline to keep needle in view during playback
+            if (trackAreaRef.current) {
+                const currentState = useStore.getState();
+                const needleX = currentState.currentTime * currentState.zoom;
+                const containerWidth = trackAreaRef.current.clientWidth;
+                const currentScroll = trackAreaRef.current.scrollLeft;
                 
-                // Auto-scroll timeline to keep needle in view during playback
-                if (trackAreaRef.current) {
-                    const state = useStore.getState();
-                    const needleX = state.currentTime * state.zoom;
-                    const containerWidth = trackAreaRef.current.clientWidth;
-                    const currentScroll = trackAreaRef.current.scrollLeft;
-                    
-                    if (needleX > currentScroll + containerWidth * 0.9 || needleX < currentScroll) {
-                        trackAreaRef.current.scrollLeft = Math.max(0, needleX - containerWidth * 0.1);
-                    }
+                if (needleX > currentScroll + containerWidth * 0.9 || needleX < currentScroll) {
+                    trackAreaRef.current.scrollLeft = Math.max(0, needleX - containerWidth * 0.1);
                 }
             }
             rafId = requestAnimationFrame(loop);
@@ -126,7 +119,7 @@ export default function Timeline() {
         if (playheadRef.current) playheadRef.current.style.transform = `translateX(-${left}px)`
     }
 
-    const handleWheel = (e) => {
+    const handleWheel = React.useCallback((e) => {
         if (e.shiftKey && trackAreaRef.current) {
             e.preventDefault()
             trackAreaRef.current.scrollLeft += e.deltaY
@@ -165,7 +158,14 @@ export default function Timeline() {
         } else {
             useStore.getState().setZoom(newZoom)
         }
-    }
+    }, []);
+
+    useEffect(() => {
+        const el = trackAreaRef.current;
+        if (!el) return;
+        el.addEventListener('wheel', handleWheel, { passive: false });
+        return () => el.removeEventListener('wheel', handleWheel);
+    }, [handleWheel, activeComp]);
 
     // Sync width for ruler rendering
     useEffect(() => {

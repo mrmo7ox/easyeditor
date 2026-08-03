@@ -34,7 +34,8 @@ export default function TopMenuBar() {
             compId: activeCompositionId,
             format: 'mp4',
             exportAlpha: state.exportAlpha,
-            fps: 30
+            fps: 30,
+            workArea: [...state.workArea]
         })
         state.openRenderQueue()
     }

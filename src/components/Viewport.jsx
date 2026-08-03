@@ -94,6 +94,13 @@ export default function Viewport() {
   }, [])
 
   useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    el.addEventListener('wheel', handleWheel, { passive: false });
+    return () => el.removeEventListener('wheel', handleWheel);
+  }, [handleWheel]);
+
+  useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Enter' || e.key === 'Escape') {
          const prev = drawingPreviewRef.current;
@@ -1047,7 +1054,6 @@ export default function Viewport() {
         className="flex-1 relative overflow-hidden bg-ae-app/50"
         onMouseDown={handleMouseDown}
         onDoubleClick={handleDoubleClick}
-        onWheel={handleWheel}
         onDrop={handleDrop}
         onDragOver={e => e.preventDefault()}
         style={{ cursor: isPanning ? 'grabbing' : (['pen', 'rect', 'ellipse'].includes(activeTool) ? 'crosshair' : (activeTool === 'text' ? 'text' : 'default')) }}

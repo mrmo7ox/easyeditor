@@ -242,25 +242,25 @@ export function useTimelineHandlers({
         const onUp = (evt) => {
             document.removeEventListener('mousemove', onMove)
             document.removeEventListener('mouseup', onUp)
-            setMarquee(prev => {
-                if (prev?.width > 5 && prev?.height > 5) {
-                    const box = { left: Math.min(startX, evt.clientX), right: Math.max(startX, evt.clientX), top: Math.min(startY, evt.clientY), bottom: Math.max(startY, evt.clientY) }
-                    const sel = []
-                    document.querySelectorAll('.kf-diamond').forEach(el => {
-                        const r = el.getBoundingClientRect()
-                        if (!(r.left > box.right || r.right < box.left || r.top > box.bottom || r.bottom < box.top))
-                            sel.push({ trackId: el.dataset.track, propKey: el.dataset.prop, keyframeId: el.dataset.id })
-                    })
-                    if (evt.shiftKey) {
-                        const ex = [...selectedKeyframes]
-                        sel.forEach(ns => { if (!ex.some(e => e.keyframeId === ns.keyframeId)) ex.push(ns) })
-                        setSelectedKeyframes(ex)
-                    } else setSelectedKeyframes(sel)
-                } else if (!evt.shiftKey) {
-                    setSelectedKeyframes([])
-                }
-                return null
-            })
+            const w = Math.abs(evt.clientX - startX)
+            const h = Math.abs(evt.clientY - startY)
+            if (w > 5 && h > 5) {
+                const box = { left: Math.min(startX, evt.clientX), right: Math.max(startX, evt.clientX), top: Math.min(startY, evt.clientY), bottom: Math.max(startY, evt.clientY) }
+                const sel = []
+                document.querySelectorAll('.kf-diamond').forEach(el => {
+                    const r = el.getBoundingClientRect()
+                    if (!(r.left > box.right || r.right < box.left || r.top > box.bottom || r.bottom < box.top))
+                        sel.push({ trackId: el.dataset.track, propKey: el.dataset.prop, keyframeId: el.dataset.id })
+                })
+                if (evt.shiftKey) {
+                    const ex = [...selectedKeyframes]
+                    sel.forEach(ns => { if (!ex.some(e => e.keyframeId === ns.keyframeId)) ex.push(ns) })
+                    setSelectedKeyframes(ex)
+                } else setSelectedKeyframes(sel)
+            } else if (!evt.shiftKey) {
+                setSelectedKeyframes([])
+            }
+            setMarquee(null)
         }
         document.addEventListener('mousemove', onMove)
         document.addEventListener('mouseup', onUp)

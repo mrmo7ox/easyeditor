@@ -127,7 +127,6 @@ export default function TimelineTrackArea({
             onDragOver={e => e.preventDefault()}
             onDrop={(e) => handleAssetDrop(e, null)}
             onScroll={handleScroll}
-            onWheel={handleWheel}
             onMouseDown={handleMarqueeStart}
             onContextMenu={handleEmptyAreaContextMenu} // Right click for New Layer menu
         >

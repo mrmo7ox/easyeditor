@@ -102,7 +102,7 @@ const useStore = create((set, get) => ({
     contextMenu: null,
     showShortcutsModal: false,
     accentColor: '#007acc',
-    shortcuts: { playPause: 'Space', nextKeyframe: 'KeyK', prevKeyframe: 'KeyJ', easyEase: 'F9', deleteKeyframes: 'Delete', splitLayer: 'KeyB', workAreaStart: 'KeyN', workAreaEnd: 'KeyV', revealPosition: 'KeyP', revealScale: 'KeyS', revealRotation: 'KeyR', revealOpacity: 'KeyT', revealAnimated: 'KeyU' },
+    shortcuts: { playPause: 'Space', nextKeyframe: 'KeyK', prevKeyframe: 'KeyJ', easyEase: 'F9', deleteKeyframes: 'Delete', splitLayer: 'KeyD', workAreaStart: 'KeyB', workAreaEnd: 'KeyN', revealPosition: 'KeyP', revealScale: 'KeyS', revealRotation: 'KeyR', revealOpacity: 'KeyT', revealAnimated: 'KeyU' },
     expandedGraphProps: [],
     activeTool: 'selection',
     setActiveTool: (tool) => set({ activeTool: tool }),
@@ -115,14 +115,28 @@ const useStore = create((set, get) => ({
 
     // --- RENDER QUEUE ---
     renderQueue: [],
+    startRenderCommand: false,
+    stopRenderCommand: false,
+    setStartRenderCommand: (val) => set({ startRenderCommand: val }),
+    setStopRenderCommand: (val) => set({ stopRenderCommand: val }),
     addToRenderQueue: (item) => set((state) => {
-        const newItem = {
-            id: 'rq_' + Date.now() + Math.random().toString(36).slice(2, 5),
-            status: 'queued', // 'queued', 'rendering', 'done', 'failed'
-            progress: 0,
-            ...item
+        // Prevent duplicate queueing of the same comp
+        if (state.renderQueue.some(q => q.compId === item.compId && q.status !== 'done')) {
+            return state;
+        }
+        const currentWorkArea = item.workArea || [...state.workArea];
+        return { 
+            renderQueue: [
+                ...state.renderQueue, 
+                { 
+                    id: 'rq_' + Date.now() + Math.random().toString(36).slice(2, 5), 
+                    status: 'queued', 
+                    progress: 0, 
+                    ...item,
+                    workArea: currentWorkArea
+                }
+            ] 
         };
-        return { renderQueue: [...state.renderQueue, newItem] };
     }),
     removeFromRenderQueue: (id) => set((state) => ({
         renderQueue: state.renderQueue.filter(i => i.id !== id)
@@ -369,8 +383,9 @@ const useStore = create((set, get) => ({
             if (newTime >= workEnd) { newTime = workStart; }
             if (activeComp && newTime >= activeComp.duration) { newTime = workStart; }
         } else {
-            // During export, clamp at workEnd so the render modal catches it
-            if (newTime > workEnd) newTime = workEnd;
+            // During export, allow time to advance up to max comp duration or work area
+            const exportEnd = Math.max(workEnd, activeComp?.duration || 0);
+            if (newTime > exportEnd) newTime = exportEnd;
         }
 
         return { currentTime: newTime, lastTimeUpdate: now };
@@ -447,11 +462,19 @@ const useStore = create((set, get) => ({
     
     addTrackEffect: (trackId, effect) => {
         get().commitHistory();
+        // Remove non-serializable properties like functions (e.g. applyEffect)
+        const cleanEffect = {
+            id: effect.id,
+            name: effect.name,
+            category: effect.category,
+            instanceId: effect.instanceId,
+            controls: effect.controls ? JSON.parse(JSON.stringify(effect.controls)) : []
+        };
         get().updateActiveComposition(comp => ({
             ...comp,
             tracks: comp.tracks.map(t => {
                 if (t.id === trackId) {
-                    const newEffects = [...(t.effects || []), effect];
+                    const newEffects = [...(t.effects || []), cleanEffect];
                     // Map effect controls to transform properties so they can be keyframed
                     const newTransform = { ...t.transform };
                     effect.controls.forEach(ctrl => {
@@ -671,7 +694,9 @@ const useStore = create((set, get) => ({
     },
     setKeyframeEasing: (easingType) => {
         get().commitHistory();
-        const { selectedKeyframes, selectedTrack, updateActiveComposition } = get();
+        const { selectedKeyframes, updateActiveComposition } = get();
+        if (selectedKeyframes.length === 0) return;
+        
         updateActiveComposition(comp => ({
             ...comp,
             tracks: comp.tracks.map(t => {
@@ -681,8 +706,7 @@ const useStore = create((set, get) => ({
                     if (newTransform[propKey] && newTransform[propKey].keyframes) {
                         const newKeyframes = newTransform[propKey].keyframes.map(k => {
                             const isExplicitlySelected = selectedKeyframes.some(sk => sk.trackId === t.id && sk.propKey === propKey && sk.keyframeId === k.id);
-                            const isTrackSelected = (selectedKeyframes.length === 0 && selectedTrack === t.id);
-                            if (isExplicitlySelected || isTrackSelected) {
+                            if (isExplicitlySelected) {
                                 trackUpdated = true;
                                 let newEasing = easingType;
                                 if (k.easing === 'bezier' && easingType === 'bezier') newEasing = 'linear';
@@ -893,6 +917,9 @@ useStore.subscribe((state, prevState) => {
         state.activeCompositionId !== prevState.activeCompositionId ||
         state.workArea !== prevState.workArea ||
         state.projectName !== prevState.projectName ||
+        state.workspaceLayout !== prevState.workspaceLayout ||
+        state.renderQueue !== prevState.renderQueue ||
+        state.collapsedGroups !== prevState.collapsedGroups ||
         state.shortcuts !== prevState.shortcuts ||
         state.accentColor !== prevState.accentColor;
 
@@ -904,9 +931,11 @@ useStore.subscribe((state, prevState) => {
         if (!state.projectId) {
             useStore.setState({ projectId: currentId });
         }
-        const { assets, openCompositions, activeCompositionId, workArea, zoom } = state;
-        saveProjectToLocal(currentId, state.projectName || 'Untitled Project', { assets, openCompositions, activeCompositionId, workArea, zoom })
-            .catch(err => console.error("Auto-save failed:", err));
+        const { assets, openCompositions, activeCompositionId, workArea, zoom, workspaceLayout, renderQueue, collapsedGroups, shortcuts, accentColor } = state;
+        saveProjectToLocal(currentId, state.projectName || 'Untitled Project', {
+            assets, openCompositions, activeCompositionId, workArea, zoom,
+            workspaceLayout, renderQueue, collapsedGroups, shortcuts, accentColor
+        }).catch(err => console.error("Auto-save failed:", err));
     }, 300);
 });
 

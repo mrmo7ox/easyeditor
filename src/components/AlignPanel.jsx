@@ -220,15 +220,25 @@ export default function AlignPanel() {
             return;
         }
 
-        // Add the bounce controller effect to the layer (for controls in Effect Controls panel)
-        const hasBouncePlugin = selectedTrackObj.effects?.some(e => e.id === 'keyframe-bounce-controller');
-        if (!hasBouncePlugin) {
-            const bouncePlugin = getEffectById('keyframe-bounce-controller');
-            if (bouncePlugin) {
-                const newEffect = { ...bouncePlugin, instanceId: Date.now() };
-                addTrackEffect(selectedTrackObj.id, newEffect);
+        const selectedProps = [...new Set(useStore.getState().selectedKeyframes.filter(k => k.trackId === selectedTrackObj.id).map(k => k.propKey))];
+        const propertiesToTarget = selectedProps.length > 0 ? selectedProps : ['All'];
+
+        propertiesToTarget.forEach((prop, i) => {
+            const hasBouncePlugin = selectedTrackObj.effects?.some(e => {
+                const targetProp = e.controls?.find(c => c.id === 'targetProperty')?.default;
+                return e.id === 'keyframe-bounce-controller' && targetProp === prop;
+            });
+            if (!hasBouncePlugin) {
+                const bouncePlugin = getEffectById('keyframe-bounce-controller');
+                if (bouncePlugin) {
+                    const modifiedControls = bouncePlugin.controls.map(c => 
+                        c.id === 'targetProperty' ? { ...c, default: prop } : c
+                    );
+                    const newEffect = { ...bouncePlugin, instanceId: Date.now() + i, controls: modifiedControls, name: `Physics Bounce (${prop})` };
+                    addTrackEffect(selectedTrackObj.id, newEffect);
+                }
             }
-        }
+        });
 
         // Set bounce easing on selected keyframes (or all keyframes on the track)
         setKeyframeEasing('bounce');
@@ -244,15 +254,25 @@ export default function AlignPanel() {
             return;
         }
 
-        // Add the bounce controller effect (same controls work for elastic too)
-        const hasBouncePlugin = selectedTrackObj.effects?.some(e => e.id === 'keyframe-bounce-controller');
-        if (!hasBouncePlugin) {
-            const bouncePlugin = getEffectById('keyframe-bounce-controller');
-            if (bouncePlugin) {
-                const newEffect = { ...bouncePlugin, instanceId: Date.now() };
-                addTrackEffect(selectedTrackObj.id, newEffect);
+        const selectedProps = [...new Set(useStore.getState().selectedKeyframes.filter(k => k.trackId === selectedTrackObj.id).map(k => k.propKey))];
+        const propertiesToTarget = selectedProps.length > 0 ? selectedProps : ['All'];
+
+        propertiesToTarget.forEach((prop, i) => {
+            const hasBouncePlugin = selectedTrackObj.effects?.some(e => {
+                const targetProp = e.controls?.find(c => c.id === 'targetProperty')?.default;
+                return e.id === 'keyframe-bounce-controller' && targetProp === prop;
+            });
+            if (!hasBouncePlugin) {
+                const bouncePlugin = getEffectById('keyframe-bounce-controller');
+                if (bouncePlugin) {
+                    const modifiedControls = bouncePlugin.controls.map(c => 
+                        c.id === 'targetProperty' ? { ...c, default: prop } : c
+                    );
+                    const newEffect = { ...bouncePlugin, instanceId: Date.now() + i, controls: modifiedControls, name: `Elastic Spring (${prop})` };
+                    addTrackEffect(selectedTrackObj.id, newEffect);
+                }
             }
-        }
+        });
 
         setKeyframeEasing('elastic');
         focusTab('effectControls');

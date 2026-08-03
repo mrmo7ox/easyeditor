@@ -48,17 +48,49 @@ const easeElasticOut = (p, params = {}) => {
     return p * (1 - heightMult) + base * heightMult;
 };
 
-const extractBounceParamsFromTransform = (trackTransform, currentTime) => {
+const extractBounceParamsFromTransform = (trackTransform, currentTime, propertyName = null) => {
     if (!trackTransform) return null;
-    const ampKey = Object.keys(trackTransform).find(k => k.endsWith('_amplitude'));
-    if (!ampKey) return null;
+    
+    // Find all bounce effects (keys ending with _amplitude)
+    const ampKeys = Object.keys(trackTransform).filter(k => k.endsWith('_amplitude'));
+    if (ampKeys.length === 0) return null;
 
-    const prefix = ampKey.substring(0, ampKey.lastIndexOf('_amplitude'));
-    const amplitude = getInterpolatedValue(trackTransform[`${prefix}_amplitude`], currentTime);
-    const gravity = getInterpolatedValue(trackTransform[`${prefix}_gravity`], currentTime);
-    const frequency = getInterpolatedValue(trackTransform[`${prefix}_frequency`], currentTime);
-    const maxBounces = getInterpolatedValue(trackTransform[`${prefix}_maxBounces`], currentTime);
-    const inOutMode = getInterpolatedValue(trackTransform[`${prefix}_inOutMode`], currentTime);
+    let bestPrefix = null;
+
+    if (propertyName) {
+        // Try to find one that exactly targets this property
+        for (const ampKey of ampKeys) {
+            const prefix = ampKey.substring(0, ampKey.lastIndexOf('_amplitude'));
+            const targetPropVal = getInterpolatedValue(trackTransform[`${prefix}_targetProperty`], currentTime);
+            if (targetPropVal === propertyName) {
+                bestPrefix = prefix;
+                break;
+            }
+        }
+    }
+    
+    // Fallback to "All" or undefined
+    if (!bestPrefix) {
+        for (const ampKey of ampKeys) {
+            const prefix = ampKey.substring(0, ampKey.lastIndexOf('_amplitude'));
+            const targetPropVal = getInterpolatedValue(trackTransform[`${prefix}_targetProperty`], currentTime);
+            if (!targetPropVal || targetPropVal === 'All') {
+                bestPrefix = prefix;
+                break;
+            }
+        }
+    }
+
+    if (!bestPrefix) {
+        // Just grab the first one if no targeting matches
+        bestPrefix = ampKeys[0].substring(0, ampKeys[0].lastIndexOf('_amplitude'));
+    }
+
+    const amplitude = getInterpolatedValue(trackTransform[`${bestPrefix}_amplitude`], currentTime);
+    const gravity = getInterpolatedValue(trackTransform[`${bestPrefix}_gravity`], currentTime);
+    const frequency = getInterpolatedValue(trackTransform[`${bestPrefix}_frequency`], currentTime);
+    const maxBounces = getInterpolatedValue(trackTransform[`${bestPrefix}_maxBounces`], currentTime);
+    const inOutMode = getInterpolatedValue(trackTransform[`${bestPrefix}_inOutMode`], currentTime);
 
     return {
         amplitude: (amplitude !== undefined && !isNaN(Number(amplitude))) ? Number(amplitude) : 1.0,
@@ -69,7 +101,7 @@ const extractBounceParamsFromTransform = (trackTransform, currentTime) => {
     };
 };
 
-export function getInterpolatedValue(property, currentTime, parentTransform = null) {
+export function getInterpolatedValue(property, currentTime, parentTransform = null, propertyName = null) {
     // Legacy support: if property is just a number or array
     if (typeof property === 'number' || Array.isArray(property)) {
         return property;
@@ -104,7 +136,7 @@ export function getInterpolatedValue(property, currentTime, parentTransform = nu
     }
 
     const dynamicBounceParams = (k2.easing === 'bounce' || k1.easing === 'bounce' || k2.easing === 'elastic' || k1.easing === 'elastic')
-        ? (extractBounceParamsFromTransform(parentTransform, currentTime) || k2.bounceParams || k1.bounceParams)
+        ? (extractBounceParamsFromTransform(parentTransform, currentTime, propertyName) || k2.bounceParams || k1.bounceParams)
         : null;
 
     // Interpolate value
@@ -159,21 +191,21 @@ export function getInterpolatedValue(property, currentTime, parentTransform = nu
 
 export function getInterpolatedTransform(trackTransform, currentTime) {
     if (!trackTransform) return { position: [960, 540], scale: [100, 100], rotation: 0, opacity: 100, volume: 100 };
-    let scale = getInterpolatedValue(trackTransform.scale ?? [100, 100], currentTime, trackTransform);
+    let scale = getInterpolatedValue(trackTransform.scale ?? [100, 100], currentTime, trackTransform, 'scale');
     if (typeof scale === 'number') scale = [scale, scale];
 
     const result = {
-        position: getInterpolatedValue(trackTransform.position ?? [960, 540], currentTime, trackTransform),
+        position: getInterpolatedValue(trackTransform.position ?? [960, 540], currentTime, trackTransform, 'position'),
         scale: scale,
-        rotation: getInterpolatedValue(trackTransform.rotation ?? 0, currentTime, trackTransform),
-        opacity: getInterpolatedValue(trackTransform.opacity ?? 100, currentTime, trackTransform),
-        volume: trackTransform.volume ? getInterpolatedValue(trackTransform.volume, currentTime, trackTransform) : 100
+        rotation: getInterpolatedValue(trackTransform.rotation ?? 0, currentTime, trackTransform, 'rotation'),
+        opacity: getInterpolatedValue(trackTransform.opacity ?? 100, currentTime, trackTransform, 'opacity'),
+        volume: trackTransform.volume ? getInterpolatedValue(trackTransform.volume, currentTime, trackTransform, 'volume') : 100
     };
 
     // Interpolate all custom properties (effect controls, text parameters, custom animators)
     Object.keys(trackTransform).forEach(key => {
         if (!['position', 'scale', 'rotation', 'opacity', 'volume'].includes(key)) {
-            result[key] = getInterpolatedValue(trackTransform[key], currentTime, trackTransform);
+            result[key] = getInterpolatedValue(trackTransform[key], currentTime, trackTransform, key);
         }
     });
 

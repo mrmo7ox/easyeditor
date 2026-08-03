@@ -385,15 +385,15 @@ export default class RenderEngine {
 
     const state = this.getState();
 
-    // Dirty check: only render if something meaningful changed
+    // Dirty check: only render if something meaningful changed (always render when exporting)
     const isDirty =
+      !!state.isExporting ||
       state.currentTime !== this.prevTime ||
       state.assets !== this.prevAssets ||
       state.activeCompositionId !== this.prevCompId ||
       state.isPlaying !== this.prevIsPlaying ||
       state.showAlpha !== this.prevShowAlpha ||
-      state.exportAlpha !== this.prevExportAlpha ||
-      state.isExporting !== this.prevIsExporting;
+      state.exportAlpha !== this.prevExportAlpha;
 
     if (isDirty) {
       this.drawFrame(state);
@@ -420,7 +420,10 @@ export default class RenderEngine {
     // Engine is responsible for matching canvas dimensions to the active comp
     const compW = currentComp.width || 1920;
     const compH = currentComp.height || 1080;
-    const dpr = Math.max(2, window.devicePixelRatio || 1);
+    
+    // Disable DPR scaling during export so we output exact composition dimensions 
+    // AND prevent canvas resizing which breaks canvas.captureStream()
+    const dpr = isExporting ? 1 : Math.max(2, window.devicePixelRatio || 1);
     const targetW = compW * dpr;
     const targetH = compH * dpr;
 

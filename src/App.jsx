@@ -5,6 +5,7 @@ import ToolBar from "./components/ToolBar"
 import DockPanel from "./components/layout/DockPanel"
 import TabCustomizerModal from "./components/layout/TabCustomizerModal"
 import CustomAlertDialog from "./components/CustomAlertDialog"
+import RenderQueueProcessor from "./components/RenderQueueProcessor"
 import StatusBar from "./components/StatusBar"
 import Modals from "./components/Modals"
 import ShortcutsModal from "./components/ShortcutsModal"
@@ -69,6 +70,31 @@ function App() {
   const effectControlsWidth = workspaceLayout.sizes?.effectControlsWidth ?? 260
   const rightWidth = workspaceLayout.sizes?.rightWidth ?? 240
   const timelineH = workspaceLayout.sizes?.timelineH ?? 220
+
+  // Global Playback Engine
+  useEffect(() => {
+    let lastTime = performance.now();
+    let rafId;
+
+    const loop = (now) => {
+      const state = useStore.getState();
+      if (state.isPlaying) {
+        const activeComp = state.assets.find(a => a.id === state.activeCompositionId);
+        const fps = activeComp?.fps || 30;
+        const frameTime = 1000 / fps;
+
+        if (now - lastTime >= frameTime) {
+          lastTime = now - ((now - lastTime) % frameTime);
+          state.tickTime();
+        }
+      } else {
+        lastTime = now;
+      }
+      rafId = requestAnimationFrame(loop);
+    };
+    rafId = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
 
   // Apply theme accent CSS variables whenever color changes
   useEffect(() => {
@@ -174,8 +200,16 @@ function App() {
       else if (e.code === shortcuts.prevKeyframe) { e.preventDefault(); jumpToPrevKeyframe() }
       else if (e.code === shortcuts.easyEase) { e.preventDefault(); setKeyframeEasing("bezier") }
       else if (e.code === shortcuts.deleteKeyframes) { e.preventDefault(); deleteSelection() }
-      else if (e.code === 'KeyB') { e.preventDefault(); useStore.getState().setWorkAreaStart() }
-      else if (e.code === 'KeyN') { e.preventDefault(); useStore.getState().setWorkAreaEnd() }
+      else if (e.code === (shortcuts.workAreaStart || 'KeyB')) {
+        e.preventDefault();
+        useStore.getState().setWorkAreaStart();
+        useStore.getState().addToast(`Work Area Start set to ${useStore.getState().currentTime.toFixed(2)}s (Key B)`, 'info', 'Work Area');
+      }
+      else if (e.code === (shortcuts.workAreaEnd || 'KeyN')) {
+        e.preventDefault();
+        useStore.getState().setWorkAreaEnd();
+        useStore.getState().addToast(`Work Area End set to ${useStore.getState().currentTime.toFixed(2)}s (Key N)`, 'info', 'Work Area');
+      }
       else if (e.code === 'KeyV') { e.preventDefault(); useStore.getState().setActiveTool('selection') }
       else if (e.code === 'KeyH') { e.preventDefault(); useStore.getState().setActiveTool('hand') }
       else if (e.code === 'KeyG') { e.preventDefault(); useStore.getState().setActiveTool('pen') }
@@ -245,6 +279,7 @@ function App() {
         <SolidModal />
         <TabCustomizerModal />
         <CustomAlertDialog />
+        <RenderQueueProcessor />
         <GlobalContextMenu />
         <ProjectManager />
       </div>

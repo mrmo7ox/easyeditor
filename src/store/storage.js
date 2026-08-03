@@ -8,6 +8,20 @@ import { get, set, keys, del } from 'idb-keyval';
 // Generate a random project ID if none exists
 export const generateProjectId = () => 'proj_' + Date.now() + Math.random().toString(36).slice(2, 6);
 
+// Recursively strip non-cloneable elements like functions before saving to IndexedDB
+const sanitizeForStorage = (obj) => {
+    if (obj === null || typeof obj !== 'object') return obj;
+    if (obj instanceof File || obj instanceof Blob) return obj;
+    if (Array.isArray(obj)) return obj.map(sanitizeForStorage);
+    const clean = {};
+    for (const key of Object.keys(obj)) {
+        if (typeof obj[key] !== 'function') {
+            clean[key] = sanitizeForStorage(obj[key]);
+        }
+    }
+    return clean;
+};
+
 // Saves the entire project state to local IndexedDB
 export const saveProjectToLocal = async (projectId, projectName, stateData) => {
     const key = typeof projectId === 'string' && projectId.startsWith('project_') ? projectId : `project_${projectId}`;
@@ -16,7 +30,7 @@ export const saveProjectToLocal = async (projectId, projectName, stateData) => {
         key: key,
         name: projectName,
         lastModified: Date.now(),
-        data: stateData
+        data: sanitizeForStorage(stateData)
     };
     await set(key, payload);
 };

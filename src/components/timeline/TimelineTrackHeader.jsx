@@ -7,7 +7,7 @@ import React from 'react'
 import useStore from '../../store/useStore'
 import ScrubbableInput from '../ScrubbableInput'
 import { getInterpolatedValue } from '../../utils/interpolation'
-import { ChevronRight, ChevronDown } from 'lucide-react'
+import { ChevronRight, ChevronDown, Eye, EyeOff, Volume2, VolumeX, Lock, Unlock, TrendingUp, Diamond } from 'lucide-react'
 
 export default function TimelineTrackHeader({
     activeComp, selectedTrack, headersRef,
@@ -120,14 +120,14 @@ export default function TimelineTrackHeader({
                     className={`mr-1 flex items-center justify-center w-4 h-4 shrink-0 rounded hover:text-ae-accent hover:bg-white/10 ${hasKeyframes ? 'text-ae-accent opacity-100' : 'opacity-50 group-hover:opacity-100'}`}
                     onClick={() => toggleKeyframe(trackId, propKey)}
                 >
-                    <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L2 12l10 10 10-10L12 2zm0 14.5c-2.48 0-4.5-2.02-4.5-4.5S9.52 7.5 12 7.5s4.5 2.02 4.5 4.5-2.02 4.5-4.5 4.5z" /></svg>
+                    <Diamond size={10} className={hasKeyframes ? 'fill-current' : ''} />
                 </button>
                 <button
                     className={`mr-1 flex items-center justify-center w-4 h-4 shrink-0 rounded hover:text-ae-accent hover:bg-white/10 ${expandedGraphProps.includes(`${trackId}-${propKey}-${idx}`) ? 'text-ae-accent' : 'opacity-50 group-hover:opacity-100'}`}
                     onClick={() => toggleGraphProp(trackId, propKey, idx)}
                     title="Toggle Graph Mode"
                 >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z" /></svg>
+                    <TrendingUp size={10} />
                 </button>
                 <span className="flex-1 min-w-0 truncate text-left cursor-pointer hover:text-white transition-colors select-none text-[11px]" title={propName} onClick={() => useStore.getState().handlePropertyClick?.(trackId, propKey, propData)}>{propName}</span>
                 <div className="shrink-0 flex gap-1 items-center justify-end ml-2 mr-2">
@@ -152,14 +152,14 @@ export default function TimelineTrackHeader({
                     className={`mr-1 flex items-center justify-center w-4 h-4 shrink-0 rounded hover:text-ae-accent hover:bg-white/10 ${hasKeyframes ? 'text-ae-accent opacity-100' : 'opacity-50 group-hover:opacity-100'}`}
                     onClick={() => toggleKeyframe(trackId, propKey)}
                 >
-                    <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2L2 12l10 10 10-10L12 2zm0 14.5c-2.48 0-4.5-2.02-4.5-4.5S9.52 7.5 12 7.5s4.5 2.02 4.5 4.5-2.02 4.5-4.5 4.5z" /></svg>
+                    <Diamond size={10} className={hasKeyframes ? 'fill-current' : ''} />
                 </button>
                 <button
                     className={`mr-1 flex items-center justify-center w-4 h-4 shrink-0 rounded hover:text-ae-accent hover:bg-white/10 ${expandedGraphProps.includes(`${trackId}-${propKey}-null`) ? 'text-ae-accent' : 'opacity-50 group-hover:opacity-100'}`}
                     onClick={() => toggleGraphProp(trackId, propKey, null)}
                     title="Toggle Graph Mode"
                 >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M3.5 18.49l6-6.01 4 4L22 6.92l-1.41-1.41-7.09 7.97-4-4L2 16.99z" /></svg>
+                    <TrendingUp size={10} />
                 </button>
                 <span className="flex-1 min-w-0 truncate text-left cursor-pointer hover:text-white transition-colors select-none text-[11px]" title={propName} onClick={() => useStore.getState().handlePropertyClick?.(trackId, propKey, propData)}>{propName}</span>
                 <div className="shrink-0 flex gap-2 items-center justify-end ml-2 mr-2">
@@ -233,16 +233,16 @@ export default function TimelineTrackHeader({
                                 style={{ color: rowTextColor || '' }}
                                 onClick={(e) => { e.stopPropagation(); toggleTrackProperty(track.id, 'expanded') }}
                             >
-                                <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6z" /></svg>
+                                <ChevronRight size={12} />
                             </button>
 
                             {/* Visibility */}
                             <div className="w-5 text-center flex items-center justify-center mr-1">
                                 <button style={{ color: rowTextColor || '' }} className="hover:opacity-100 opacity-70" onClick={(e) => { e.stopPropagation(); toggleTrackProperty(track.id, 'visible') }}>
                                     {track.visible !== false ? (
-                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5 5zM12 9c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z" /></svg>
+                                        <Eye size={12} />
                                     ) : (
-                                        <div className="w-1.5 h-1.5 rounded-full bg-current opacity-50 mx-auto" />
+                                        <EyeOff size={12} className="opacity-50" />
                                     )}
                                 </button>
                             </div>
@@ -255,9 +255,9 @@ export default function TimelineTrackHeader({
                                     onClick={(e) => { e.stopPropagation(); toggleTrackProperty(track.id, 'audioEnabled') }}
                                 >
                                     {track.audioEnabled !== false ? (
-                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z" /></svg>
+                                        <Volume2 size={12} />
                                     ) : (
-                                        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M16.5 12c0-1.77-1.02-3.29-2.5-4.03v2.21l2.45 2.45c.03-.2.05-.41.05-.63zm2.5 0c0 .94-.2 1.82-.54 2.64l1.51 1.51C20.63 14.91 21 13.5 21 12c0-4.28-2.99-7.86-7-8.77v2.06c2.89.86 5 3.54 5 6.71zM4.27 3L3 4.27 7.73 9H3v6h4l5 5v-6.73l4.25 4.25c-.67.52-1.42.93-2.25 1.18v2.06c1.38-.31 2.63-.95 3.69-1.81L19.73 21 21 19.73l-9-9L4.27 3zM12 4L9.91 6.09 12 8.18V4z"/></svg>
+                                        <VolumeX size={12} />
                                     )}
                                 </button>
                             </div>
@@ -270,9 +270,9 @@ export default function TimelineTrackHeader({
                                     onClick={(e) => { e.stopPropagation(); toggleTrackProperty(track.id, 'locked') }}
                                 >
                                     {track.locked ? (
-                                        <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zM9 6c0-1.66 1.34-3 3-3s3 1.34 3 3v2H9V6zm9 14H6V10h12v10zm-6-3c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2z" /></svg>
+                                        <Lock size={12} />
                                     ) : (
-                                        <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor"><path d="M12 17c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm6-9h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6h1.9c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm0 12H6V10h12v10z" /></svg>
+                                        <Unlock size={12} />
                                     )}
                                 </button>
                             </div>
