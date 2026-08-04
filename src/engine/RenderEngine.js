@@ -431,6 +431,9 @@ export default class RenderEngine {
 
     const state = this.getState();
 
+    const curCanvasW = this.canvas ? this.canvas.width : 0;
+    const curCanvasH = this.canvas ? this.canvas.height : 0;
+
     // Dirty check: only render if something meaningful changed (always render when exporting)
     const isDirty =
       !!state.isExporting ||
@@ -439,7 +442,9 @@ export default class RenderEngine {
       state.activeCompositionId !== this.prevCompId ||
       state.isPlaying !== this.prevIsPlaying ||
       state.showAlpha !== this.prevShowAlpha ||
-      state.exportAlpha !== this.prevExportAlpha;
+      state.exportAlpha !== this.prevExportAlpha ||
+      curCanvasW !== this.prevCanvasW ||
+      curCanvasH !== this.prevCanvasH;
 
     if (isDirty) {
       this.drawFrame(state);
@@ -451,6 +456,8 @@ export default class RenderEngine {
       this.prevShowAlpha = state.showAlpha;
       this.prevExportAlpha = state.exportAlpha;
       this.prevIsExporting = state.isExporting;
+      this.prevCanvasW = curCanvasW;
+      this.prevCanvasH = curCanvasH;
     }
 
     this.animationFrameId = requestAnimationFrame(this.render);
@@ -463,25 +470,35 @@ export default class RenderEngine {
     const currentComp = assets.find((a) => a.id === activeCompositionId);
     if (!currentComp) return;
 
-    // Engine is responsible for matching canvas dimensions to the active comp and scaling for export
-    const resScale = isExporting ? (state.exportResScale || 1.0) : 1.0;
     const baseW = currentComp.width || 1920;
     const baseH = currentComp.height || 1080;
-    const compW = Math.max(16, Math.round(baseW * resScale));
-    const compH = Math.max(16, Math.round(baseH * resScale));
 
-    // Use 2x DPR scaling during export if exportSuperSample is enabled for 2x SSAA Anti-Aliasing
-    const exportDpr = state.exportSuperSample ? 2 : 1;
-    const dpr = isExporting ? exportDpr : Math.max(2, window.devicePixelRatio || 1);
-    const targetW = Math.round(compW * dpr);
-    const targetH = Math.round(compH * dpr);
+    let scaleX = 1;
+    let scaleY = 1;
+    let compW = baseW;
+    let compH = baseH;
 
-    if (this.canvas.width !== targetW) this.canvas.width = targetW;
-    if (this.canvas.height !== targetH) this.canvas.height = targetH;
+    if (isExporting) {
+      const resScale = state.exportResScale || 1.0;
+      compW = Math.max(16, Math.round(baseW * resScale));
+      compH = Math.max(16, Math.round(baseH * resScale));
+      const exportDpr = state.exportSuperSample ? 2 : 1;
+      const targetW = Math.round(compW * exportDpr);
+      const targetH = Math.round(compH * exportDpr);
+
+      if (this.canvas.width !== targetW) this.canvas.width = targetW;
+      if (this.canvas.height !== targetH) this.canvas.height = targetH;
+
+      scaleX = resScale * exportDpr;
+      scaleY = resScale * exportDpr;
+    } else {
+      scaleX = baseW > 0 ? (this.canvas.width / baseW) : 1;
+      scaleY = baseH > 0 ? (this.canvas.height / baseH) : 1;
+    }
 
     const ctx = this.canvas.getContext('2d');
     ctx.save();
-    ctx.scale(resScale * dpr, resScale * dpr);
+    ctx.scale(scaleX, scaleY);
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
 

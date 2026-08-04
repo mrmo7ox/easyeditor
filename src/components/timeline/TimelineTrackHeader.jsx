@@ -20,6 +20,7 @@ export default function TimelineTrackHeader({
     const selectedTrackIds = useStore(s => s.selectedTrackIds || [])
     const setSelectedTrackIds = useStore(s => s.setSelectedTrackIds)
     const toggleTrackSelection = useStore(s => s.toggleTrackSelection)
+    const selectTrackRange = useStore(s => s.selectTrackRange)
     const trackRowHeight = useStore(s => s.trackRowHeight || 40)
     const toggleTrackProperty = useStore(s => s.toggleTrackProperty)
     const updateTrackProperty = useStore(s => s.updateTrackProperty)
@@ -235,8 +236,13 @@ export default function TimelineTrackHeader({
                             style={isSelected ? { backgroundColor: accentColor, height: `${trackRowHeight}px` } : { height: `${trackRowHeight}px` }}
                             onClick={(e) => {
                                 e.stopPropagation();
-                                const isAdditive = e.shiftKey || e.ctrlKey || e.metaKey;
-                                toggleTrackSelection(track.id, isAdditive);
+                                if (e.shiftKey) {
+                                    selectTrackRange(track.id);
+                                } else if (e.ctrlKey || e.metaKey) {
+                                    toggleTrackSelection(track.id, true);
+                                } else {
+                                    toggleTrackSelection(track.id, false);
+                                }
                             }}
                             onContextMenu={(e) => handleTrackContextMenu(e, track)}
                         >

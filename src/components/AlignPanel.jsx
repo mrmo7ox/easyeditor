@@ -2,6 +2,7 @@ import React from 'react'
 import useStore from '../store/useStore'
 import { getInterpolatedValue } from '../utils/interpolation'
 import { getEffectById } from '../text-effects'
+import { getTextMetrics } from '../utils/textMetrics'
 
 const AlignBtn = ({ title, onClick, children }) => (
     <button
@@ -147,12 +148,7 @@ export default function AlignPanel() {
                     }
                 } else if (t.type === 'text') {
                     const opts = t.textOptions || {};
-                    const fontSize = opts.fontSize || 100;
-                    const text = opts.text || '';
-                    const lines = text.split('\n');
-                    const maxLen = Math.max(...lines.map(l => l.length), 1);
-                    const w = maxLen * fontSize * 0.65;
-                    const h = lines.length * fontSize * 1.2;
+                    const { width: w, height: h } = getTextMetrics(opts);
                     minX = -w / 2; maxX = w / 2;
                     minY = -h / 2; maxY = h / 2;
                 } else {

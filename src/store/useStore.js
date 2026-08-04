@@ -8,6 +8,7 @@ import { createTextLayer } from '../layers/TextLayer';
 import { createShapeLayer } from '../layers/ShapeLayer';
 import { LAYER_TYPES } from '../layers/LayerTypes';
 import { getInterpolatedValue } from '../utils/interpolation';
+import { shiftTrackKeyframes } from '../utils/generateSubtitles';
 
 const generateId = () => Math.random().toString(36).slice(2, 6);
 const getRandomLightHex = () => {
@@ -478,6 +479,150 @@ const useStore = create((set, get) => ({
             selectedKeyframes: []
         };
     }),
+    selectTrackRange: (trackId) => set((state) => {
+        if (!trackId) return state;
+        const comp = state.assets?.find(a => a.id === state.activeCompositionId);
+        if (!comp || !comp.tracks || comp.tracks.length === 0) return state;
+
+        const tracks = comp.tracks;
+        const clickedIdx = tracks.findIndex(t => t.id === trackId);
+        if (clickedIdx === -1) return state;
+
+        const refTrackId = state.selectedTrack || (state.selectedTrackIds && state.selectedTrackIds.length > 0 ? state.selectedTrackIds[state.selectedTrackIds.length - 1] : null);
+        const refIdx = refTrackId ? tracks.findIndex(t => t.id === refTrackId) : -1;
+
+        const startIdx = refIdx !== -1 ? Math.min(refIdx, clickedIdx) : clickedIdx;
+        const endIdx = refIdx !== -1 ? Math.max(refIdx, clickedIdx) : clickedIdx;
+
+        const rangeIds = tracks.slice(startIdx, endIdx + 1).map(t => t.id);
+
+        return {
+            selectedTrackIds: rangeIds,
+            selectedTrack: trackId,
+            selectedClip: null,
+            selectedKeyframes: []
+        };
+    }),
+    precomposeTracks: (trackIds, name) => {
+        const state = get();
+        const comp = state.assets?.find(a => a.id === state.activeCompositionId);
+        if (!comp || !comp.tracks || comp.tracks.length === 0) return;
+
+        const idsToPrecomp = Array.isArray(trackIds) ? trackIds : [trackIds];
+        const targetTracks = comp.tracks.filter(t => idsToPrecomp.includes(t.id));
+        if (targetTracks.length === 0) return;
+
+        let minStart = Infinity;
+        let maxEnd = -Infinity;
+        targetTracks.forEach(t => {
+            (t.clips || []).forEach(c => {
+                if (c.start < minStart) minStart = c.start;
+                if (c.start + c.duration > maxEnd) maxEnd = c.start + c.duration;
+            });
+        });
+        if (minStart === Infinity) minStart = 0;
+        if (maxEnd === -Infinity) maxEnd = Math.min(10, comp.duration || 10);
+        const clipDuration = Math.max(0.1, maxEnd - minStart);
+
+        const compName = name || 'Precomp 1';
+        const newCompId = 'comp_' + Date.now();
+        const clonedTracks = JSON.parse(JSON.stringify(targetTracks));
+
+        if (minStart > 0) {
+            clonedTracks.forEach(clonedTrack => {
+                (clonedTrack.clips || []).forEach(c => {
+                    c.start = Math.max(0, c.start - minStart);
+                });
+                shiftTrackKeyframes(clonedTrack, -minStart);
+            });
+        }
+
+        // Clear parentId for any cloned track whose parent wasn't precomposed
+        clonedTracks.forEach(ct => {
+            if (ct.parentId && !idsToPrecomp.includes(ct.parentId)) {
+                ct.parentId = null;
+            }
+        });
+
+        const newCompAsset = {
+            id: newCompId,
+            type: 'composition',
+            name: compName,
+            width: comp.width || 1920,
+            height: comp.height || 1080,
+            fps: comp.fps || 30,
+            duration: clipDuration,
+            bgColor: comp.bgColor || '#000000',
+            shutterAngle: comp.shutterAngle ?? 180,
+            shutterSamples: comp.shutterSamples ?? 8,
+            motionBlurEnabled: comp.motionBlurEnabled ?? false,
+            workArea: [0, clipDuration],
+            tracks: clonedTracks
+        };
+
+        const newTrackId = 't' + Date.now();
+        const precompTrack = {
+            id: newTrackId,
+            name: compName,
+            type: 'composition',
+            color: '#a855f7',
+            visible: true,
+            locked: false,
+            expanded: false,
+            motionBlur: false,
+            blendMode: 'source-over',
+            masks: [],
+            transform: {
+                position: { value: [(comp.width || 1920) / 2, (comp.height || 1080) / 2], keyframes: [] },
+                scale: { value: [100, 100], keyframes: [] },
+                rotation: { value: 0, keyframes: [] },
+                opacity: { value: 100, keyframes: [] }
+            },
+            clips: [{
+                id: 'c' + Date.now(),
+                assetId: newCompId,
+                start: minStart,
+                duration: clipDuration
+            }]
+        };
+
+        get().commitHistory('Precompose Layers');
+
+        set((s) => {
+            const currentComp = s.assets.find(a => a.id === s.activeCompositionId);
+            if (!currentComp) return s;
+
+            const firstIdx = currentComp.tracks.findIndex(t => idsToPrecomp.includes(t.id));
+            
+            let reparentedCount = 0;
+            const remainingTracks = currentComp.tracks.filter(t => !idsToPrecomp.includes(t.id)).map(t => {
+                if (t.parentId && idsToPrecomp.includes(t.parentId)) {
+                    reparentedCount++;
+                    return { ...t, parentId: newTrackId };
+                }
+                return t;
+            });
+
+            const insertIdx = firstIdx !== -1 ? Math.min(firstIdx, remainingTracks.length) : 0;
+
+            const updatedTracks = [...remainingTracks];
+            updatedTracks.splice(insertIdx, 0, precompTrack);
+
+            if (reparentedCount > 0) {
+                get().addToast?.(`Reparented ${reparentedCount} layer(s) to "${compName}"`, 'info', 'Parenting Updated');
+            }
+
+            const updatedAssets = s.assets.map(a => a.id === s.activeCompositionId ? { ...a, tracks: updatedTracks } : a);
+
+            return {
+                assets: [...updatedAssets, newCompAsset],
+                selectedTrack: newTrackId,
+                selectedTrackIds: [newTrackId],
+                selectedClip: null,
+                selectedKeyframes: []
+            };
+        });
+    },
     selectAllTracks: () => {
         const comp = get().getActiveComposition();
         if (!comp || !comp.tracks || comp.tracks.length === 0) return;
@@ -656,6 +801,10 @@ const useStore = create((set, get) => ({
     setShowSubtitlesModal: (show) => set({ showSubtitlesModal: show }),
     setSubtitlesSourceTrackId: (id) => set({ subtitlesSourceTrackId: id }),
     openSubtitlesModal: (trackId) => set({ showSubtitlesModal: true, subtitlesSourceTrackId: trackId }),
+    showPrecomposeModal: false,
+    precomposeTrackIds: [],
+    setShowPrecomposeModal: (show) => set({ showPrecomposeModal: show }),
+    openPrecomposeModal: (trackIds) => set({ showPrecomposeModal: true, precomposeTrackIds: Array.isArray(trackIds) ? trackIds : [trackIds] }),
     setAccentColor: (color) => set({ accentColor: color }),
     setWhisperModel: (model) => set({ whisperModel: model }),
     updateShortcut: (action, code) => set(state => ({ shortcuts: { ...state.shortcuts, [action]: code } })),

@@ -3,6 +3,7 @@ import useStore from '../store/useStore'
 import { getInterpolatedTransform } from '../utils/interpolation'
 import { getAllEffects } from '../text-effects'
 import RenderEngine from '../engine/RenderEngine'
+import { getTextMetrics } from '../utils/textMetrics'
 
 const HANDLE_SIZE = 8
 
@@ -43,6 +44,44 @@ export default function Viewport() {
   const [showGrid, setShowGrid] = useState(false)
   const [isPanning, setIsPanning] = useState(false)
   const panStartRef = useRef(null)
+
+  const [dpr, setDpr] = useState(() => (typeof window !== 'undefined' ? (window.devicePixelRatio || 1) : 1))
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const updateDpr = () => {
+      setDpr(window.devicePixelRatio || 1)
+    }
+    updateDpr()
+
+    let mediaQuery
+    const mqListener = () => updateDpr()
+
+    try {
+      mediaQuery = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`)
+      if (mediaQuery.addEventListener) {
+        mediaQuery.addEventListener('change', mqListener)
+      } else if (mediaQuery.addListener) {
+        mediaQuery.addListener(mqListener)
+      }
+    } catch (e) {}
+
+    window.addEventListener('resize', updateDpr)
+    return () => {
+      if (mediaQuery) {
+        if (mediaQuery.removeEventListener) {
+          mediaQuery.removeEventListener('change', mqListener)
+        } else if (mediaQuery.removeListener) {
+          mediaQuery.removeListener(mqListener)
+        }
+      }
+      window.removeEventListener('resize', updateDpr)
+    }
+  }, [dpr])
+
+  const effectiveScale = Math.max(1, viewZoom)
+  const targetCanvasW = Math.round(compW * effectiveScale * dpr)
+  const targetCanvasH = Math.round(compH * effectiveScale * dpr)
 
   // Shape/Mask drawing preview state
   const [drawingPreview, setDrawingPreview] = useState(null) // { type, startX, startY, currentX, currentY, path: [] }
@@ -222,12 +261,9 @@ export default function Viewport() {
       let h = 300;
 
       if (track.type === 'text') {
-        const textStr = track.textOptions?.text || 'Text';
-        const fontSize = track.textOptions?.fontSize || 100;
-        const lines = textStr.split('\n');
-        const maxLen = Math.max(...lines.map(l => l.length), 1);
-        w = Math.max(100, maxLen * fontSize * 0.65);
-        h = Math.max(50, lines.length * fontSize * 1.2);
+        const { width: textW, height: textH } = getTextMetrics(track.textOptions);
+        w = textW;
+        h = textH;
       } else if (asset) {
         w = asset.width || (asset.type === 'composition' ? compW : 400);
         h = asset.height || (asset.type === 'composition' ? compH : 300);
@@ -390,6 +426,7 @@ export default function Viewport() {
 
   const selectedClip = useStore(state => state.selectedClip)
   const gizmoTrack = activeComp?.tracks?.find(t => t.id === (selectedClip?.trackId || selectedTrack))
+  const isGizmoTrackActive = gizmoTrack ? (!gizmoTrack.clips || gizmoTrack.clips.length === 0 || gizmoTrack.clips.some(c => currentTime >= c.start && currentTime <= c.start + c.duration)) : false
   const gizmoTransform = gizmoTrack ? getInterpolatedTransform(gizmoTrack?.transform, currentTime) : null
 
   let gizmoW = 100, gizmoH = 100, gizmoCX = 0, gizmoCY = 0
@@ -400,20 +437,13 @@ export default function Viewport() {
         gizmoW = clip?.solidWidth || asset?.width || compW;
         gizmoH = clip?.solidHeight || asset?.height || compH;
     } else if (gizmoTrack.type === 'text') {
-        const opts = gizmoTrack.textOptions;
-        if (opts && opts.text) {
-            const tempCanvas = document.createElement('canvas');
-            const ctx = tempCanvas.getContext('2d');
-            ctx.font = `${opts.fontSize}px ${opts.fontFamily}`;
-            let totalWidth = 0;
-            const chars = opts.text.split('');
-            chars.forEach(char => {
-                totalWidth += ctx.measureText(char).width + (opts.tracking || 0);
-            });
-            if (chars.length > 0) totalWidth -= (opts.tracking || 0);
-            gizmoW = totalWidth || 100;
-            gizmoH = opts.fontSize * (opts.lineHeight || 1.2);
-        }
+        const { width: textW, height: textH } = getTextMetrics(gizmoTrack.textOptions, gizmoTransform);
+        gizmoW = textW;
+        gizmoH = textH;
+        const align = gizmoTrack.textOptions?.textAlign || 'center';
+        if (align === 'left') gizmoCX = textW / 2;
+        else if (align === 'right') gizmoCX = -textW / 2;
+        else gizmoCX = 0;
     } else if (gizmoTrack.type === 'null' || gizmoTrack.type === 'adjustment' || gizmoTrack.type === 'camera') {
         gizmoW = 100;
         gizmoH = 100;
@@ -1102,8 +1132,8 @@ export default function Viewport() {
             <canvas
               id="viewport-canvas"
               ref={canvasRef}
-              width={compW}
-              height={compH}
+              width={targetCanvasW}
+              height={targetCanvasH}
               className="absolute inset-0 shadow-2xl"
               style={{ display: 'block', width: compW, height: compH, pointerEvents: 'none' }}
             />
@@ -1192,7 +1222,7 @@ export default function Viewport() {
               )
             })()}
 
-            {showGizmo && gizmoTransform && !editingTextTrackId && (() => {
+            {showGizmo && gizmoTransform && isGizmoTrackActive && !editingTextTrackId && (() => {
               const px = gizmoTransform.position?.[0] ?? compW / 2
               const py = gizmoTransform.position?.[1] ?? compH / 2
               

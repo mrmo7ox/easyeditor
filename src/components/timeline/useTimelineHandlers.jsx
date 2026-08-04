@@ -6,7 +6,7 @@
 import { useCallback } from 'react'
 import useStore from '../../store/useStore'
 import { LAYER_TYPES } from '../../layers/LayerTypes'
-import { Scissors, Trash2, Type, SlidersHorizontal, BoxSelect, Camera, Square, Sparkles, Copy, Clipboard, Minimize2 } from 'lucide-react'
+import { Scissors, Trash2, Type, SlidersHorizontal, BoxSelect, Camera, Square, Sparkles, Copy, Clipboard, Minimize2, Layers } from 'lucide-react'
 
 export function useTimelineHandlers({
     activeComp,
@@ -432,7 +432,16 @@ export function useTimelineHandlers({
     const handleTrackContextMenu = useCallback((e, track) => {
         e.preventDefault(); e.stopPropagation()
         stopPlayback()
-        setSelectedTrack(track.id)
+
+        const store = useStore.getState();
+        const selectedIds = store.selectedTrackIds || [];
+        const isTargetSelected = selectedIds.includes(track.id);
+        const idsToUse = isTargetSelected && selectedIds.length > 0 ? selectedIds : [track.id];
+
+        if (!isTargetSelected) {
+            setSelectedTrack(track.id);
+        }
+
         const isAudioOrVideo = track.type === 'audio' || track.type === 'video' || track.type === 'composition'
         setContextMenu({
             x: e.clientX, y: e.clientY,
@@ -445,6 +454,13 @@ export function useTimelineHandlers({
                     }
                 ] : []),
                 { label: 'Cut Layer (Split at Playhead)', icon: <Scissors size={14} />, onClick: () => splitTrack(track.id) },
+                {
+                    label: 'Precompose...',
+                    icon: <Layers size={14} className="text-purple-400" />,
+                    onClick: () => {
+                        store.openPrecomposeModal(idsToUse);
+                    }
+                },
                 { label: 'Remove Gaps', icon: <Minimize2 size={14} className="text-amber-400" />, onClick: () => useStore.getState().removeGapsOnTrack(track.id) },
                 { label: 'Copy Effects', icon: <Copy size={14} />, onClick: () => useStore.getState().copyTrackEffects(track.id) },
                 { label: 'Paste Effects', icon: <Clipboard size={14} />, onClick: () => useStore.getState().pasteTrackEffects(track.id) },
