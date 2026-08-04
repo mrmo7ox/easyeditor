@@ -999,8 +999,6 @@ export default function Viewport() {
               return { type: 'path', points: [localCoords], rawPoints: [{ x: cx, y: cy }] };
           });
 
-          if (isClosing) return;
-
           const onMoveDrag = (ev) => {
               const mCx = compW / 2 + (ev.clientX - canvasCenterX) / viewZoom;
               const mCy = compH / 2 + (ev.clientY - canvasCenterY) / viewZoom;

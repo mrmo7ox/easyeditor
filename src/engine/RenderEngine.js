@@ -2,6 +2,8 @@ import { getInterpolatedTransform } from '../utils/interpolation';
 import { getAllEffects } from '../text-effects';
 import { buildAudioEffectChain, updateAudioEffectChain } from '../utils/audioEffects';
 
+const lastDenoiseFrameMap = new Map();
+
 function applyPreLayerEffects(ctx, track, transform) {
   if (!track.effects || track.effects.length === 0) return;
 
@@ -302,14 +304,13 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
           const imgData = ctx.getImageData(-rw / 2, -rh / 2, rw, rh);
           const data = imgData.data;
 
-          if (!this._lastDenoiseFrameMap) this._lastDenoiseFrameMap = new Map();
-          const prevInfo = this._lastDenoiseFrameMap.get(denoiseKey);
+          const prevInfo = lastDenoiseFrameMap.get(denoiseKey);
 
           const isContinuous = prevInfo && 
             prevInfo.width === rw && 
             prevInfo.height === rh && 
-            Math.abs(currentTime - prevInfo.time) <= (3 / 30) &&
-            currentTime >= prevInfo.time;
+            Math.abs(timeOffset - prevInfo.time) <= (3 / 30) &&
+            timeOffset >= prevInfo.time;
 
           if (isContinuous && prevInfo.data) {
             const prevData = prevInfo.data;
@@ -324,10 +325,10 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
             ctx.putImageData(imgData, -rw / 2, -rh / 2);
           }
 
-          this._lastDenoiseFrameMap.set(denoiseKey, {
+          lastDenoiseFrameMap.set(denoiseKey, {
             width: rw,
             height: rh,
-            time: currentTime,
+            time: timeOffset,
             data: new Uint8ClampedArray(data)
           });
         } catch (e) {}

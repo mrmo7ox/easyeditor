@@ -10,7 +10,7 @@ export default function AssetsPanel() {
     const setActiveCompositionId = useStore(state => state.setActiveCompositionId)
     const setShowImportModal = useStore(state => state.setShowImportModal)
     const setShowCompModal = useStore(state => state.setShowCompModal)
-    const removeAsset = useStore(state => state.removeAsset)
+    const deleteAsset = useStore(state => state.deleteAsset)
     const addAsset = useStore(state => state.addAsset)
     const setStatusMessage = useStore(state => state.setStatusMessage)
 
@@ -169,7 +169,7 @@ export default function AssetsPanel() {
                             <button
                                 className="w-full text-left px-3 py-1.5 hover:bg-ae-active transition-colors"
                                 onClick={() => {
-                                    removeAsset(contextMenu.targetAssetId)
+                                    deleteAsset(contextMenu.targetAssetId)
                                     setContextMenu(null)
                                 }}
                             >

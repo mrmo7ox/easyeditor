@@ -971,22 +971,6 @@ const useStore = create((set, get) => ({
         set({ selectedClip: null });
         get().setStatusMessage('Ripple deleted clip');
     },
-
-    deleteSelection: () => {
-        const { getActiveComposition, updateActiveComposition, commitHistory, selectedTrackIds, selectedClip } = get();
-        const activeComp = getActiveComposition();
-        if (!activeComp) return;
-
-        commitHistory('Delete Selection');
-        updateActiveComposition(comp => ({
-            ...comp,
-            tracks: comp.tracks.filter(t => !selectedTrackIds.includes(t.id)).map(t => ({
-                ...t,
-                clips: t.clips.filter(c => !(selectedClip && selectedClip.trackId === t.id && selectedClip.clipId === c.id))
-            }))
-        }));
-        set({ selectedTrackIds: [], selectedClip: null });
-    },
     
     replaceClipAsset: (trackId, clipId, newAssetId) => {
         const state = get();
@@ -1214,8 +1198,8 @@ const useStore = create((set, get) => ({
             const comp = state.assets.find(a => a.id === state.activeCompositionId);
             if (!comp) return state;
             const tracks = [...(comp.tracks || [])];
-            const [dragged] = tracks.splice(dragIndex, 1);
-            tracks.splice(hoverIndex, 0, dragged);
+            const [dragged] = tracks.splice(draggedIndex, 1);
+            if (dragged) tracks.splice(targetIndex, 0, dragged);
             return { assets: state.assets.map(a => a.id === comp.id ? { ...a, tracks } : a) };
         })
     },
@@ -1442,7 +1426,7 @@ const useStore = create((set, get) => ({
     },
     deleteSelection: () => {
         get().commitHistory();
-        const { selectedKeyframes, selectedTrack, selectedTrackIds, selectedClip, selectedAsset, deleteSelectedKeyframes, removeAsset, updateActiveComposition } = get();
+        const { selectedKeyframes, selectedTrack, selectedTrackIds, selectedClip, selectedAsset, deleteSelectedKeyframes, deleteAsset, updateActiveComposition } = get();
 
         if (selectedKeyframes.length > 0) { deleteSelectedKeyframes(); return; }
 
@@ -1464,7 +1448,7 @@ const useStore = create((set, get) => ({
             set({ selectedTrack: null, selectedTrackIds: [] }); return;
         }
 
-        if (selectedAsset) { removeAsset(selectedAsset); set({ selectedAsset: null }); return; }
+        if (selectedAsset) { deleteAsset(selectedAsset); set({ selectedAsset: null }); return; }
     },
     centerTrack: (trackId) => {
         get().commitHistory();
