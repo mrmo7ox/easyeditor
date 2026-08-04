@@ -146,6 +146,7 @@ export default function ShortcutsModal() {
         prevKeyframe:    'Jump to Previous Keyframe',
         easyEase:        'Easy Ease (Bezier)',
         deleteKeyframes: 'Delete Selected Keyframes',
+        splitLayer:      'Blade / Cut Layer (C)',
         workAreaStart:   'Set Work Area Start (B)',
         workAreaEnd:     'Set Work Area End (N)',
         revealPosition:  'Reveal Position (P)',

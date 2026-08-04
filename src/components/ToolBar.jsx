@@ -1,7 +1,7 @@
 import React from 'react'
 import useStore from '../store/useStore'
 import { LAYER_TYPES } from '../layers/LayerTypes'
-import { MousePointer2, Hand, Search, Type, PenTool, Square, Circle } from 'lucide-react'
+import { MousePointer2, Hand, Search, Type, PenTool, Square, Circle, Scissors } from 'lucide-react'
 
 export default function ToolBar() {
     const activeTool = useStore(state => state.activeTool)
@@ -13,14 +13,14 @@ export default function ToolBar() {
         <nav className="h-9 bg-ae-surface border-b border-ae-border flex items-center px-1 gap-0.5 shrink-0">
             <button 
                 className={`tool-btn w-7 h-7 rounded flex items-center justify-center text-sm ${activeTool === 'selection' ? 'bg-ae-active text-white' : 'text-ae-muted hover:text-white hover:bg-ae-hover'}`}
-                title="Selection"
+                title="Selection (V)"
                 onClick={() => setActiveTool('selection')}
             >
                 <MousePointer2 size={14} />
             </button>
             <button 
                 className={`tool-btn w-7 h-7 rounded flex items-center justify-center text-sm ${activeTool === 'hand' ? 'bg-ae-active text-white' : 'text-ae-muted hover:text-white hover:bg-ae-hover'}`}
-                title="Hand"
+                title="Hand (H)"
                 onClick={() => setActiveTool('hand')}
             >
                 <Hand size={14} />
@@ -31,6 +31,25 @@ export default function ToolBar() {
                 onClick={() => setActiveTool('zoom')}
             >
                 <Search size={14} />
+            </button>
+            <div className="w-px h-5 bg-ae-border mx-1"></div>
+            <button 
+                className="tool-btn w-7 h-7 rounded flex items-center justify-center text-sm text-ae-muted hover:text-white hover:bg-ae-hover transition-colors"
+                title="Blade / Cut Layer at Playhead (C)"
+                onClick={() => {
+                    const state = useStore.getState();
+                    const targets = (state.selectedTrackIds && state.selectedTrackIds.length > 0)
+                        ? state.selectedTrackIds
+                        : (state.selectedTrack ? [state.selectedTrack] : []);
+                    if (targets.length > 0) {
+                        state.splitTrack(targets);
+                        state.addToast?.(`Split ${targets.length} layer(s) at playhead`, 'info', 'Blade Cut');
+                    } else {
+                        state.addToast?.('Select a layer to cut at playhead', 'warning', 'Blade Cut');
+                    }
+                }}
+            >
+                <Scissors size={14} className="text-amber-400" />
             </button>
             <div className="w-px h-5 bg-ae-border mx-1"></div>
             <button 

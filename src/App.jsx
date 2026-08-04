@@ -232,10 +232,23 @@ function App() {
       else if (e.code === shortcuts.revealRotation) { e.preventDefault(); revealTrackProperty("rotation") }
       else if (e.code === shortcuts.revealOpacity) { e.preventDefault(); revealTrackProperty("opacity") }
       else if (e.code === shortcuts.revealAnimated) { e.preventDefault(); revealTrackProperty("animated") }
-      else if (e.code === shortcuts.splitLayer && (e.ctrlKey || e.metaKey)) {
+      else if (
+        (e.code === 'KeyC' && !e.ctrlKey && !e.metaKey && !e.altKey) ||
+        e.code === shortcuts.splitLayer ||
+        ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'KeyD') ||
+        ((e.ctrlKey || e.metaKey) && e.code === 'KeyK')
+      ) {
         e.preventDefault();
         const state = useStore.getState();
-        if (state.selectedTrack) state.splitTrack(state.selectedTrack);
+        const targets = (state.selectedTrackIds && state.selectedTrackIds.length > 0)
+          ? state.selectedTrackIds
+          : (state.selectedTrack ? [state.selectedTrack] : []);
+        if (targets.length > 0) {
+          state.splitTrack(targets);
+          state.addToast?.(`Split ${targets.length} layer(s) at playhead`, 'info', 'Blade Cut');
+        } else {
+          state.addToast?.('Select a layer to cut at playhead', 'warning', 'Blade Cut');
+        }
       }
 
       // --- ARROW KEY NUDGING (Clips & Keyframes) ---

@@ -116,7 +116,7 @@ const useStore = create((set, get) => ({
     showShortcutsModal: false,
     accentColor: '#007acc',
     whisperModel: 'Xenova/whisper-tiny.en',
-    shortcuts: { playPause: 'Space', nextKeyframe: 'KeyK', prevKeyframe: 'KeyJ', easyEase: 'F9', deleteKeyframes: 'Delete', splitLayer: 'KeyD', workAreaStart: 'KeyB', workAreaEnd: 'KeyN', revealPosition: 'KeyP', revealScale: 'KeyS', revealRotation: 'KeyR', revealOpacity: 'KeyT', revealAnimated: 'KeyU' },
+    shortcuts: { playPause: 'Space', nextKeyframe: 'KeyK', prevKeyframe: 'KeyJ', easyEase: 'F9', deleteKeyframes: 'Delete', splitLayer: 'KeyC', workAreaStart: 'KeyB', workAreaEnd: 'KeyN', revealPosition: 'KeyP', revealScale: 'KeyS', revealRotation: 'KeyR', revealOpacity: 'KeyT', revealAnimated: 'KeyU' },
     expandedGraphProps: [],
     activeTool: 'selection',
     setActiveTool: (tool) => set({ activeTool: tool }),
@@ -1481,23 +1481,29 @@ const useStore = create((set, get) => ({
             })
         }));
     },
-    splitTrack: (trackId) => {
+    splitTrack: (trackIds) => {
         get().commitHistory();
         const { currentTime, updateActiveComposition } = get();
+        const idsToSplit = Array.isArray(trackIds) ? trackIds : [trackIds];
         updateActiveComposition(comp => {
-            const trackIndex = comp.tracks.findIndex(t => t.id === trackId);
-            if (trackIndex === -1) return comp;
+            let updatedTracks = [...comp.tracks];
+            let modified = false;
 
-            const track = comp.tracks[trackIndex];
-            const newTrack = JSON.parse(JSON.stringify(track));
-            newTrack.id = 't' + generateId();
-            newTrack.name = track.name + ' (Split)';
-            newTrack.color = getRandomLightHex();
+            idsToSplit.forEach(trackId => {
+                const trackIndex = updatedTracks.findIndex(t => t.id === trackId);
+                if (trackIndex === -1) return;
 
-            if (track.clips && track.clips.length > 0) {
+                const track = updatedTracks[trackIndex];
+                if (!track.clips || track.clips.length === 0) return;
+
                 const clip = track.clips[0];
                 const clipEnd = clip.start + clip.duration;
                 if (currentTime > clip.start && currentTime < clipEnd) {
+                    const newTrack = JSON.parse(JSON.stringify(track));
+                    newTrack.id = 't' + generateId();
+                    newTrack.name = track.name + ' (Split)';
+                    newTrack.color = getRandomLightHex();
+
                     const newDuration = currentTime - clip.start;
                     const oldSourceOffset = clip.sourceOffset || 0;
                     
@@ -1506,13 +1512,13 @@ const useStore = create((set, get) => ({
                     newTrack.clips[0].duration = clipEnd - currentTime;
                     newTrack.clips[0].sourceOffset = oldSourceOffset + newDuration;
 
-                    const newTracks = [...comp.tracks];
-                    newTracks[trackIndex] = { ...track, clips: [{ ...clip, duration: newDuration }] };
-                    newTracks.splice(trackIndex, 0, newTrack);
-                    return { ...comp, tracks: newTracks };
+                    updatedTracks[trackIndex] = { ...track, clips: [{ ...clip, duration: newDuration }] };
+                    updatedTracks.splice(trackIndex, 0, newTrack);
+                    modified = true;
                 }
-            }
-            return comp;
+            });
+
+            return modified ? { ...comp, tracks: updatedTracks } : comp;
         });
     },
     revealTrackProperty: (propKey) => {
