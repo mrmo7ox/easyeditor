@@ -292,6 +292,47 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
         } catch (e) {}
         break;
       }
+      case 'denoise': {
+        const strength = Math.max(0, Math.min(100, getVal('strength', 30))) / 100;
+        const rw = Math.max(1, Math.round(w));
+        const rh = Math.max(1, Math.round(h));
+        const denoiseKey = `${track.id}_${effect.instanceId}`;
+
+        try {
+          const imgData = ctx.getImageData(-rw / 2, -rh / 2, rw, rh);
+          const data = imgData.data;
+
+          if (!this._lastDenoiseFrameMap) this._lastDenoiseFrameMap = new Map();
+          const prevInfo = this._lastDenoiseFrameMap.get(denoiseKey);
+
+          const isContinuous = prevInfo && 
+            prevInfo.width === rw && 
+            prevInfo.height === rh && 
+            Math.abs(currentTime - prevInfo.time) <= (3 / 30) &&
+            currentTime >= prevInfo.time;
+
+          if (isContinuous && prevInfo.data) {
+            const prevData = prevInfo.data;
+            const alphaWeight = strength * 0.5;
+            const currentWeight = 1 - alphaWeight;
+
+            for (let i = 0; i < data.length; i += 4) {
+              data[i] = Math.round(data[i] * currentWeight + prevData[i] * alphaWeight);
+              data[i + 1] = Math.round(data[i + 1] * currentWeight + prevData[i + 1] * alphaWeight);
+              data[i + 2] = Math.round(data[i + 2] * currentWeight + prevData[i + 2] * alphaWeight);
+            }
+            ctx.putImageData(imgData, -rw / 2, -rh / 2);
+          }
+
+          this._lastDenoiseFrameMap.set(denoiseKey, {
+            width: rw,
+            height: rh,
+            time: currentTime,
+            data: new Uint8ClampedArray(data)
+          });
+        } catch (e) {}
+        break;
+      }
       case 'crt-scanlines': {
         const density = Math.max(2, getVal('density', 6));
         const opacity = getVal('opacity', 40) / 100;
@@ -465,6 +506,7 @@ export default class RenderEngine {
       }
 
       const tracks = comp.tracks || [];
+      const hasSoloTrack = tracks.some(t => t.solo === true);
 
       // Helper to recursively resolve parent transforms
       const resolveAbsoluteTransform = (trackId, localTimeOffset, visited = new Set()) => {
@@ -497,8 +539,9 @@ export default class RenderEngine {
       for (let i = tracks.length - 1; i >= 0; i--) {
         const track = tracks[i];
 
-        // Skip hidden layers entirely — no rendering, no audio
-        if (track.visible === false) continue;
+        // Skip hidden layers or non-solo'd layers when solo mode is active
+        const isEffectiveVisible = track.visible !== false && (!hasSoloTrack || track.solo === true);
+        if (!isEffectiveVisible) continue;
 
         const clip = track.clips?.find(
           (c) => timeOffset >= c.start && timeOffset < c.start + c.duration
@@ -527,19 +570,20 @@ export default class RenderEngine {
         }
 
         if (asset) {
+          const isEffectiveAudioEnabled = track.audioEnabled !== false && (!hasSoloTrack || track.solo === true);
           mediaEl = this.mediaElements.get(asset.id);
           if (!mediaEl) {
             if (asset.type === 'video') {
               mediaEl = document.createElement('video');
               mediaEl.src = asset.url;
-              mediaEl.muted = track.audioEnabled === false;
+              mediaEl.muted = !isEffectiveAudioEnabled;
               mediaEl.playsInline = true;
               mediaEl.preload = 'auto';
               mediaEl.load();
             } else if (asset.type === 'audio') {
               mediaEl = new Audio();
               mediaEl.src = asset.url;
-              mediaEl.muted = track.audioEnabled === false;
+              mediaEl.muted = !isEffectiveAudioEnabled;
               mediaEl.preload = 'auto';
               mediaEl.load();
             } else if (asset.type === 'image') {
@@ -627,7 +671,7 @@ export default class RenderEngine {
                     }
 
                     // Control volume and mute via masterGain
-                    const targetGain = track.audioEnabled === false ? 0 : vol;
+                    const targetGain = !isEffectiveAudioEnabled ? 0 : vol;
                     audioNodeData.masterGain.gain.setTargetAtTime(targetGain, this.audioContext.currentTime, 0.01);
 
                     // Ensure media element itself is unmuted so audio streams to WebAudio graph
@@ -636,7 +680,7 @@ export default class RenderEngine {
                 }
             } else {
                 // AudioContext not instantiated, fallback to default HTMLMediaElement volume/mute
-                mediaEl.muted = track.audioEnabled === false;
+                mediaEl.muted = !isEffectiveAudioEnabled;
                 if (mediaEl.volume !== vol) mediaEl.volume = vol;
             }
 

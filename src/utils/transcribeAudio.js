@@ -9,7 +9,7 @@ import { pipeline, env } from '@xenova/transformers';
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 
-let transcriberInstance = null;
+const transcriberInstances = new Map();
 
 /**
  * Decodes source audio URL or Blob into 16kHz float32 mono PCM data for Whisper,
@@ -144,18 +144,19 @@ export function groupIntoPhraseSegments(result, maxWordsPerSegment = 4, audioDur
 /**
  * Main transcription pipeline execution
  */
-export async function transcribeAudio(audioUrl, onProgress = () => {}, startOffsetSec = 0, durationSec = null, maxWordsPerSegment = 4) {
-    console.log('[CaptionGenerator] 🚀 Initializing Transcription Pipeline for:', audioUrl);
+export async function transcribeAudio(audioUrl, onProgress = () => {}, startOffsetSec = 0, durationSec = null, maxWordsPerSegment = 4, modelId = 'Xenova/whisper-tiny.en') {
+    const targetModel = modelId || 'Xenova/whisper-tiny.en';
+    console.log('[CaptionGenerator] 🚀 Initializing Transcription Pipeline for:', audioUrl, 'using model:', targetModel);
     console.log(`[CaptionGenerator] 🔢 Max words per caption layer setting: ${maxWordsPerSegment}`);
-    onProgress({ status: 'loading', progress: 5, message: 'Initializing Whisper AI model...' });
+    onProgress({ status: 'loading', progress: 5, message: `Initializing Whisper AI model (${targetModel})...` });
 
-    if (!transcriberInstance) {
-        console.log('[CaptionGenerator] 🤖 Loading AI Speech-to-Text Model: Xenova/whisper-tiny.en...');
-        transcriberInstance = await pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny.en', {
+    if (!transcriberInstances.has(targetModel)) {
+        console.log(`[CaptionGenerator] 🤖 Loading AI Speech-to-Text Model: ${targetModel}...`);
+        const instance = await pipeline('automatic-speech-recognition', targetModel, {
             progress_callback: (p) => {
                 if (p.status === 'progress' || p.status === 'downloading') {
                     const loadedPct = Math.round(p.progress || 0);
-                    console.log(`[CaptionGenerator] ⏬ Model download: ${loadedPct}% (${p.file || 'weights'})`);
+                    console.log(`[CaptionGenerator] ⏬ Model download (${targetModel}): ${loadedPct}% (${p.file || 'weights'})`);
                     onProgress({
                         status: 'loading',
                         progress: Math.min(40, Math.max(5, loadedPct * 0.4)),
@@ -164,10 +165,13 @@ export async function transcribeAudio(audioUrl, onProgress = () => {}, startOffs
                 }
             }
         });
-        console.log('[CaptionGenerator] ✅ Whisper AI model loaded successfully!');
+        transcriberInstances.set(targetModel, instance);
+        console.log(`[CaptionGenerator] ✅ Whisper AI model (${targetModel}) loaded successfully!`);
     } else {
-        console.log('[CaptionGenerator] ⚡ Using cached Whisper AI model instance.');
+        console.log(`[CaptionGenerator] ⚡ Using cached Whisper AI model instance for ${targetModel}.`);
     }
+
+    const transcriber = transcriberInstances.get(targetModel);
 
     onProgress({ status: 'decoding', progress: 45, message: 'Decoding audio channel data...' });
     const audioData = await loadAudioAs16kHzFloat32(audioUrl, startOffsetSec, durationSec);
@@ -177,7 +181,7 @@ export async function transcribeAudio(audioUrl, onProgress = () => {}, startOffs
     onProgress({ status: 'transcribing', progress: 65, message: 'Transcribing speech audio...' });
 
     const startTime = performance.now();
-    const result = await transcriberInstance(audioData, {
+    const result = await transcriber(audioData, {
         return_timestamps: 'word',
         chunk_length_s: 30,
         stride_length_s: 5,

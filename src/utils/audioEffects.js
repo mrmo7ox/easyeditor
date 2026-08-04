@@ -176,6 +176,32 @@ export function buildAudioEffectChain(audioContext, effects = []) {
                 }
                 break;
             }
+            case 'audio-noise-reduction': {
+                const hpNode = audioContext.createBiquadFilter();
+                hpNode.type = 'highpass';
+                hpNode.frequency.value = 80;
+
+                const lpNode = audioContext.createBiquadFilter();
+                lpNode.type = 'lowpass';
+                lpNode.frequency.value = 12000;
+
+                const compNode = audioContext.createDynamicsCompressor();
+                compNode.threshold.value = -35;
+                compNode.knee.value = 10;
+                compNode.ratio.value = 12;
+                compNode.attack.value = 0.003;
+                compNode.release.value = 0.25;
+
+                currentNode.connect(hpNode);
+                hpNode.connect(compNode);
+                compNode.connect(lpNode);
+
+                currentNode = lpNode;
+                nodes[`noise_hp_${effect.instanceId}`] = hpNode;
+                nodes[`noise_lp_${effect.instanceId}`] = lpNode;
+                nodes[`noise_comp_${effect.instanceId}`] = compNode;
+                break;
+            }
         }
     });
 
@@ -256,6 +282,17 @@ export function updateAudioEffectChain(audioContext, nodes, effects, transform, 
             case 'audio-pan': {
                 const pan = Math.max(-1, Math.min(1, getVal('pan', 0) / 100));
                 setValue(nodes[`pan_${effect.instanceId}`]?.pan, pan);
+                break;
+            }
+            case 'audio-noise-reduction': {
+                const strength = Math.max(0, Math.min(100, getVal('strength', 50))) / 100;
+                const hpFreq = 40 + strength * 120;
+                const lpFreq = 16000 - strength * 8000;
+                const threshold = -50 + strength * 30;
+
+                setValue(nodes[`noise_hp_${effect.instanceId}`]?.frequency, hpFreq);
+                setValue(nodes[`noise_lp_${effect.instanceId}`]?.frequency, lpFreq);
+                setValue(nodes[`noise_comp_${effect.instanceId}`]?.threshold, threshold);
                 break;
             }
         }

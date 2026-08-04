@@ -121,6 +121,7 @@ export default function GenerateSubtitlesModal() {
 
                 console.log(`[GenerateSubtitlesModal] ✂️ Processing clip ${i + 1}/${totalClips}: Audio start = ${item.audioStartSec.toFixed(2)}s, Duration = ${item.audioDurationSec.toFixed(2)}s (Comp range: ${item.effectiveStartComp.toFixed(2)}s ➔ ${item.effectiveEndComp.toFixed(2)}s)`);
 
+                const whisperModel = useStore.getState().whisperModel || 'Xenova/whisper-tiny.en'
                 const segments = await transcribeAudio(
                     item.asset.url,
                     (p) => {
@@ -134,7 +135,8 @@ export default function GenerateSubtitlesModal() {
                     },
                     item.audioStartSec,
                     item.audioDurationSec,
-                    maxWordsPerSegment
+                    maxWordsPerSegment,
+                    whisperModel
                 )
 
                 if (segments && segments.length > 0) {

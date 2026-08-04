@@ -1,6 +1,7 @@
 import React, { useState, useRef } from 'react'
 import useStore from '../store/useStore'
 import { generateProjectId } from '../store/storage'
+import { History, Undo2, Redo2 } from 'lucide-react'
 
 export default function TopMenuBar() {
     const setShowShortcutsModal = useStore(state => state.setShowShortcutsModal)
@@ -16,9 +17,14 @@ export default function TopMenuBar() {
     const setShowTabCustomizerModal = useStore(state => state.setShowTabCustomizerModal)
     const resetWorkspaceLayout = useStore(state => state.resetWorkspaceLayout)
 
+    const past = useStore(state => state.past)
+    const future = useStore(state => state.future)
+    const jumpToHistoryIndex = useStore(state => state.jumpToHistoryIndex)
+
     const [fileMenuOpen, setFileMenuOpen] = useState(false)
     const [compMenuOpen, setCompMenuOpen] = useState(false)
     const [windowMenuOpen, setWindowMenuOpen] = useState(false)
+    const [historyMenuOpen, setHistoryMenuOpen] = useState(false)
     const fileInputRef = useRef(null)
 
     const addToast = useStore(state => state.addToast)
@@ -207,6 +213,70 @@ export default function TopMenuBar() {
                                 onClick={() => { resetWorkspaceLayout(); setWindowMenuOpen(false); setStatusMessage('Workspace layout reset.') }}>
                                 Reset Workspace Layout
                             </div>
+                        </div>
+                    </>
+                )}
+            </div>
+
+            {/* HISTORY MENU & QUICK UNDO / REDO */}
+            <div className="relative flex items-center gap-1 border-l border-ae-border/40 pl-2 ml-1">
+                <button
+                    onClick={() => useStore.getState().undo()}
+                    disabled={past.length === 0}
+                    className="p-1 rounded text-ae-muted hover:text-white hover:bg-ae-hover disabled:opacity-30 disabled:hover:bg-transparent transition-colors"
+                    title="Undo (Ctrl+Z)"
+                >
+                    <Undo2 size={12} />
+                </button>
+                <button
+                    onClick={() => useStore.getState().redo()}
+                    disabled={future.length === 0}
+                    className="p-1 rounded text-ae-muted hover:text-white hover:bg-ae-hover disabled:opacity-30 disabled:hover:bg-transparent transition-colors"
+                    title="Redo (Ctrl+Y)"
+                >
+                    <Redo2 size={12} />
+                </button>
+                <span
+                    className={`px-1.5 py-0.5 rounded cursor-pointer flex items-center gap-1 text-2xs text-ae-muted hover:text-white transition-colors ${historyMenuOpen ? 'bg-ae-hover text-white' : 'hover:bg-ae-hover'}`}
+                    onClick={() => { setHistoryMenuOpen(!historyMenuOpen); setFileMenuOpen(false); setCompMenuOpen(false); setWindowMenuOpen(false); }}
+                    title="View Labeled History Steps"
+                >
+                    <History size={11} />
+                    <span className="text-[10px] font-mono font-medium">{past.length}</span>
+                </span>
+
+                {historyMenuOpen && (
+                    <>
+                        <div className="fixed inset-0 z-40" onClick={() => setHistoryMenuOpen(false)} />
+                        <div className="absolute top-full left-0 mt-1 w-64 bg-ae-panel border border-ae-border rounded shadow-xl z-50 py-1 flex flex-col max-h-80 overflow-y-auto text-2xs custom-scrollbar">
+                            <div className="px-3 py-1 font-semibold text-ae-muted border-b border-ae-border flex items-center justify-between">
+                                <span>Recent History</span>
+                                <span className="text-[9px] font-mono text-ae-muted/70">{past.length} step(s)</span>
+                            </div>
+                            {past.length === 0 ? (
+                                <div className="px-3 py-2 text-ae-muted italic text-[11px]">No history steps yet</div>
+                            ) : (
+                                past.slice().reverse().map((entry, revIdx) => {
+                                    const indexInPast = past.length - 1 - revIdx;
+                                    const label = typeof entry === 'object' ? (entry.label || 'Edit') : 'Edit';
+                                    const timeStr = typeof entry === 'object' && entry.timestamp
+                                        ? new Date(entry.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+                                        : '';
+                                    return (
+                                        <div
+                                            key={revIdx}
+                                            className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer flex items-center justify-between transition-colors border-b border-ae-border/30 last:border-0"
+                                            onClick={() => {
+                                                setHistoryMenuOpen(false);
+                                                jumpToHistoryIndex(indexInPast);
+                                            }}
+                                        >
+                                            <span className="font-medium truncate">{label}</span>
+                                            {timeStr && <span className="text-[9px] opacity-60 ml-2 font-mono shrink-0">{timeStr}</span>}
+                                        </div>
+                                    );
+                                })
+                            )}
                         </div>
                     </>
                 )}

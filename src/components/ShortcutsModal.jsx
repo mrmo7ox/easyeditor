@@ -1,5 +1,9 @@
 import React, { useState, useEffect, useRef } from 'react'
 import useStore from '../store/useStore'
+import { pipeline, env } from '@xenova/transformers'
+
+env.allowLocalModels = false
+env.useBrowserCache = true
 
 // ── Preset palette ──────────────────────────────────────────────
 const PRESETS = [
@@ -17,6 +21,14 @@ const PRESETS = [
     { name: 'White',      color: '#d4d4d4' },
 ]
 
+const WHISPER_MODELS = [
+    { id: 'Xenova/whisper-tiny.en',  size: '~75MB',  desc: 'English only, fastest' },
+    { id: 'Xenova/whisper-base.en',  size: '~145MB', desc: 'English only, more accurate' },
+    { id: 'Xenova/whisper-small.en', size: '~465MB', desc: 'English only, most accurate of English set' },
+    { id: 'Xenova/whisper-tiny',     size: '~75MB',  desc: 'Multilingual' },
+    { id: 'Xenova/whisper-base',     size: '~145MB', desc: 'Multilingual' },
+]
+
 export default function ShortcutsModal() {
     const showShortcutsModal   = useStore(state => state.showShortcutsModal)
     const setShowShortcutsModal = useStore(state => state.setShowShortcutsModal)
@@ -24,14 +36,54 @@ export default function ShortcutsModal() {
     const updateShortcut        = useStore(state => state.updateShortcut)
     const accentColor           = useStore(state => state.accentColor)
     const setAccentColor        = useStore(state => state.setAccentColor)
+    const whisperModel          = useStore(state => state.whisperModel)
+    const setWhisperModel       = useStore(state => state.setWhisperModel)
 
     const [listeningTo, setListeningTo] = useState(null)
     const [hexInput, setHexInput]       = useState(accentColor)
     const [hexValid, setHexValid]       = useState(true)
+    const [downloadedModels, setDownloadedModels] = useState({})
+    const [downloadingState, setDownloadingState] = useState({})
     const colorInputRef = useRef(null)
+
+    const currentWhisperModel = whisperModel || 'Xenova/whisper-tiny.en'
 
     // Keep hex input in sync when accent changes externally
     useEffect(() => { setHexInput(accentColor) }, [accentColor])
+
+    // Check browser Cache Storage to discover models already downloaded
+    useEffect(() => {
+        if (!showShortcutsModal) return
+        let isMounted = true
+        const checkCache = async () => {
+            if (typeof window === 'undefined' || !('caches' in window)) return
+            try {
+                const cacheNames = await caches.keys()
+                const cachedMap = {}
+                for (const model of WHISPER_MODELS) {
+                    let isCached = false
+                    for (const name of cacheNames) {
+                        const cache = await caches.open(name)
+                        const keys = await cache.keys()
+                        if (keys.some(req => req.url.includes(model.id) || req.url.includes(encodeURIComponent(model.id)))) {
+                            isCached = true
+                            break
+                        }
+                    }
+                    if (isCached) {
+                        cachedMap[model.id] = true
+                    }
+                }
+                if (isMounted) {
+                    setDownloadedModels(prev => ({ ...prev, ...cachedMap }))
+                }
+            } catch (err) {
+                console.warn('[ShortcutsModal] Cache check failed:', err)
+            }
+        }
+        checkCache()
+        return () => { isMounted = false }
+    }, [showShortcutsModal])
 
     useEffect(() => {
         if (!listeningTo) return
@@ -56,6 +108,36 @@ export default function ShortcutsModal() {
         }
     }
 
+    const handleDownloadModel = async (e, modelId) => {
+        e.stopPropagation()
+        setDownloadingState(prev => ({
+            ...prev,
+            [modelId]: { isDownloading: true, progress: 0 }
+        }))
+
+        try {
+            await pipeline('automatic-speech-recognition', modelId, {
+                progress_callback: (p) => {
+                    if (p.status === 'progress' || p.status === 'downloading') {
+                        const loadedPct = Math.round(p.progress || 0)
+                        setDownloadingState(prev => ({
+                            ...prev,
+                            [modelId]: { isDownloading: true, progress: loadedPct }
+                        }))
+                    }
+                }
+            })
+            setDownloadedModels(prev => ({ ...prev, [modelId]: true }))
+        } catch (err) {
+            console.error(`[ShortcutsModal] Failed to pre-download ${modelId}:`, err)
+        } finally {
+            setDownloadingState(prev => ({
+                ...prev,
+                [modelId]: { isDownloading: false, progress: 0 }
+            }))
+        }
+    }
+
     if (!showShortcutsModal) return null
 
     const shortcutLabels = {
@@ -77,7 +159,7 @@ export default function ShortcutsModal() {
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[100] flex items-center justify-center">
             <div
                 className="bg-ae-panel border border-ae-border rounded-xl shadow-2xl flex flex-col overflow-hidden"
-                style={{ width: 460, maxHeight: '90vh' }}
+                style={{ width: 480, maxHeight: '90vh' }}
             >
                 {/* Header */}
                 <div className="h-11 border-b border-ae-border flex items-center justify-between px-5 shrink-0"
@@ -165,6 +247,95 @@ export default function ShortcutsModal() {
                         <p className="text-2xs text-ae-muted mt-3">
                             Changes apply live — affects buttons, highlights, keyframes and selected states across the entire UI.
                         </p>
+                    </section>
+
+                    <div className="h-px bg-ae-border" />
+
+                    {/* ── TRANSCRIPTION MODEL SECTION ─────────────────────────────── */}
+                    <section>
+                        <h3 className="text-xs font-semibold text-ae-accent uppercase tracking-widest mb-3">
+                            🎙️ Transcription Model
+                        </h3>
+                        <p className="text-2xs text-ae-muted mb-3">
+                            Select a Whisper speech recognition model for auto-subtitles. Download models in advance for instant transcription.
+                        </p>
+
+                        <div className="flex flex-col gap-2">
+                            {WHISPER_MODELS.map((model) => {
+                                const isSelected = currentWhisperModel === model.id
+                                const isDownloaded = !!downloadedModels[model.id]
+                                const downloadingInfo = downloadingState[model.id]
+                                const isDownloading = downloadingInfo?.isDownloading
+                                const progress = downloadingInfo?.progress || 0
+
+                                return (
+                                    <div
+                                        key={model.id}
+                                        onClick={() => setWhisperModel(model.id)}
+                                        className={`p-3 rounded-lg border cursor-pointer transition-all flex items-center justify-between gap-3 ${
+                                            isSelected
+                                                ? 'bg-ae-accent/15 border-ae-accent shadow-sm'
+                                                : 'bg-black/20 border-ae-border/60 hover:border-ae-muted hover:bg-black/30'
+                                        }`}
+                                    >
+                                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                                            {/* Radio circle */}
+                                            <div
+                                                className={`w-4 h-4 rounded-full border shrink-0 flex items-center justify-center transition-colors ${
+                                                    isSelected ? 'border-ae-accent bg-ae-accent' : 'border-ae-border'
+                                                }`}
+                                            >
+                                                {isSelected && <div className="w-1.5 h-1.5 rounded-full bg-white" />}
+                                            </div>
+
+                                            {/* Model details */}
+                                            <div className="flex flex-col min-w-0 flex-1">
+                                                <div className="flex items-center gap-2 flex-wrap">
+                                                    <span className={`text-xs font-mono font-medium ${isSelected ? 'text-white' : 'text-ae-text'}`}>
+                                                        {model.id}
+                                                    </span>
+                                                    <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-ae-surface border border-ae-border text-ae-muted shrink-0">
+                                                        {model.size}
+                                                    </span>
+                                                </div>
+                                                <span className="text-2xs text-ae-muted truncate mt-0.5">
+                                                    {model.desc}
+                                                </span>
+                                            </div>
+                                        </div>
+
+                                        {/* Download button / status */}
+                                        <div className="shrink-0 flex items-center" onClick={e => e.stopPropagation()}>
+                                            {isDownloaded ? (
+                                                <span className="text-[11px] font-medium text-emerald-400 flex items-center gap-1 bg-emerald-500/10 px-2 py-1 rounded border border-emerald-500/20">
+                                                    ✓ Downloaded
+                                                </span>
+                                            ) : isDownloading ? (
+                                                <div className="flex flex-col items-end gap-1 w-24">
+                                                    <div className="text-[10px] font-mono text-ae-accent font-medium">
+                                                        {progress}%
+                                                    </div>
+                                                    <div className="w-full h-1.5 bg-black/50 rounded-full overflow-hidden border border-ae-border/40">
+                                                        <div
+                                                            className="h-full bg-ae-accent transition-all duration-150"
+                                                            style={{ width: `${progress}%` }}
+                                                        />
+                                                    </div>
+                                                </div>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    onClick={(e) => handleDownloadModel(e, model.id)}
+                                                    className="px-2.5 py-1 rounded text-2xs bg-ae-surface hover:bg-ae-hover border border-ae-border text-ae-text hover:text-white transition-all flex items-center gap-1 font-medium"
+                                                >
+                                                    Download
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                )
+                            })}
+                        </div>
                     </section>
 
                     <div className="h-px bg-ae-border" />

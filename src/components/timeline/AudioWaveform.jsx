@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 
 // Cache decoded audio buffers to prevent fetching and decoding the same file repeatedly
-const audioBufferCache = new Map();
+export const audioBufferCache = new Map();
 
 // Reuse a single AudioContext to prevent exceeding the browser's hardware limit (typically 6)
 let sharedAudioContext = null;

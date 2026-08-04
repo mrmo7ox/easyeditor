@@ -184,6 +184,13 @@ function App() {
         }
       }
 
+      // --- SELECT ALL TRACKS (Ctrl + A) ---
+      if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyA' || e.key === 'a' || e.key === 'A')) {
+        e.preventDefault();
+        useStore.getState().selectAllTracks();
+        return;
+      }
+
       // --- UNDO / REDO ---
       if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
         e.preventDefault();
@@ -228,6 +235,108 @@ function App() {
         e.preventDefault();
         const state = useStore.getState();
         if (state.selectedTrack) state.splitTrack(state.selectedTrack);
+      }
+
+      // --- ARROW KEY NUDGING (Clips & Keyframes) ---
+      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.code) || ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+        const state = useStore.getState();
+        const selectedKeyframes = state.selectedKeyframes || [];
+        const selectedClip = state.selectedClip;
+        const activeComp = state.getActiveComposition();
+
+        if (activeComp) {
+          const isLeft = e.code === 'ArrowLeft' || e.key === 'ArrowLeft';
+          const isRight = e.code === 'ArrowRight' || e.key === 'ArrowRight';
+          const isUp = e.code === 'ArrowUp' || e.key === 'ArrowUp';
+          const isDown = e.code === 'ArrowDown' || e.key === 'ArrowDown';
+
+          const fps = activeComp.fps || 30;
+          const timeStep = e.shiftKey ? 1.0 : (1 / fps);
+          const valueStep = e.shiftKey ? 10.0 : 1.0;
+
+          if (selectedKeyframes.length > 0) {
+            e.preventDefault();
+            if (!e.repeat) {
+              state.commitHistory(isUp || isDown ? 'Nudge Keyframe Value' : 'Nudge Keyframe Time');
+            }
+
+            state.updateActiveComposition(comp => ({
+              ...comp,
+              tracks: comp.tracks.map(t => {
+                let trackModified = false;
+                const newTransform = { ...t.transform };
+
+                Object.keys(newTransform).forEach(pKey => {
+                  const prop = newTransform[pKey];
+                  if (prop && prop.keyframes) {
+                    let propModified = false;
+                    const newKeyframes = prop.keyframes.map(k => {
+                      const isSelected = selectedKeyframes.some(
+                        sk => sk.trackId === t.id && sk.propKey === pKey && sk.keyframeId === k.id
+                      );
+                      if (isSelected) {
+                        propModified = true;
+                        trackModified = true;
+
+                        let newTime = k.time;
+                        if (isLeft) newTime = Math.max(0, k.time - timeStep);
+                        if (isRight) newTime = Math.max(0, k.time + timeStep);
+
+                        let newVal = k.value;
+                        if (isUp || isDown) {
+                          const delta = isUp ? valueStep : -valueStep;
+                          if (Array.isArray(k.value)) {
+                            newVal = k.value.map(v => v + delta);
+                          } else {
+                            newVal = k.value + delta;
+                          }
+                        }
+
+                        return { ...k, time: newTime, value: newVal };
+                      }
+                      return k;
+                    });
+
+                    if (propModified) {
+                      newTransform[pKey] = {
+                        ...prop,
+                        keyframes: newKeyframes.sort((a, b) => a.time - b.time)
+                      };
+                    }
+                  }
+                });
+
+                return trackModified ? { ...t, transform: newTransform } : t;
+              })
+            }));
+            return;
+          }
+
+          if (selectedClip && (isLeft || isRight)) {
+            e.preventDefault();
+            if (!e.repeat) {
+              state.commitHistory('Nudge Clip');
+            }
+
+            const delta = isLeft ? -timeStep : timeStep;
+
+            state.updateActiveComposition(comp => ({
+              ...comp,
+              tracks: comp.tracks.map(t => {
+                if (t.id !== selectedClip.trackId) return t;
+                return {
+                  ...t,
+                  clips: t.clips.map(c => {
+                    if (c.id !== selectedClip.clipId) return c;
+                    const newStart = Math.max(0, c.start + delta);
+                    return { ...c, start: newStart };
+                  })
+                };
+              })
+            }));
+            return;
+          }
+        }
       }
     }
     window.addEventListener("keydown", handleKeyDown)

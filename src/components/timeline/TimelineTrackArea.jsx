@@ -8,7 +8,7 @@ import useStore from '../../store/useStore'
 import InlineGraphEditor from '../GraphEditor'
 import AudioWaveform from './AudioWaveform'
 import { LAYER_TYPES, LAYER_META } from '../../layers/LayerTypes'
-import { Trash2 } from 'lucide-react'
+import { Trash2, RefreshCw, Film, Volume2 } from 'lucide-react'
 
 export default function TimelineTrackArea({
     activeComp, zoom, currentTime, selectedClip, selectedTrack,
@@ -21,6 +21,10 @@ export default function TimelineTrackArea({
     const collapsedGroups = useStore(s => s.collapsedGroups || {})
     const setKeyframeEasing = useStore(s => s.setKeyframeEasing)
     const assets = useStore(s => s.assets)
+    const selectedTrackIds = useStore(s => s.selectedTrackIds || [])
+    const trackRowHeight = useStore(s => s.trackRowHeight || 40)
+    const replaceClipAsset = useStore(s => s.replaceClipAsset)
+    const [replaceModalData, setReplaceModalData] = React.useState(null)
 
     const renderKeyframes = (track, propName, propData, idx = null) => {
         if (!propData?.keyframes || propData.keyframes.length === 0) return null
@@ -137,7 +141,7 @@ export default function TimelineTrackArea({
                 ))}
 
                 {activeComp?.tracks?.map((track, i) => {
-                    const isSelected = selectedTrack === track.id
+                    const isSelected = selectedTrack === track.id || selectedTrackIds.includes(track.id)
                     
                     const isPureAudioTrack = track.type === 'audio' || (track.clips && track.clips.length > 0 && track.clips.every(c => {
                         const a = assets.find(ass => ass.id === c.assetId);
@@ -156,7 +160,8 @@ export default function TimelineTrackArea({
                             className="flex flex-col relative"
                         >
                             <div
-                                className={`h-7 border-b border-ae-border relative ${i % 2 === 0 ? 'bg-black/10' : 'bg-transparent'}`}
+                                className={`border-b border-ae-border relative shrink-0 ${i % 2 === 0 ? 'bg-black/10' : 'bg-transparent'}`}
+                                style={{ height: `${trackRowHeight}px` }}
                                 onDragOver={e => { e.preventDefault(); e.currentTarget.classList.add('bg-white/10') }}
                                 onDragLeave={e => e.currentTarget.classList.remove('bg-white/10')}
                                 onDrop={e => { e.preventDefault(); e.currentTarget.classList.remove('bg-white/10'); handleAssetDrop(e, track.id) }}
@@ -184,6 +189,47 @@ export default function TimelineTrackArea({
                                                 zIndex: isClipSelected ? 10 : 1
                                             }}
                                             onMouseDown={(e) => handleClipInteraction(e, track, clip, 'move')}
+                                            onContextMenu={(e) => {
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                useStore.getState().setSelectedClip({ trackId: track.id, clipId: clip.id });
+                                                useStore.getState().setSelectedTrack(track.id);
+
+                                                const asset = assets.find(a => a.id === clip.assetId);
+                                                const assetType = asset?.type || track.type;
+                                                const compatibleAssets = assets.filter(a => a.id !== clip.assetId && (
+                                                    a.type === assetType ||
+                                                    (assetType === 'video' && a.type === 'video') ||
+                                                    (assetType === 'audio' && a.type === 'audio') ||
+                                                    (assetType === 'image' && a.type === 'image')
+                                                ));
+
+                                                useStore.getState().setContextMenu({
+                                                    x: e.clientX, y: e.clientY,
+                                                    options: [
+                                                        {
+                                                            label: 'Replace Source Asset...',
+                                                            icon: <RefreshCw size={14} className="text-amber-400" />,
+                                                            onClick: () => setReplaceModalData({
+                                                                trackId: track.id,
+                                                                clipId: clip.id,
+                                                                assetType: assetType || 'compatible',
+                                                                compatibleAssets
+                                                            })
+                                                        },
+                                                        {
+                                                            label: 'Ripple Delete',
+                                                            icon: <Trash2 size={14} className="text-red-400" />,
+                                                            onClick: () => useStore.getState().rippleDeleteClip(track.id, clip.id)
+                                                        },
+                                                        {
+                                                            label: 'Delete Clip',
+                                                            icon: <Trash2 size={14} />,
+                                                            onClick: () => useStore.getState().deleteSelection()
+                                                        }
+                                                    ]
+                                                });
+                                            }}
                                             onDoubleClick={(e) => {
                                                 e.stopPropagation();
                                                 if (asset && asset.type === 'composition') {
@@ -191,29 +237,35 @@ export default function TimelineTrackArea({
                                                 }
                                             }}
                                         >
-                                            {/* Audio Waveform visualizer */}
+                                            {/* Top Title Bar for Label */}
+                                            <div className="absolute top-0 left-0 right-0 h-4 bg-black/35 border-b border-white/10 flex items-center px-1.5 z-10 pointer-events-none">
+                                                <span 
+                                                    className="text-[10px] truncate select-none drop-shadow-md font-semibold" 
+                                                    style={{ color: textColor, width: '100%' }}
+                                                >
+                                                    {label}
+                                                </span>
+                                            </div>
+
+                                            {/* Audio Waveform visualizer (Confined to bottom portion for clean separation) */}
                                             {asset && (asset.type === 'audio' || asset.type === 'video') && asset.url && (
-                                                <AudioWaveform 
-                                                    url={asset.url}
-                                                    duration={clip.duration}
-                                                    sourceOffset={clip.sourceOffset || 0}
-                                                    zoom={zoom}
-                                                    color={asset.type === 'video' ? 'rgba(255, 255, 255, 0.45)' : (track.color || '#2D8CFF')}
-                                                />
+                                                <div className="absolute top-4 bottom-0 left-0 right-0 overflow-hidden pointer-events-none">
+                                                    <AudioWaveform 
+                                                        url={asset.url}
+                                                        duration={clip.duration}
+                                                        sourceOffset={clip.sourceOffset || 0}
+                                                        zoom={zoom}
+                                                        color="rgba(255, 255, 255, 0.55)"
+                                                    />
+                                                </div>
                                             )}
                                             
                                             <div
-                                                className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 opacity-0 group-hover:opacity-100 transition-opacity z-10"
+                                                className="absolute left-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 opacity-0 group-hover:opacity-100 transition-opacity z-20"
                                                 onMouseDown={(e) => handleClipInteraction(e, track, clip, 'resizeLeft')}
                                             />
-                                            <span 
-                                                className="absolute left-1.5 top-1/2 -translate-y-1/2 text-2xs truncate select-none drop-shadow-md font-medium z-10 pointer-events-none" 
-                                                style={{ color: textColor, width: 'calc(100% - 12px)' }}
-                                            >
-                                                {label}
-                                            </span>
                                             <div
-                                                className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 opacity-0 group-hover:opacity-100 transition-opacity z-10"
+                                                className="absolute right-0 top-0 bottom-0 w-2 cursor-ew-resize hover:bg-white/40 opacity-0 group-hover:opacity-100 transition-opacity z-20"
                                                 onMouseDown={(e) => handleClipInteraction(e, track, clip, 'resizeRight')}
                                             />
                                         </div>
@@ -331,6 +383,55 @@ export default function TimelineTrackArea({
                     )
                 })}
             </div>
+            {/* Replace Asset Picker Modal */}
+            {replaceModalData && (
+                <div className="fixed inset-0 bg-black/60 z-[200] flex items-center justify-center select-none" onClick={() => setReplaceModalData(null)}>
+                    <div className="bg-ae-panel border border-ae-border rounded-lg w-[420px] max-h-[400px] shadow-2xl flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
+                        <div className="h-10 border-b border-ae-border flex items-center justify-between px-4 bg-ae-surface">
+                            <span className="font-semibold text-xs text-ae-text flex items-center gap-1.5">
+                                <RefreshCw size={13} className="text-amber-400" />
+                                Replace Source Asset ({replaceModalData.assetType})
+                            </span>
+                            <button className="text-ae-muted hover:text-white" onClick={() => setReplaceModalData(null)}>✕</button>
+                        </div>
+                        <div className="flex-1 overflow-y-auto p-3 space-y-1.5 custom-scrollbar text-2xs">
+                            {replaceModalData.compatibleAssets.length === 0 ? (
+                                <div className="p-4 text-center text-ae-muted italic">
+                                    No compatible {replaceModalData.assetType} assets found in project. Import a matching asset first!
+                                </div>
+                            ) : (
+                                replaceModalData.compatibleAssets.map(asset => (
+                                    <div
+                                        key={asset.id}
+                                        className="flex items-center gap-3 p-2 rounded bg-ae-surface/50 border border-ae-border/40 hover:border-ae-accent hover:bg-ae-hover cursor-pointer transition-all"
+                                        onClick={() => {
+                                            replaceClipAsset(replaceModalData.trackId, replaceModalData.clipId, asset.id);
+                                            setReplaceModalData(null);
+                                        }}
+                                    >
+                                        <div className="w-10 h-10 rounded bg-black/40 border border-ae-border flex items-center justify-center shrink-0 overflow-hidden">
+                                            {asset.type === 'image' || asset.type === 'video' ? (
+                                                asset.url ? <img src={asset.url} alt={asset.name} className="w-full h-full object-cover" /> : <Film size={16} className="text-ae-muted" />
+                                            ) : (
+                                                <Volume2 size={16} className="text-ae-accent" />
+                                            )}
+                                        </div>
+                                        <div className="flex-1 min-w-0">
+                                            <div className="font-semibold text-ae-text truncate">{asset.name}</div>
+                                            <div className="text-[9px] text-ae-muted font-mono flex items-center gap-2 mt-0.5">
+                                                <span className="uppercase">{asset.type}</span>
+                                                {asset.duration > 0 && <span>{asset.duration.toFixed(2)}s</span>}
+                                                {asset.width > 0 && <span>{asset.width}x{asset.height}</span>}
+                                            </div>
+                                        </div>
+                                        <span className="text-[10px] text-ae-accent font-bold px-2 py-1 bg-ae-accent/20 rounded">Select</span>
+                                    </div>
+                                ))
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     )
 }

@@ -17,6 +17,10 @@ export default function TimelineTrackHeader({
     const collapsedGroups = useStore(s => s.collapsedGroups || {})
     const toggleTrackGroup = useStore(s => s.toggleTrackGroup)
     const setSelectedTrack = useStore(s => s.setSelectedTrack)
+    const selectedTrackIds = useStore(s => s.selectedTrackIds || [])
+    const setSelectedTrackIds = useStore(s => s.setSelectedTrackIds)
+    const toggleTrackSelection = useStore(s => s.toggleTrackSelection)
+    const trackRowHeight = useStore(s => s.trackRowHeight || 40)
     const toggleTrackProperty = useStore(s => s.toggleTrackProperty)
     const updateTrackProperty = useStore(s => s.updateTrackProperty)
     const reorderTrack = useStore(s => s.reorderTrack)
@@ -195,9 +199,9 @@ export default function TimelineTrackHeader({
     }
 
     return (
-        <div ref={headersRef} className="w-[380px] bg-ae-panel border-r border-ae-border overflow-hidden shrink-0 pb-10 z-50 relative flex flex-col" onClick={() => { setSelectedTrack(null); useStore.getState().setSelectedClip(null); }}>
+        <div ref={headersRef} className="w-[380px] bg-ae-panel border-r border-ae-border overflow-hidden shrink-0 pb-10 z-50 relative flex flex-col" onClick={() => { toggleTrackSelection(null, false); useStore.getState().setSelectedClip(null); }}>
             {activeComp.tracks?.map((track, i) => {
-                const isSelected = selectedTrack === track.id
+                const isSelected = selectedTrack === track.id || selectedTrackIds.includes(track.id)
                 const rowTextColor = isSelected ? getContrastColor(accentColor) : undefined
                 
                 // Exclude current track from parent options to prevent circular dependency
@@ -227,9 +231,13 @@ export default function TimelineTrackHeader({
                                 const dragIndex = parseInt(e.dataTransfer.getData('trackIndex'))
                                 if (!isNaN(dragIndex) && dragIndex !== i) reorderTrack(dragIndex, i)
                             }}
-                            className={`h-7 border-b border-ae-border flex items-center px-2 text-2xs cursor-pointer select-none group transition-colors ${isSelected ? 'bg-ae-accent' : (i % 2 === 0 ? 'bg-ae-track' : 'bg-ae-trackAlt')}`}
-                            style={isSelected ? { backgroundColor: accentColor } : {}}
-                            onClick={(e) => { e.stopPropagation(); setSelectedTrack(track.id); }}
+                            className={`border-b border-ae-border flex items-center px-2 text-2xs cursor-pointer select-none group transition-colors shrink-0 ${isSelected ? 'bg-ae-accent' : (i % 2 === 0 ? 'bg-ae-track' : 'bg-ae-trackAlt')}`}
+                            style={isSelected ? { backgroundColor: accentColor, height: `${trackRowHeight}px` } : { height: `${trackRowHeight}px` }}
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                const isAdditive = e.shiftKey || e.ctrlKey || e.metaKey;
+                                toggleTrackSelection(track.id, isAdditive);
+                            }}
                             onContextMenu={(e) => handleTrackContextMenu(e, track)}
                         >
                             {/* Expand */}
@@ -264,6 +272,20 @@ export default function TimelineTrackHeader({
                                     ) : (
                                         <VolumeX size={12} />
                                     )}
+                                </button>
+                            </div>
+
+                            {/* Solo Toggle */}
+                            <div className="w-5 text-center flex items-center justify-center mr-1">
+                                <button
+                                    style={{ color: track.solo ? '#fbbf24' : (rowTextColor || '') }}
+                                    className={`hover:opacity-100 flex items-center justify-center font-bold font-mono text-[10px] w-4 h-4 rounded transition-colors ${
+                                        track.solo ? 'bg-amber-500/30 text-amber-400 border border-amber-400/50' : 'opacity-40 hover:opacity-100'
+                                    }`}
+                                    onClick={(e) => { e.stopPropagation(); toggleTrackProperty(track.id, 'solo'); }}
+                                    title="Solo Layer"
+                                >
+                                    S
                                 </button>
                             </div>
 

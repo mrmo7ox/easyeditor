@@ -262,6 +262,14 @@ export const LAYER_EFFECTS = [
       { id: "depth", label: "Relief Depth", type: "number", min: 1, max: 10, default: 3 }
     ]
   },
+  {
+    id: "denoise",
+    name: "Denoise (Temporal)",
+    category: "Blur & Sharpen",
+    controls: [
+      { id: "strength", label: "Denoise Strength (%)", type: "number", min: 0, max: 100, default: 30 }
+    ]
+  },
 
   // --- 6. AUDIO EFFECTS ---
   {
@@ -323,6 +331,14 @@ export const LAYER_EFFECTS = [
     category: "Audio",
     controls: [
       { id: "pan", label: "Pan (L/R)", type: "number", min: -100, max: 100, default: 0 }
+    ]
+  },
+  {
+    id: "audio-noise-reduction",
+    name: "Noise Reduction",
+    category: "Audio",
+    controls: [
+      { id: "strength", label: "Reduction Strength (%)", type: "number", min: 0, max: 100, default: 50 }
     ]
   }
 ];

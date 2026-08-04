@@ -6,7 +6,7 @@
 import { useCallback } from 'react'
 import useStore from '../../store/useStore'
 import { LAYER_TYPES } from '../../layers/LayerTypes'
-import { Scissors, Trash2, Type, SlidersHorizontal, BoxSelect, Camera, Square, Sparkles } from 'lucide-react'
+import { Scissors, Trash2, Type, SlidersHorizontal, BoxSelect, Camera, Square, Sparkles, Copy, Clipboard, Minimize2 } from 'lucide-react'
 
 export function useTimelineHandlers({
     activeComp,
@@ -99,7 +99,7 @@ export function useTimelineHandlers({
         stopPlayback()
         e.stopPropagation()
         if (track.locked) return
-        commitHistory()
+        commitHistory(type === 'move' ? 'Move Clip' : 'Resize Clip')
         setSelectedClip({ trackId: track.id, clipId: clip.id })
         setSelectedTrack(track.id)
 
@@ -120,6 +120,8 @@ export function useTimelineHandlers({
             const currentTime = useStore.getState().currentTime
             let ns = iStart, nd = iDuration, nso = iSourceOffset
             const snaps = [0, currentTime]
+            if (workArea) { snaps.push(workArea[0]); snaps.push(workArea[1]) }
+            if (activeComp.markers) { activeComp.markers.forEach(m => snaps.push(m.time)) }
             activeComp.tracks.forEach(t => t.clips?.forEach(c => {
                 if (c.id !== clip.id) { snaps.push(c.start); snaps.push(c.start + c.duration) }
             }))
@@ -175,15 +177,36 @@ export function useTimelineHandlers({
                 })
             }
 
+            const rippleTrimEnabled = useStore.getState().rippleTrimEnabled;
+            const initialClipEnd = iStart + iDuration;
+            let rippleDelta = 0;
+
+            if (rippleTrimEnabled) {
+                if (type === 'resizeRight') {
+                    rippleDelta = nd - iDuration;
+                } else if (type === 'resizeLeft') {
+                    rippleDelta = (iStart - ns);
+                }
+            }
+
             updateActiveComposition(comp => ({
                 ...comp,
                 tracks: comp.tracks.map(t => {
-                    if (t.id !== curTrackId) return t
+                    if (t.id !== curTrackId) return t;
+                    const updatedClips = t.clips.map(c => {
+                        if (c.id === clip.id) {
+                            return { ...c, start: ns, duration: nd, sourceOffset: nso };
+                        }
+                        if (rippleTrimEnabled && rippleDelta !== 0 && c.start >= initialClipEnd - 0.001) {
+                            return { ...c, start: Math.max(0, c.start + rippleDelta) };
+                        }
+                        return c;
+                    });
                     return {
                         ...t,
                         transform: type === 'move' ? shiftedTx : t.transform,
-                        clips: t.clips.map(c => c.id === clip.id ? { ...c, start: ns, duration: nd, sourceOffset: nso } : c)
-                    }
+                        clips: updatedClips
+                    };
                 })
             }))
         }
@@ -198,7 +221,7 @@ export function useTimelineHandlers({
         stopPlayback()
         e.stopPropagation()
         if (track.locked) return
-        commitHistory()
+        commitHistory('Move Keyframe')
 
         let activeSelection;
         if (e.shiftKey) {
@@ -230,8 +253,45 @@ export function useTimelineHandlers({
             };
         });
 
+        const snapThr = 10 / zoom;
+        const currentTime = useStore.getState().currentTime;
+        const currentWorkArea = useStore.getState().workArea;
+
+        const snaps = [0, currentTime];
+        if (currentWorkArea) { snaps.push(currentWorkArea[0]); snaps.push(currentWorkArea[1]); }
+        if (comp?.markers) { comp.markers.forEach(m => snaps.push(m.time)); }
+        comp?.tracks?.forEach(t => {
+            t.clips?.forEach(c => { snaps.push(c.start); snaps.push(c.start + c.duration); });
+            Object.values(t.transform || {}).forEach(prop => {
+                prop?.keyframes?.forEach(k => {
+                    if (!activeSelection.some(sk => sk.keyframeId === k.id)) {
+                        snaps.push(k.time);
+                    }
+                });
+            });
+        });
+
+        const snapTime = (val, evt) => {
+            if (evt.ctrlKey) return val;
+            let best = val, minD = snapThr;
+            snaps.forEach(sp => {
+                const d = Math.abs(sp - val);
+                if (d < minD) { minD = d; best = sp; }
+            });
+            return best;
+        };
+
         const onMove = (evt) => {
-            const deltaTime = (evt.clientX - startX) / zoom;
+            const rawDeltaTime = (evt.clientX - startX) / zoom;
+            let effectiveDeltaTime = rawDeltaTime;
+
+            const primaryInit = initialKeyframeTimes.find(ikf => ikf.keyframeId === kf.id) || initialKeyframeTimes[0];
+            if (primaryInit) {
+                const rawTargetTime = Math.max(0, primaryInit.initialTime + rawDeltaTime);
+                const snappedTargetTime = snapTime(rawTargetTime, evt);
+                effectiveDeltaTime = snappedTargetTime - primaryInit.initialTime;
+            }
+
             updateActiveComposition(comp => ({
                 ...comp,
                 tracks: comp.tracks.map(t => {
@@ -249,7 +309,7 @@ export function useTimelineHandlers({
                                 if (initKf) {
                                     propModified = true;
                                     trackModified = true;
-                                    const newTime = Math.max(0, initKf.initialTime + deltaTime);
+                                    const newTime = Math.max(0, initKf.initialTime + effectiveDeltaTime);
                                     return { ...k, time: newTime };
                                 }
                                 return k;
@@ -329,7 +389,7 @@ export function useTimelineHandlers({
             if (data.type !== 'asset') return
             const asset = assets.find(a => a.id === data.assetId)
             if (!asset) return
-            commitHistory()
+            commitHistory('Add Clip')
             const rect = trackAreaRef.current.getBoundingClientRect()
             const x    = e.clientX - rect.left + trackAreaRef.current.scrollLeft
             const startTime = Math.max(0, x / zoom)
@@ -385,6 +445,9 @@ export function useTimelineHandlers({
                     }
                 ] : []),
                 { label: 'Cut Layer (Split at Playhead)', icon: <Scissors size={14} />, onClick: () => splitTrack(track.id) },
+                { label: 'Remove Gaps', icon: <Minimize2 size={14} className="text-amber-400" />, onClick: () => useStore.getState().removeGapsOnTrack(track.id) },
+                { label: 'Copy Effects', icon: <Copy size={14} />, onClick: () => useStore.getState().copyTrackEffects(track.id) },
+                { label: 'Paste Effects', icon: <Clipboard size={14} />, onClick: () => useStore.getState().pasteTrackEffects(track.id) },
                 { label: 'Delete Layer', icon: <Trash2 size={14} />, onClick: () => deleteSelection() },
             ]
         })

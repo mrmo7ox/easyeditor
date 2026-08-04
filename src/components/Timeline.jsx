@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import useStore from '../store/useStore'
 import { useTimelineHandlers } from './timeline/useTimelineHandlers'
+import { Scissors, Minimize2 } from 'lucide-react'
 import TimelineTransport from './timeline/TimelineTransport'
 import TimelineRuler from './timeline/TimelineRuler'
 import TimelineTrackHeader from './timeline/TimelineTrackHeader'
@@ -38,14 +39,19 @@ function PlayheadOverlay({ activeComp, zoom, scrollLeft, playheadRef, handleRule
 export default function Timeline() {
     const activeCompositionId = useStore(state => state.activeCompositionId)
     const assets = useStore(state => state.assets)
-    const accentColor = useStore(state => state.accentColor)
-    const activeComp = assets.find(a => a.id === activeCompositionId)
     const openCompositions = useStore(state => state.openCompositions)
+    const activeComp = assets.find(a => a.id === activeCompositionId)
     const setActiveCompositionId = useStore(state => state.setActiveCompositionId)
     const closeComposition = useStore(state => state.closeComposition)
     
     // Extracted state for playback and view
+    const accentColor = useStore(state => state.accentColor)
     const zoom = useStore(state => state.zoom)
+    const trackRowHeight = useStore(state => state.trackRowHeight || 40)
+    const setTrackRowHeight = useStore(state => state.setTrackRowHeight)
+    const rippleTrimEnabled = useStore(state => state.rippleTrimEnabled)
+    const toggleRippleTrim = useStore(state => state.toggleRippleTrim)
+    const removeAllGaps = useStore(state => state.removeAllGaps)
     const tickTime = useStore(state => state.tickTime)
     const selectedClip = useStore(state => state.selectedClip)
     const selectedTrack = useStore(state => state.selectedTrack)
@@ -126,7 +132,13 @@ export default function Timeline() {
             return
         }
         if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-            // Normal vertical scrolling
+            // Normal vertical scrolling: if scrolling over headers panel (which has overflow-hidden), manually update trackAreaRef.scrollTop
+            if (headersRef.current && (headersRef.current === e.target || headersRef.current.contains(e.target))) {
+                e.preventDefault()
+                if (trackAreaRef.current) {
+                    trackAreaRef.current.scrollTop += e.deltaY
+                }
+            }
             return
         }
         e.preventDefault()
@@ -161,10 +173,14 @@ export default function Timeline() {
     }, []);
 
     useEffect(() => {
-        const el = trackAreaRef.current;
-        if (!el) return;
-        el.addEventListener('wheel', handleWheel, { passive: false });
-        return () => el.removeEventListener('wheel', handleWheel);
+        const trackAreaEl = trackAreaRef.current;
+        const headersEl = headersRef.current;
+        if (trackAreaEl) trackAreaEl.addEventListener('wheel', handleWheel, { passive: false });
+        if (headersEl) headersEl.addEventListener('wheel', handleWheel, { passive: false });
+        return () => {
+            if (trackAreaEl) trackAreaEl.removeEventListener('wheel', handleWheel);
+            if (headersEl) headersEl.removeEventListener('wheel', handleWheel);
+        };
     }, [handleWheel, activeComp]);
 
     // Sync width for ruler rendering
@@ -244,20 +260,70 @@ export default function Timeline() {
                     }
                 }}
             >
-                <div className="w-[380px] bg-ae-panel border-r border-ae-border h-full shrink-0 flex flex-col justify-end pb-1">
-                    {activeComp && (
-                        <div className="flex items-center px-2 text-[10px] text-ae-muted gap-2">
+                <div className="w-[380px] bg-ae-panel border-r border-ae-border h-full shrink-0 flex items-center justify-between px-2 text-[10px] text-ae-muted">
+                    {activeComp ? (
+                        <div className="flex items-center gap-1.5">
                             <button
-                                className={`p-1.5 rounded transition-colors border ${activeComp.motionBlurEnabled ? 'text-white' : 'text-ae-muted border-transparent hover:bg-white/10 hover:text-white'}`}
+                                className={`p-1 rounded transition-colors border ${activeComp.motionBlurEnabled ? 'text-white' : 'text-ae-muted border-transparent hover:bg-white/10 hover:text-white'}`}
                                 style={activeComp.motionBlurEnabled ? { backgroundColor: accentColor, borderColor: accentColor } : {}}
                                 onClick={() => { useStore.getState().commitHistory(); useStore.getState().updateActiveComposition(c => ({ ...c, motionBlurEnabled: !c.motionBlurEnabled })) }}
                                 title="Enable Global Motion Blur"
                             >
-                                <svg width="14" height="14" viewBox="0 0 24 24"><circle cx="8" cy="12" r="4" fill="currentColor" opacity="0.5" /><circle cx="12" cy="12" r="4" fill="currentColor" opacity="0.7" /><circle cx="16" cy="12" r="4" fill="currentColor" /></svg>
+                                <svg width="12" height="12" viewBox="0 0 24 24"><circle cx="8" cy="12" r="4" fill="currentColor" opacity="0.5" /><circle cx="12" cy="12" r="4" fill="currentColor" opacity="0.7" /><circle cx="16" cy="12" r="4" fill="currentColor" /></svg>
                             </button>
-                            <span>Global Switches / Modes</span>
+                            <span className="truncate font-semibold text-ae-text">Switches</span>
                         </div>
-                    )}
+                    ) : <div />}
+
+                    {/* Track Row Height Presets & Ripple Trim Controls */}
+                    <div className="flex items-center gap-1.5">
+                        <button
+                            type="button"
+                            onClick={() => toggleRippleTrim()}
+                            title="Ripple Trim Mode — Shifts later clips on the track automatically when trimming"
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold flex items-center gap-1 transition-colors border ${
+                                rippleTrimEnabled
+                                    ? 'bg-amber-500 text-black border-amber-400'
+                                    : 'text-ae-muted border-ae-border/60 hover:text-white hover:bg-white/10'
+                            }`}
+                        >
+                            <Scissors size={10} className="transform -scale-x-100" />
+                            <span>Ripple Trim</span>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => removeAllGaps()}
+                            title="Remove All Gaps — Shifts clips to close gaps across all non-locked tracks in the composition"
+                            className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold flex items-center gap-1 text-ae-muted border border-ae-border/60 hover:text-white hover:bg-white/10 transition-colors"
+                        >
+                            <Minimize2 size={10} className="text-amber-400" />
+                            <span>Remove All Gaps</span>
+                        </button>
+
+                        <div className="flex items-center gap-1 bg-black/40 px-1.5 py-0.5 rounded border border-ae-border/60">
+                            <span className="text-[9px] text-ae-muted font-mono">Row:</span>
+                            {[
+                                { label: 'S', height: 24, title: 'Small row height (24px)' },
+                                { label: 'M', height: 40, title: 'Medium row height (40px)' },
+                                { label: 'L', height: 64, title: 'Large row height (64px)' }
+                            ].map(preset => (
+                                <button
+                                    key={preset.label}
+                                    type="button"
+                                    onClick={() => setTrackRowHeight(preset.height)}
+                                    title={preset.title}
+                                    className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold transition-colors ${
+                                        trackRowHeight === preset.height
+                                            ? 'bg-ae-accent text-white'
+                                            : 'text-ae-muted hover:text-white hover:bg-white/10'
+                                    }`}
+                                >
+                                    {preset.label}
+                                </button>
+                            ))}
+                        </div>
+                    </div>
                 </div>
                 <TimelineRuler 
                     activeComp={activeComp} zoom={zoom} scrollLeft={scrollLeft} rulerRef={rulerRef} trackAreaWidth={trackAreaWidth}

@@ -101,6 +101,34 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
         const secondsPerPixel = 1 / zoom;
         const valuePerPixel = range / (rect.height * 0.8);
 
+        const snapThr = 10 / zoom;
+        const currentTime = useStore.getState().currentTime;
+        const workArea = useStore.getState().workArea;
+
+        const snaps = [0, currentTime];
+        if (workArea) { snaps.push(workArea[0]); snaps.push(workArea[1]); }
+        if (currentComp?.markers) { currentComp.markers.forEach(m => snaps.push(m.time)); }
+        currentComp?.tracks?.forEach(t => {
+            t.clips?.forEach(c => { snaps.push(c.start); snaps.push(c.start + c.duration); });
+            Object.values(t.transform || {}).forEach(p => {
+                p?.keyframes?.forEach(k => {
+                    if (!activeSelection.some(sk => sk.keyframeId === k.id)) {
+                        snaps.push(k.time);
+                    }
+                });
+            });
+        });
+
+        const snapTime = (val, evt) => {
+            if (evt.ctrlKey) return val;
+            let best = val, minD = snapThr;
+            snaps.forEach(sp => {
+                const d = Math.abs(sp - val);
+                if (d < minD) { minD = d; best = sp; }
+            });
+            return best;
+        };
+
         const onMouseMove = (evt) => {
             let rawDx = evt.clientX - startX;
             let rawDy = evt.clientY - startY;
@@ -114,8 +142,16 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
                 }
             }
 
-            const deltaTime = rawDx * secondsPerPixel;
+            const rawDeltaTime = rawDx * secondsPerPixel;
             const deltaValue = rawDy * valuePerPixel;
+
+            let effectiveDeltaTime = rawDeltaTime;
+            const primaryInit = initialKeyframeStates.find(ikf => ikf.keyframeId === kf.id) || initialKeyframeStates[0];
+            if (primaryInit) {
+                const rawTargetTime = Math.max(0, primaryInit.initialTime + rawDeltaTime);
+                const snappedTargetTime = snapTime(rawTargetTime, evt);
+                effectiveDeltaTime = snappedTargetTime - primaryInit.initialTime;
+            }
 
             updateActiveComposition(comp => ({
                 ...comp,
@@ -135,7 +171,7 @@ export default function InlineGraphEditor({ track, propKey, idx = null, activeCo
                                     propModified = true;
                                     trackModified = true;
 
-                                    const newTime = Math.max(0, initKf.initialTime + deltaTime);
+                                    const newTime = Math.max(0, initKf.initialTime + effectiveDeltaTime);
 
                                     let finalVal = Array.isArray(initKf.initialValue) 
                                         ? [...initKf.initialValue] 

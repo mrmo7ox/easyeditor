@@ -190,9 +190,12 @@ export default function Viewport() {
     let clickedTrackId = null;
     let clickedClipId = null;
 
+    const hasSoloTrack = activeComp.tracks.some(t => t.solo === true);
+
     for (let i = 0; i < activeComp.tracks.length; i++) {
       const track = activeComp.tracks[i];
-      if (track.visible === false || track.locked) continue;
+      const isEffectiveVisible = track.visible !== false && (!hasSoloTrack || track.solo === true);
+      if (!isEffectiveVisible || track.locked) continue;
 
       const clip = track.clips?.find(c => currentTime >= c.start && currentTime <= c.start + c.duration);
       if (track.clips && track.clips.length > 0 && !clip) continue;
