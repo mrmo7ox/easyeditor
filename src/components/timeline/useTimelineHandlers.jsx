@@ -373,7 +373,7 @@ export function useTimelineHandlers({
         e.preventDefault(); e.stopPropagation()
         stopPlayback()
         setSelectedTrack(track.id)
-        const isAudioOrVideo = track.type === 'audio' || track.type === 'video' || track.type === 'composition' || (track.clips && track.clips.length > 0)
+        const isAudioOrVideo = track.type === 'audio' || track.type === 'video' || track.type === 'composition'
         setContextMenu({
             x: e.clientX, y: e.clientY,
             options: [

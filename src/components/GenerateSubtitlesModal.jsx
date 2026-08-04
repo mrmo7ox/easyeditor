@@ -65,70 +65,106 @@ export default function GenerateSubtitlesModal() {
             return
         }
 
-        const primaryClip = sourceTrack.clips[0]
-        const asset = assets.find(a => a.id === primaryClip.assetId)
-        if (!asset || !asset.url) {
-            console.error('[GenerateSubtitlesModal] ❌ Asset URL missing for clip asset:', primaryClip.assetId);
-            addToast('Audio source URL not found for selected track.', 'error')
-            return
-        }
-
-        // Compute Work Area range slice
+        // Compute Work Area range bounds
         const workAreaStart = workArea ? workArea[0] : 0
         const workAreaEnd = workArea && workArea[1] > 0 ? workArea[1] : (activeComp?.duration || 10)
 
-        const clipStart = primaryClip.start || 0
-        const clipDuration = primaryClip.duration || 10
-        const clipEnd = clipStart + clipDuration
-        const sourceOffset = primaryClip.sourceOffset || 0
+        // Find all clips on sourceTrack that overlap the Work Area range
+        const overlappingItems = []
+        for (const clip of sourceTrack.clips) {
+            const clipStart = clip.start || 0
+            const clipDuration = clip.duration || 10
+            const clipEnd = clipStart + clipDuration
+            const sourceOffset = clip.sourceOffset || 0
 
-        // Calculate overlap between clip and Work Area selection
-        const effectiveStartComp = Math.max(workAreaStart, clipStart)
-        const effectiveEndComp = Math.min(workAreaEnd, clipEnd)
+            const effectiveStartComp = Math.max(workAreaStart, clipStart)
+            const effectiveEndComp = Math.min(workAreaEnd, clipEnd)
 
-        if (effectiveStartComp >= effectiveEndComp) {
-            console.error('[GenerateSubtitlesModal] ❌ Work Area range does not overlap with selected track clip');
-            addToast('Work Area selection does not overlap with the selected audio track clip.', 'error')
+            if (effectiveStartComp < effectiveEndComp) {
+                const asset = assets.find(a => a.id === clip.assetId)
+                if (asset && asset.url) {
+                    const audioStartSec = (effectiveStartComp - clipStart) + sourceOffset
+                    const audioDurationSec = effectiveEndComp - effectiveStartComp
+                    overlappingItems.push({
+                        clip,
+                        asset,
+                        effectiveStartComp,
+                        effectiveEndComp,
+                        audioStartSec,
+                        audioDurationSec
+                    })
+                }
+            }
+        }
+
+        if (overlappingItems.length === 0) {
+            console.error('[GenerateSubtitlesModal] ❌ Work Area range does not overlap with any clips on selected track');
+            addToast('Work Area selection does not overlap with any clips on the selected audio track.', 'error')
             return
         }
 
-        const audioStartSec = (effectiveStartComp - clipStart) + sourceOffset
-        const audioDurationSec = effectiveEndComp - effectiveStartComp
-
         console.log(`[GenerateSubtitlesModal] 🎙️ Starting subtitle generation for track "${sourceTrack.name}" using template "${templateTrack.name}"`);
         console.log(`[GenerateSubtitlesModal] 🎯 Work Area selection: [${workAreaStart.toFixed(2)}s, ${workAreaEnd.toFixed(2)}s]`);
+        console.log(`[GenerateSubtitlesModal] 🧩 Found ${overlappingItems.length} overlapping clip(s) on track`);
         console.log(`[GenerateSubtitlesModal] 🔢 Max words per caption layer: ${maxWordsPerSegment}`);
-        console.log(`[GenerateSubtitlesModal] ✂️ Audio slice: Start = ${audioStartSec.toFixed(2)}s, Duration = ${audioDurationSec.toFixed(2)}s (Comp range: ${effectiveStartComp.toFixed(2)}s ➔ ${effectiveEndComp.toFixed(2)}s)`);
 
         setIsProcessing(true)
         setWarningMessage('')
         
         try {
-            const segments = await transcribeAudio(asset.url, (p) => setProgressInfo(p), audioStartSec, audioDurationSec, maxWordsPerSegment)
+            const allSubtitleTracks = []
+            const totalClips = overlappingItems.length
 
-            if (!segments || segments.length === 0) {
+            for (let i = 0; i < totalClips; i++) {
+                const item = overlappingItems[i]
+                const clipPrefix = totalClips > 1 ? `[Clip ${i + 1}/${totalClips}] ` : ''
+
+                console.log(`[GenerateSubtitlesModal] ✂️ Processing clip ${i + 1}/${totalClips}: Audio start = ${item.audioStartSec.toFixed(2)}s, Duration = ${item.audioDurationSec.toFixed(2)}s (Comp range: ${item.effectiveStartComp.toFixed(2)}s ➔ ${item.effectiveEndComp.toFixed(2)}s)`);
+
+                const segments = await transcribeAudio(
+                    item.asset.url,
+                    (p) => {
+                        const baseProgress = (i / totalClips) * 100
+                        const weightedProgress = (p.progress || 0) / totalClips
+                        setProgressInfo({
+                            ...p,
+                            progress: baseProgress + weightedProgress,
+                            message: `${clipPrefix}${p.message}`
+                        })
+                    },
+                    item.audioStartSec,
+                    item.audioDurationSec,
+                    maxWordsPerSegment
+                )
+
+                if (segments && segments.length > 0) {
+                    const tracksForClip = generateSubtitleTracks(segments, templateTrack, item.effectiveStartComp, 200)
+                    allSubtitleTracks.push(...tracksForClip)
+                }
+            }
+
+            if (allSubtitleTracks.length === 0) {
                 console.warn('[GenerateSubtitlesModal] ⚠️ No speech detected in selected Work Area range');
                 setWarningMessage('No speech was detected in the selected Work Area section.')
                 setIsProcessing(false)
                 return
             }
 
-            if (segments.length > 200) {
+            let finalSubtitleTracks = allSubtitleTracks
+            if (allSubtitleTracks.length > 200) {
                 console.warn('[GenerateSubtitlesModal] ⚠️ Capping 200+ segments to 200 subtitle tracks for performance');
                 setWarningMessage('Over 200 speech segments were detected. Subtitles have been capped at 200 tracks for optimal performance.')
+                finalSubtitleTracks = allSubtitleTracks.slice(0, 200)
             }
-
-            console.log(`[GenerateSubtitlesModal] ➕ Generating subtitle tracks (Offset: ${effectiveStartComp.toFixed(2)}s)...`);
-            const newSubtitleTracks = generateSubtitleTracks(segments, templateTrack, effectiveStartComp, 200)
 
             commitHistory()
             updateActiveComposition(comp => ({
                 ...comp,
-                tracks: [...newSubtitleTracks, ...(comp.tracks || [])]
+                tracks: [...finalSubtitleTracks, ...(comp.tracks || [])]
             }))
 
-            console.log(`[GenerateSubtitlesModal] ✅ Added ${newSubtitleTracks.length} subtitle tracks to composition successfully.`);
-            addToast(`Successfully generated ${newSubtitleTracks.length} subtitle tracks!`, 'success')
+            console.log(`[GenerateSubtitlesModal] ✅ Added ${finalSubtitleTracks.length} subtitle tracks from ${totalClips} clip(s) to composition successfully.`);
+            addToast(`Successfully generated ${finalSubtitleTracks.length} subtitle tracks!`, 'success')
             setShowSubtitlesModal(false)
         } catch (err) {
             console.error('[GenerateSubtitlesModal] ❌ Subtitle generation failed:', err)

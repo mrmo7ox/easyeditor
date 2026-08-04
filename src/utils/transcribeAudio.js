@@ -59,15 +59,42 @@ export async function loadAudioAs16kHzFloat32(audioUrl, startOffsetSec = 0, dura
 }
 
 /**
- * Groups raw word/chunk timestamps from Whisper into phrase-length caption segments based on maxWordsPerSegment
+ * Groups raw word/chunk timestamps from Whisper into phrase-length caption segments based on maxWordsPerSegment.
+ * If Whisper returns text without word timestamps (empty chunks), fallback segments are generated proportionally
+ * across the actual audio slice duration.
  */
-export function groupIntoPhraseSegments(result, maxWordsPerSegment = 4) {
+export function groupIntoPhraseSegments(result, maxWordsPerSegment = 4, audioDurationSec = null) {
     if (!result) return [];
 
     const maxWords = Math.max(1, Math.min(20, parseInt(maxWordsPerSegment) || 4));
     const chunks = result.chunks || [];
+
+    // Proportional fallback when Whisper returns text without word-level timestamp chunks
     if (chunks.length === 0 && result.text && result.text.trim()) {
-        return [{ text: result.text.trim(), start: 0, end: 5 }];
+        const fullText = result.text.trim();
+        const words = fullText.split(/\s+/).filter(Boolean);
+        const totalDuration = audioDurationSec && audioDurationSec > 0 ? audioDurationSec : 5;
+
+        console.log(`[CaptionGenerator] ℹ️ No word-level timestamp chunks received. Generating proportional fallback captions across ${totalDuration.toFixed(2)}s audio slice.`);
+
+        if (words.length <= maxWords) {
+            return [{ text: fullText, start: 0, end: totalDuration }];
+        }
+
+        const segments = [];
+        const secPerWord = totalDuration / words.length;
+
+        for (let i = 0; i < words.length; i += maxWords) {
+            const groupWords = words.slice(i, i + maxWords);
+            const wordStart = i * secPerWord;
+            const wordEnd = Math.min(totalDuration, (i + groupWords.length) * secPerWord);
+            segments.push({
+                text: groupWords.join(' '),
+                start: wordStart,
+                end: Math.max(wordStart + 0.3, wordEnd)
+            });
+        }
+        return segments;
     }
 
     const segments = [];
@@ -144,6 +171,7 @@ export async function transcribeAudio(audioUrl, onProgress = () => {}, startOffs
 
     onProgress({ status: 'decoding', progress: 45, message: 'Decoding audio channel data...' });
     const audioData = await loadAudioAs16kHzFloat32(audioUrl, startOffsetSec, durationSec);
+    const actualAudioDurationSec = audioData ? (audioData.length / 16000) : (durationSec || null);
 
     console.log('[CaptionGenerator] 🎙️ Running Whisper speech recognition on 16kHz PCM audio...');
     onProgress({ status: 'transcribing', progress: 65, message: 'Transcribing speech audio...' });
@@ -159,7 +187,7 @@ export async function transcribeAudio(audioUrl, onProgress = () => {}, startOffs
 
     onProgress({ status: 'formatting', progress: 90, message: 'Structuring caption segments...' });
     console.log(`[CaptionGenerator] ✂️ Grouping raw word timestamps into phrase-length captions (Max ${maxWordsPerSegment} words per layer)...`);
-    const segments = groupIntoPhraseSegments(result, maxWordsPerSegment);
+    const segments = groupIntoPhraseSegments(result, maxWordsPerSegment, actualAudioDurationSec);
 
     console.log(`[CaptionGenerator] 🎉 Successfully generated ${segments.length} phrase caption segments:`);
     segments.forEach((seg, idx) => {
