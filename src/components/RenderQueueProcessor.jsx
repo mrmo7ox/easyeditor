@@ -639,6 +639,11 @@ export default function RenderQueueProcessor() {
                 isPlaying: false
             })
             
+            if (headlessCanvasRef.current) {
+                headlessCanvasRef.current.width = comp.width || 1920;
+                headlessCanvasRef.current.height = comp.height || 1080;
+            }
+
             await new Promise(r => setTimeout(r, 100))
 
             try {

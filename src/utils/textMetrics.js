@@ -3,6 +3,7 @@
  * Shared utility for measuring precise rendered bounding box dimensions of text layers.
  * Uses 2D Canvas measureText to account for font family, weight, tracking, and multi-line height.
  */
+import { isRTL, processBiDiText } from './arabicShaper';
 
 let tempCanvas = null;
 let tempCtx = null;
@@ -31,22 +32,36 @@ export function getTextMetrics(textOptions = {}, transform = {}) {
     if (tempCtx) {
         tempCtx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
         lines.forEach(line => {
-            const chars = line.split('');
-            let lineWidth = 0;
-            chars.forEach(char => {
-                lineWidth += tempCtx.measureText(char).width + tracking;
-            });
-            if (chars.length > 0) {
-                lineWidth -= tracking;
-            }
-            if (lineWidth > maxLineWidth) {
-                maxLineWidth = lineWidth;
+            const hasRTL = isRTL(line);
+            if (hasRTL) {
+                // For RTL / Arabic text, measure shaped line width accurately
+                const displayLine = processBiDiText(line);
+                const chars = Array.from(displayLine);
+                let lineWidth = 0;
+                chars.forEach(char => {
+                    lineWidth += tempCtx.measureText(char).width + tracking;
+                });
+                if (chars.length > 0) lineWidth -= tracking;
+                if (lineWidth > maxLineWidth) maxLineWidth = lineWidth;
+            } else {
+                const chars = line.split('');
+                let lineWidth = 0;
+                chars.forEach(char => {
+                    lineWidth += tempCtx.measureText(char).width + tracking;
+                });
+                if (chars.length > 0) {
+                    lineWidth -= tracking;
+                }
+                if (lineWidth > maxLineWidth) {
+                    maxLineWidth = lineWidth;
+                }
             }
         });
     }
 
     const width = maxLineWidth || 100;
-    const height = Math.max(1, lines.length) * fontSize * lineHeight;
+    const numLines = Math.max(1, lines.length);
+    const height = (numLines - 1) * (fontSize * lineHeight) + fontSize;
 
     return { width, height, lines };
 }

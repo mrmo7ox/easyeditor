@@ -15,6 +15,22 @@ const MASK_COLORS = [
 
 const getRandomMaskColor = () => MASK_COLORS[Math.floor(Math.random() * MASK_COLORS.length)];
 
+const snapToStraightAngle = (startX, startY, targetX, targetY, stepDeg = 45) => {
+    const dx = targetX - startX;
+    const dy = targetY - startY;
+    const dist = Math.hypot(dx, dy);
+    if (dist < 1e-6) return { x: targetX, y: targetY };
+    const stepRad = (stepDeg * Math.PI) / 180;
+    const angle = Math.atan2(dy, dx);
+    const snappedAngle = Math.round(angle / stepRad) * stepRad;
+    const cos = Math.abs(Math.cos(snappedAngle)) < 1e-10 ? 0 : Math.cos(snappedAngle);
+    const sin = Math.abs(Math.sin(snappedAngle)) < 1e-10 ? 0 : Math.sin(snappedAngle);
+    return {
+        x: startX + dist * cos,
+        y: startY + dist * sin
+    };
+};
+
 export default function Viewport() {
   const activeCompositionId = useStore(state => state.activeCompositionId)
   const activeComp = useStore(state => state.assets.find(a => a.id === activeCompositionId))
@@ -204,8 +220,17 @@ export default function Viewport() {
       const rect = containerRef.current.getBoundingClientRect();
       const canvasCenterX = rect.left + rect.width / 2 + viewPan.x;
       const canvasCenterY = rect.top + rect.height / 2 + viewPan.y;
-      const cx = compW / 2 + (e.clientX - canvasCenterX) / viewZoom;
-      const cy = compH / 2 + (e.clientY - canvasCenterY) / viewZoom;
+      let cx = compW / 2 + (e.clientX - canvasCenterX) / viewZoom;
+      let cy = compH / 2 + (e.clientY - canvasCenterY) / viewZoom;
+
+      const prev = drawingPreviewRef.current;
+      if (e.shiftKey && prev?.rawPoints?.length > 0) {
+        const lastPt = prev.rawPoints[prev.rawPoints.length - 1];
+        const snapped = snapToStraightAngle(lastPt.x, lastPt.y, cx, cy);
+        cx = snapped.x;
+        cy = snapped.y;
+      }
+
       setDrawingPreview(prev => prev ? { ...prev, mousePos: { x: cx, y: cy } } : null);
     };
     window.addEventListener('mousemove', onMouseMove);
@@ -261,9 +286,19 @@ export default function Viewport() {
       let h = 300;
 
       if (track.type === 'text') {
-        const { width: textW, height: textH } = getTextMetrics(track.textOptions);
+        const { width: textW, height: textH } = getTextMetrics(track.textOptions, transform);
         w = textW;
         h = textH;
+        const align = track.textOptions?.align || track.textOptions?.textAlign || 'center';
+        let textCX = 0;
+        if (align === 'left') textCX = textW / 2;
+        else if (align === 'right') textCX = -textW / 2;
+        if (localX >= textCX - w / 2 && localX <= textCX + w / 2 && localY >= -h / 2 && localY <= h / 2) {
+          clickedTrackId = track.id;
+          clickedClipId = clip?.id || null;
+          break;
+        }
+        continue;
       } else if (asset) {
         w = asset.width || (asset.type === 'composition' ? compW : 400);
         h = asset.height || (asset.type === 'composition' ? compH : 300);
@@ -369,7 +404,7 @@ export default function Viewport() {
       if (data.type === 'asset') {
         const asset = assets.find(a => a.id === data.assetId);
         if (asset) {
-          commitHistory();
+          commitHistory('Drop Asset on Viewport');
           const rect = containerRef.current.getBoundingClientRect();
           const dropX = e.clientX - rect.left;
           const dropY = e.clientY - rect.top;
@@ -440,7 +475,7 @@ export default function Viewport() {
         const { width: textW, height: textH } = getTextMetrics(gizmoTrack.textOptions, gizmoTransform);
         gizmoW = textW;
         gizmoH = textH;
-        const align = gizmoTrack.textOptions?.textAlign || 'center';
+        const align = gizmoTrack.textOptions?.align || gizmoTrack.textOptions?.textAlign || 'center';
         if (align === 'left') gizmoCX = textW / 2;
         else if (align === 'right') gizmoCX = -textW / 2;
         else gizmoCX = 0;
@@ -539,6 +574,8 @@ export default function Viewport() {
     const shapes = isMask ? track.masks : clip?.paths;
     if (!shapes || !shapes[shapeIdx]) return;
     
+    store.commitHistory('Edit Mask/Shape Point');
+    
     const onMove = (ev) => {
         const cx = compW / 2 + (ev.clientX - canvasCenterX) / viewZoom;
         const cy = compH / 2 + (ev.clientY - canvasCenterY) / viewZoom;
@@ -560,37 +597,58 @@ export default function Viewport() {
                             const distFromRight = halfW - (localCoords.x - targetShape.x);
                             targetShape.roundness = Math.max(0, Math.min(halfW, distFromRight));
                         } else if (ptType === 'rect-handle') {
-                            const newW = Math.max(10, Math.abs(localCoords.x - targetShape.x) * 2);
-                            const newH = Math.max(10, Math.abs(localCoords.y - targetShape.y) * 2);
+                            let newW = Math.max(10, Math.abs(localCoords.x - targetShape.x) * 2);
+                            let newH = Math.max(10, Math.abs(localCoords.y - targetShape.y) * 2);
+                            if (ev.shiftKey) {
+                                const size = Math.max(newW, newH);
+                                newW = size;
+                                newH = size;
+                            }
                             targetShape.width = newW;
                             targetShape.height = newH;
                         } else if (ptType === 'ellipse-handle') {
-                            const newRx = Math.max(5, Math.abs(localCoords.x - targetShape.x));
-                            const newRy = Math.max(5, Math.abs(localCoords.y - targetShape.y));
+                            let newRx = Math.max(5, Math.abs(localCoords.x - targetShape.x));
+                            let newRy = Math.max(5, Math.abs(localCoords.y - targetShape.y));
+                            if (ev.shiftKey) {
+                                const size = Math.max(newRx, newRy);
+                                newRx = size;
+                                newRy = size;
+                            }
                             targetShape.rx = newRx;
                             targetShape.ry = newRy;
                         } else if (ptType === 'handleIn' && targetShape.points && targetShape.points[ptIdx]) {
                             const newPts = [...targetShape.points];
                             const curPt = newPts[ptIdx];
+                            let handleCoords = localCoords;
+                            if (ev.shiftKey) {
+                                handleCoords = snapToStraightAngle(curPt.x, curPt.y, localCoords.x, localCoords.y);
+                            }
                             newPts[ptIdx] = {
                                 ...curPt,
-                                handleIn: { x: localCoords.x - curPt.x, y: localCoords.y - curPt.y }
+                                handleIn: { x: handleCoords.x - curPt.x, y: handleCoords.y - curPt.y }
                             };
                             targetShape.points = newPts;
                         } else if (ptType === 'handleOut' && targetShape.points && targetShape.points[ptIdx]) {
                             const newPts = [...targetShape.points];
                             const curPt = newPts[ptIdx];
+                            let handleCoords = localCoords;
+                            if (ev.shiftKey) {
+                                handleCoords = snapToStraightAngle(curPt.x, curPt.y, localCoords.x, localCoords.y);
+                            }
                             newPts[ptIdx] = {
                                 ...curPt,
-                                handleOut: { x: localCoords.x - curPt.x, y: localCoords.y - curPt.y }
+                                handleOut: { x: handleCoords.x - curPt.x, y: handleCoords.y - curPt.y }
                             };
                             targetShape.points = newPts;
                         } else if (targetShape.points && Array.isArray(targetShape.points) && targetShape.points[ptIdx]) {
                             const newPts = [...targetShape.points];
                             const oldPt = newPts[ptIdx];
-                            const deltaX = localCoords.x - oldPt.x;
-                            const deltaY = localCoords.y - oldPt.y;
-                            newPts[ptIdx] = { ...oldPt, x: localCoords.x, y: localCoords.y };
+                            const origPt = shapes[shapeIdx]?.points?.[ptIdx] || oldPt;
+                            let ptCoords = localCoords;
+                            if (ev.shiftKey) {
+                                ptCoords = snapToStraightAngle(origPt.x, origPt.y, localCoords.x, localCoords.y);
+                            }
+                            newPts[ptIdx] = { ...oldPt, x: ptCoords.x, y: ptCoords.y };
                             targetShape.points = newPts;
                         }
 
@@ -614,7 +672,6 @@ export default function Viewport() {
     const onUp = () => {
         document.removeEventListener('mousemove', onMove);
         document.removeEventListener('mouseup', onUp);
-        store.commitHistory();
     };
     
     document.addEventListener('mousemove', onMove);
@@ -628,7 +685,7 @@ export default function Viewport() {
     const trackToUse = trackOverride || gizmoTrack;
     if (!trackToUse) return
 
-    commitHistory();
+    commitHistory('Transform Layer');
     const startX = e.clientX
     const startY = e.clientY
     const startTransform = getInterpolatedTransform(trackToUse.transform, currentTime)
@@ -814,12 +871,12 @@ export default function Viewport() {
           const cx = compW / 2 + (e.clientX - canvasCenterX) / viewZoom;
           const cy = compH / 2 + (e.clientY - canvasCenterY) / viewZoom;
           
-          setDrawingPreview({ type: activeTool, startX: cx, startY: cy, currentX: cx, currentY: cy });
+          setDrawingPreview({ type: activeTool, startX: cx, startY: cy, currentX: cx, currentY: cy, isShift: e.shiftKey, isAlt: e.altKey });
           
           const onMove = (ev) => {
               const mCx = compW / 2 + (ev.clientX - canvasCenterX) / viewZoom;
               const mCy = compH / 2 + (ev.clientY - canvasCenterY) / viewZoom;
-              setDrawingPreview(prev => prev ? ({ ...prev, currentX: mCx, currentY: mCy }) : null);
+              setDrawingPreview(prev => prev ? ({ ...prev, currentX: mCx, currentY: mCy, isShift: ev.shiftKey, isAlt: ev.altKey }) : null);
           };
           
           const onUp = (ev) => {
@@ -865,11 +922,16 @@ export default function Viewport() {
                       height = Math.abs(currentLocal.y - startLocal.y);
                       if (ev.shiftKey) {
                           const size = Math.max(width, height);
+                          const signX = currentLocal.x >= startLocal.x ? 1 : -1;
+                          const signY = currentLocal.y >= startLocal.y ? 1 : -1;
                           width = size;
                           height = size;
+                          x = startLocal.x + (signX * size) / 2;
+                          y = startLocal.y + (signY * size) / 2;
+                      } else {
+                          x = Math.min(currentLocal.x, startLocal.x) + width / 2;
+                          y = Math.min(currentLocal.y, startLocal.y) + height / 2;
                       }
-                      x = Math.min(currentLocal.x, startLocal.x) + width / 2;
-                      y = Math.min(currentLocal.y, startLocal.y) + height / 2;
                   }
                   
                   if (width > 5 && height > 5) {
@@ -931,9 +993,17 @@ export default function Viewport() {
           const rect = containerRef.current.getBoundingClientRect();
           const canvasCenterX = rect.left + rect.width / 2 + viewPan.x;
           const canvasCenterY = rect.top + rect.height / 2 + viewPan.y;
-          const cx = compW / 2 + (e.clientX - canvasCenterX) / viewZoom;
-          const cy = compH / 2 + (e.clientY - canvasCenterY) / viewZoom;
+          let cx = compW / 2 + (e.clientX - canvasCenterX) / viewZoom;
+          let cy = compH / 2 + (e.clientY - canvasCenterY) / viewZoom;
           
+          const prev = drawingPreviewRef.current;
+          if (e.shiftKey && prev && prev.type === 'path' && prev.rawPoints && prev.rawPoints.length > 0) {
+              const lastRaw = prev.rawPoints[prev.rawPoints.length - 1];
+              const snapped = snapToStraightAngle(lastRaw.x, lastRaw.y, cx, cy);
+              cx = snapped.x;
+              cy = snapped.y;
+          }
+
           const store = useStore.getState();
           const trackId = store.selectedTrack;
           const track = activeComp?.tracks?.find(t => t.id === trackId);
@@ -943,7 +1013,6 @@ export default function Viewport() {
           const targetTrackId = isMask ? trackId : (track && track.type === 'shape' ? trackId : null);
           const localCoords = unprojectCoordinates(cx, cy, targetTrackId);
 
-          const prev = drawingPreviewRef.current;
           if (prev && prev.type === 'path') {
               const dist = Math.hypot(cx - prev.rawPoints[0].x, cy - prev.rawPoints[0].y);
               if (prev.points.length > 2 && dist < 10 / viewZoom) {
@@ -990,24 +1059,34 @@ export default function Viewport() {
           }
 
           let currentPtIndex = -1;
+          const currentPointRaw = { x: cx, y: cy };
           setDrawingPreview(p => {
               if (p && p.type === 'path') {
                   currentPtIndex = p.points.length;
-                  return { ...p, points: [...p.points, localCoords], rawPoints: [...p.rawPoints, { x: cx, y: cy }] };
+                  return { ...p, points: [...p.points, localCoords], rawPoints: [...p.rawPoints, currentPointRaw] };
               }
               currentPtIndex = 0;
-              return { type: 'path', points: [localCoords], rawPoints: [{ x: cx, y: cy }] };
+              return { type: 'path', points: [localCoords], rawPoints: [currentPointRaw] };
           });
 
           const onMoveDrag = (ev) => {
-              const mCx = compW / 2 + (ev.clientX - canvasCenterX) / viewZoom;
-              const mCy = compH / 2 + (ev.clientY - canvasCenterY) / viewZoom;
-              const curLocal = unprojectCoordinates(mCx, mCy, trackId);
+              let mCx = compW / 2 + (ev.clientX - canvasCenterX) / viewZoom;
+              let mCy = compH / 2 + (ev.clientY - canvasCenterY) / viewZoom;
               
               setDrawingPreview(prev => {
                   if (!prev || !prev.points || currentPtIndex < 0 || currentPtIndex >= prev.points.length) return prev;
                   const pts = [...prev.points];
                   const pt = pts[currentPtIndex];
+                  const ptRaw = prev.rawPoints?.[currentPtIndex] || currentPointRaw;
+
+                  let curLocal;
+                  if (ev.shiftKey && ptRaw) {
+                      const snapped = snapToStraightAngle(ptRaw.x, ptRaw.y, mCx, mCy);
+                      curLocal = unprojectCoordinates(snapped.x, snapped.y, targetTrackId);
+                  } else {
+                      curLocal = unprojectCoordinates(mCx, mCy, targetTrackId);
+                  }
+
                   const handleOut = { x: curLocal.x - pt.x, y: curLocal.y - pt.y };
                   const handleIn = { x: -(curLocal.x - pt.x), y: -(curLocal.y - pt.y) };
                   pts[currentPtIndex] = { ...pt, handleOut, handleIn };
@@ -1150,19 +1229,29 @@ export default function Viewport() {
             )}
 
             {editingTextTrackId && gizmoTrack?.id === editingTextTrackId && gizmoTrack.type === 'text' && (() => {
-              const px = gizmoTransform.position?.[0] ?? compW / 2
-              const py = gizmoTransform.position?.[1] ?? compH / 2
+              const px = gizmoTransform.position?.[0] ?? compW / 2;
+              const py = gizmoTransform.position?.[1] ?? compH / 2;
               let sc = gizmoTransform.scale ?? [100, 100];
               if (typeof sc === 'number') sc = [sc, sc];
               const scX = sc[0] / 100;
               const scY = sc[1] / 100;
-              const rot = gizmoTransform.rotation ?? 0
+              const rot = gizmoTransform.rotation ?? 0;
               
               const opts = gizmoTrack.textOptions;
               if (!opts) return null;
 
+              const align = opts.align || opts.textAlign || 'center';
+              let overlayOffsetCX = 0;
+              if (align === 'left') overlayOffsetCX = gizmoW / 2;
+              else if (align === 'right') overlayOffsetCX = -gizmoW / 2;
+
+              const rotRad = (rot * Math.PI) / 180;
+              const overlayPx = px + (overlayOffsetCX * Math.cos(rotRad)) * scX;
+              const overlayPy = py + (overlayOffsetCX * Math.sin(rotRad)) * scY;
+
               return (
                 <textarea
+                  dir="auto"
                   ref={el => {
                       if (el && document.activeElement !== el) {
                           setTimeout(() => el.focus(), 10);
@@ -1194,17 +1283,20 @@ export default function Viewport() {
                   value={opts.text}
                   style={{
                     position: 'absolute',
-                    left: px,
-                    top: py,
+                    left: overlayPx,
+                    top: overlayPy,
                     transform: `translate(-50%, -50%) rotate(${rot}deg) scale(${scX}, ${scY})`,
                     transformOrigin: 'center',
-                    fontFamily: opts.fontFamily,
-                    fontSize: `${opts.fontSize}px`,
+                    fontFamily: opts.fontFamily || 'sans-serif',
+                    fontSize: `${gizmoTransform.fontSize ?? opts.fontSize ?? 100}px`,
+                    fontWeight: opts.fontWeight || 'normal',
+                    fontStyle: opts.fontStyle || 'normal',
+                    textTransform: opts.textTransform || 'none',
                     color: 'transparent',
-                    caretColor: opts.fillColor,
-                    letterSpacing: `${opts.tracking || 0}px`,
-                    lineHeight: opts.lineHeight || 1.2,
-                    textAlign: 'center',
+                    caretColor: opts.fillColor || '#ffffff',
+                    letterSpacing: `${gizmoTransform.tracking ?? opts.tracking ?? 0}px`,
+                    lineHeight: gizmoTransform.lineHeight ?? opts.lineHeight ?? 1.2,
+                    textAlign: align,
                     background: 'transparent',
                     border: '1px dashed #2D8CFF',
                     outline: 'none',
@@ -1429,11 +1521,35 @@ export default function Viewport() {
             })()}
 
             {drawingPreview && (() => {
-               const { type, startX, startY, currentX, currentY } = drawingPreview;
-               const width = Math.abs(currentX - startX);
-               const height = Math.abs(currentY - startY);
-               const x = Math.min(currentX, startX) + width / 2;
-               const y = Math.min(currentY, startY) + height / 2;
+               const { type, startX, startY, currentX, currentY, isShift, isAlt } = drawingPreview;
+               let width = Math.abs(currentX - startX);
+               let height = Math.abs(currentY - startY);
+               let x = Math.min(currentX, startX) + width / 2;
+               let y = Math.min(currentY, startY) + height / 2;
+
+               if (type === 'rect' || type === 'ellipse') {
+                   if (isAlt) {
+                       width = Math.abs(currentX - startX) * 2;
+                       height = Math.abs(currentY - startY) * 2;
+                       if (isShift) {
+                           const size = Math.max(width, height);
+                           width = size;
+                           height = size;
+                       }
+                       x = startX;
+                       y = startY;
+                   } else {
+                       if (isShift) {
+                           const size = Math.max(width, height);
+                           const signX = currentX >= startX ? 1 : -1;
+                           const signY = currentY >= startY ? 1 : -1;
+                           width = size;
+                           height = size;
+                           x = startX + (signX * size) / 2;
+                           y = startY + (signY * size) / 2;
+                       }
+                   }
+               }
                
                const strokeW = 1.5 / viewZoom;
                return (

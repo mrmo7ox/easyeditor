@@ -73,6 +73,18 @@ function App() {
   const rightWidth = workspaceLayout.sizes?.rightWidth ?? 240
   const timelineH = workspaceLayout.sizes?.timelineH ?? 220
 
+  // Preload & await web fonts on startup
+  useEffect(() => {
+    if (typeof document !== 'undefined' && document.fonts) {
+      document.fonts.ready.then(() => {
+        const state = useStore.getState();
+        if (state.setStatusMessage) {
+          state.setStatusMessage('Web fonts loaded & ready');
+        }
+      });
+    }
+  }, []);
+
   // Global Playback Engine
   useEffect(() => {
     let lastTime = performance.now();
@@ -87,7 +99,7 @@ function App() {
 
         if (now - lastTime >= frameTime) {
           lastTime = now - ((now - lastTime) % frameTime);
-          state.tickTime();
+          state.tickTime(now);
         }
       } else {
         lastTime = now;
@@ -100,17 +112,23 @@ function App() {
 
   // Apply theme accent CSS variables whenever color changes
   useEffect(() => {
+    if (!accentColor || accentColor.length < 4) return;
     const hexToRgb = (hex) => {
-      const r = parseInt(hex.slice(1, 3), 16);
-      const g = parseInt(hex.slice(3, 5), 16);
-      const b = parseInt(hex.slice(5, 7), 16);
+      // Expand 3-digit hex to 6-digit
+      const fullHex = hex.length === 4
+        ? '#' + hex[1] + hex[1] + hex[2] + hex[2] + hex[3] + hex[3]
+        : hex;
+      const r = parseInt(fullHex.slice(1, 3), 16);
+      const g = parseInt(fullHex.slice(3, 5), 16);
+      const b = parseInt(fullHex.slice(5, 7), 16);
       return `${r}, ${g}, ${b}`;
     };
     const root = document.documentElement;
     root.style.setProperty('--ae-accent', accentColor);
-    root.style.setProperty('--ae-accent-rgb', hexToRgb(accentColor));
-    // Derive a slightly lighter shade for hover states
-    root.style.setProperty('--ae-blue', accentColor + 'cc');
+    const rgbStr = hexToRgb(accentColor);
+    root.style.setProperty('--ae-accent-rgb', rgbStr);
+    // Derive a slightly transparent variant for hover states
+    root.style.setProperty('--ae-blue', `rgba(${rgbStr}, 0.8)`);
   }, [accentColor]);
 
   const dragStartRef = useRef({})
@@ -146,7 +164,10 @@ function App() {
   useEffect(() => {
     const preventPageZoom = (e) => {
       if (e.ctrlKey || e.metaKey) {
-        e.preventDefault();
+        const tag = e.target?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+          e.preventDefault();
+        }
       }
     };
     window.addEventListener("wheel", preventPageZoom, { passive: false });
@@ -204,7 +225,7 @@ function App() {
         return;
       }
 
-      if (e.code === shortcuts.playPause) { e.preventDefault(); setIsPlaying(!isPlaying) }
+      if (e.code === shortcuts.playPause) { e.preventDefault(); useStore.getState().setIsPlaying(!useStore.getState().isPlaying) }
       else if (e.code === shortcuts.nextKeyframe) { e.preventDefault(); jumpToNextKeyframe() }
       else if (e.code === shortcuts.prevKeyframe) { e.preventDefault(); jumpToPrevKeyframe() }
       else if (e.code === shortcuts.easyEase) { e.preventDefault(); setKeyframeEasing("bezier") }
@@ -294,7 +315,7 @@ function App() {
 
                         let newTime = k.time;
                         if (isLeft) newTime = Math.max(0, k.time - timeStep);
-                        if (isRight) newTime = Math.max(0, k.time + timeStep);
+                        if (isRight) newTime = Math.min(activeComp.duration, k.time + timeStep);
 
                         let newVal = k.value;
                         if (isUp || isDown) {
@@ -355,7 +376,7 @@ function App() {
     }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [isPlaying, setIsPlaying, shortcuts, jumpToNextKeyframe, jumpToPrevKeyframe, showShortcutsModal, setKeyframeEasing, deleteSelection, revealTrackProperty, undo, redo])
+  }, [shortcuts, jumpToNextKeyframe, jumpToPrevKeyframe, showShortcutsModal, setKeyframeEasing, deleteSelection, revealTrackProperty, undo, redo])
 
   useEffect(() => {
     const handleContextMenu = (e) => {

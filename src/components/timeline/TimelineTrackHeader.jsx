@@ -44,10 +44,19 @@ export default function TimelineTrackHeader({
             <ScrubbableInput
                 className={`font-mono min-w-[32px] text-right ${propData?.keyframes?.length > 0 ? 'text-red-400' : 'text-ae-accent'}`}
                 value={displayValue}
+                onDragStart={() => {
+                    const label = propKey === 'opacity' ? 'Change Opacity'
+                        : propKey === 'position' ? 'Change Position'
+                        : propKey === 'scale' ? 'Change Scale'
+                        : propKey === 'rotation' ? 'Change Rotation'
+                        : propKey === 'anchorPoint' ? 'Change Anchor Point'
+                        : propKey === 'volume' ? 'Change Volume'
+                        : `Change ${propKey ? propKey.charAt(0).toUpperCase() + propKey.slice(1) : 'Transform'}`;
+                    useStore.getState().commitHistory(label);
+                }}
                 onChange={(val) => {
                     const time = useStore.getState().currentTime;
                     const state = useStore.getState();
-                    state.commitHistory();
                     
                     state.updateActiveComposition(comp => ({
                         ...comp,

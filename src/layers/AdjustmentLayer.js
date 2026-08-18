@@ -34,9 +34,8 @@ export function createAdjustmentLayer(comp) {
         }],
         transform: makeDefaultTransform(comp?.width, comp?.height),
         // Extra adjustment-layer specific props
-        effects: {
-            opacity: 100,     // master opacity of the adjustment
-            blendAbove: true, // affects layers below this one
-        },
+        effects: [],
+        adjustmentOpacity: 100,
+        blendAbove: true,
     }
 }

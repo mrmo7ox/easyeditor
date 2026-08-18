@@ -5,6 +5,7 @@ import { getInterpolatedTransform } from '../utils/interpolation'
 import { Sliders, Trash2, Sparkles, Volume2, VolumeX, ChevronDown, ChevronRight } from 'lucide-react'
 
 export default function EffectControls() {
+    const commitHistory = useStore(state => state.commitHistory)
     const activeCompositionId = useStore(state => state.activeCompositionId)
     const assets = useStore(state => state.assets)
     const activeComp = assets.find(a => a.id === activeCompositionId)
@@ -42,8 +43,19 @@ export default function EffectControls() {
         }
     }
 
-    const updateTrackTransform = (targetTrack, key, value) => {
+    const updateTrackTransform = (targetTrack, key, value, skipCommit = false) => {
         if (!targetTrack) return;
+        if (!skipCommit) {
+            const label = key === 'opacity' ? 'Change Opacity'
+                : key === 'position' ? 'Change Position'
+                : key === 'scale' ? 'Change Scale'
+                : key === 'rotation' ? 'Change Rotation'
+                : key === 'volume' ? 'Change Volume'
+                : key === 'anchorPoint' ? 'Change Anchor Point'
+                : key && key.startsWith('effect_') ? 'Change Effect Parameter'
+                : `Change ${key ? key.charAt(0).toUpperCase() + key.slice(1) : 'Transform'}`;
+            commitHistory(label);
+        }
         updateActiveComposition(comp => {
             const newTracks = comp.tracks.map(t => {
                 if (t.id === targetTrack.id) {
@@ -89,6 +101,7 @@ export default function EffectControls() {
 
     const toggleTrackKeyframe = (targetTrack, key) => {
         if (!targetTrack) return;
+        commitHistory('Toggle Keyframe');
         const transformValues = getInterpolatedTransform(targetTrack.transform, currentTime);
         const val = transformValues[key] ?? 0;
 
@@ -134,7 +147,10 @@ export default function EffectControls() {
         const currentStroke = shapeClip.stroke || '#ffffff';
         const currentStrokeWidth = shapeClip.strokeWidth ?? 0;
 
-        const updateShapeProp = (key, val) => {
+        const updateShapeProp = (key, val, skipCommit = false) => {
+            if (!skipCommit) {
+                commitHistory('Edit Shape Style');
+            }
             updateActiveComposition(comp => ({
                 ...comp,
                 tracks: comp.tracks.map(t => {
@@ -162,7 +178,8 @@ export default function EffectControls() {
                                 type="color"
                                 className="w-5 h-5 bg-transparent rounded border border-ae-border cursor-pointer"
                                 value={currentFill}
-                                onChange={(e) => updateShapeProp('fill', e.target.value)}
+                                onFocus={() => commitHistory('Edit Shape Fill')}
+                                onChange={(e) => updateShapeProp('fill', e.target.value, true)}
                             />
                             <span className="font-mono text-[10px] text-ae-muted">{currentFill}</span>
                         </div>
@@ -174,7 +191,8 @@ export default function EffectControls() {
                                 type="color"
                                 className="w-5 h-5 bg-transparent rounded border border-ae-border cursor-pointer"
                                 value={currentStroke}
-                                onChange={(e) => updateShapeProp('stroke', e.target.value)}
+                                onFocus={() => commitHistory('Edit Shape Stroke')}
+                                onChange={(e) => updateShapeProp('stroke', e.target.value, true)}
                             />
                             <span className="font-mono text-[10px] text-ae-muted">{currentStroke}</span>
                         </div>
@@ -184,7 +202,8 @@ export default function EffectControls() {
                         <ScrubbableInput
                             className="w-14 bg-black/40 border border-ae-border rounded px-1 text-ae-accent font-mono text-right outline-none focus:border-ae-accent"
                             value={currentStrokeWidth}
-                            onChange={(val) => updateShapeProp('strokeWidth', Math.max(0, val))}
+                            onDragStart={() => commitHistory('Edit Shape Style')}
+                            onChange={(val) => updateShapeProp('strokeWidth', Math.max(0, val), true)}
                         />
                     </div>
                 </div>
@@ -208,7 +227,8 @@ export default function EffectControls() {
         const isMuted = track.audioEnabled === false;
 
         const toggleAudioEnabled = () => {
-            updateActiveComposition(comp => ({
+                commitHistory('Toggle Mute');
+                updateActiveComposition(comp => ({
                 ...comp,
                 tracks: comp.tracks.map(t => t.id === track.id ? { ...t, audioEnabled: t.audioEnabled === false ? true : false } : t)
             }));
@@ -250,7 +270,8 @@ export default function EffectControls() {
                         <ScrubbableInput
                             className="w-16 bg-black/40 border border-ae-border rounded px-1 text-ae-accent font-mono text-right outline-none focus:border-ae-accent"
                             value={currentVolume}
-                            onChange={(val) => updateTrackTransform(track, 'volume', Math.max(0, val))}
+                            onDragStart={() => commitHistory('Change Volume')}
+                            onChange={(val) => updateTrackTransform(track, 'volume', Math.max(0, val), true)}
                         />
                     </div>
                 </div>
@@ -327,7 +348,8 @@ export default function EffectControls() {
                                                         <input
                                                             type="color"
                                                             value={transformValues[paramKey] ?? ctrl.default ?? '#000000'}
-                                                            onChange={(e) => updateTrackTransform(track, paramKey, e.target.value)}
+                                                            onFocus={() => commitHistory('Change Effect Color')}
+                                                            onChange={(e) => updateTrackTransform(track, paramKey, e.target.value, true)}
                                                             className="w-5 h-5 rounded border border-ae-border bg-transparent cursor-pointer p-0"
                                                         />
                                                         <span className="font-mono text-[10px] text-ae-accent">{transformValues[paramKey] ?? ctrl.default ?? '#000000'}</span>
@@ -353,7 +375,8 @@ export default function EffectControls() {
                                                     <ScrubbableInput
                                                         className="w-14 bg-black/40 border border-ae-border rounded px-1 text-ae-accent font-mono text-right outline-none focus:border-ae-accent"
                                                         value={transformValues[paramKey] ?? ctrl.default}
-                                                        onChange={(val) => updateTrackTransform(track, paramKey, val)}
+                                                        onDragStart={() => commitHistory('Change Effect Parameter')}
+                                                        onChange={(val) => updateTrackTransform(track, paramKey, val, true)}
                                                     />
                                                 )}
                                             </div>

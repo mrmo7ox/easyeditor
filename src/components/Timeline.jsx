@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react'
 import useStore from '../store/useStore'
 import { useTimelineHandlers } from './timeline/useTimelineHandlers'
-import { Scissors, Minimize2 } from 'lucide-react'
 import TimelineTransport from './timeline/TimelineTransport'
 import TimelineRuler from './timeline/TimelineRuler'
 import TimelineTrackHeader from './timeline/TimelineTrackHeader'
@@ -12,6 +11,10 @@ function PlayheadOverlay({ activeComp, zoom, scrollLeft, playheadRef, handleRule
     const accentColor = useStore(state => state.accentColor)
     if (!activeComp) return null
 
+    const playheadPx = currentTime * zoom - scrollLeft;
+    // Hide needle if it has scrolled past the left edge of the visible track area
+    if (playheadPx < -6) return null;
+
     return (
         <div className="absolute top-0 bottom-0 pointer-events-none z-[60] flex overflow-visible" style={{ left: 0, right: 0 }}>
             <div className="w-[380px] shrink-0 h-full border-r border-transparent" />
@@ -19,7 +22,7 @@ function PlayheadOverlay({ activeComp, zoom, scrollLeft, playheadRef, handleRule
                 <div
                     ref={playheadRef}
                     className="absolute top-0 bottom-0 w-px z-[60] pointer-events-none"
-                    style={{ backgroundColor: accentColor, left: `${currentTime * zoom}px`, transform: `translateX(-${scrollLeft}px)` }}
+                    style={{ backgroundColor: accentColor, left: `${playheadPx}px` }}
                 >
                     <div
                         className="absolute -top-[23px] -translate-x-1/2 cursor-ew-resize pointer-events-auto flex flex-col items-center drop-shadow-md group"
@@ -49,9 +52,6 @@ export default function Timeline() {
     const zoom = useStore(state => state.zoom)
     const trackRowHeight = useStore(state => state.trackRowHeight || 40)
     const setTrackRowHeight = useStore(state => state.setTrackRowHeight)
-    const rippleTrimEnabled = useStore(state => state.rippleTrimEnabled)
-    const toggleRippleTrim = useStore(state => state.toggleRippleTrim)
-    const removeAllGaps = useStore(state => state.removeAllGaps)
     const tickTime = useStore(state => state.tickTime)
     const selectedClip = useStore(state => state.selectedClip)
     const selectedTrack = useStore(state => state.selectedTrack)
@@ -275,32 +275,8 @@ export default function Timeline() {
                         </div>
                     ) : <div />}
 
-                    {/* Track Row Height Presets & Ripple Trim Controls */}
+                    {/* Track Row Height Presets */}
                     <div className="flex items-center gap-1.5">
-                        <button
-                            type="button"
-                            onClick={() => toggleRippleTrim()}
-                            title="Ripple Trim Mode — Shifts later clips on the track automatically when trimming"
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold flex items-center gap-1 transition-colors border ${
-                                rippleTrimEnabled
-                                    ? 'bg-amber-500 text-black border-amber-400'
-                                    : 'text-ae-muted border-ae-border/60 hover:text-white hover:bg-white/10'
-                            }`}
-                        >
-                            <Scissors size={10} className="transform -scale-x-100" />
-                            <span>Ripple Trim</span>
-                        </button>
-
-                        <button
-                            type="button"
-                            onClick={() => removeAllGaps()}
-                            title="Remove All Gaps — Shifts clips to close gaps across all non-locked tracks in the composition"
-                            className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold flex items-center gap-1 text-ae-muted border border-ae-border/60 hover:text-white hover:bg-white/10 transition-colors"
-                        >
-                            <Minimize2 size={10} className="text-amber-400" />
-                            <span>Remove All Gaps</span>
-                        </button>
-
                         <div className="flex items-center gap-1 bg-black/40 px-1.5 py-0.5 rounded border border-ae-border/60">
                             <span className="text-[9px] text-ae-muted font-mono">Row:</span>
                             {[

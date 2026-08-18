@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import useStore from '../store/useStore'
-import { getMediaMetadata } from '../utils'
+import { getMediaMetadata, revokeMediaUrl } from '../utils'
 
 export default function AssetsPanel() {
     const assets = useStore(state => state.assets)
@@ -12,15 +12,21 @@ export default function AssetsPanel() {
     const setShowCompModal = useStore(state => state.setShowCompModal)
     const deleteAsset = useStore(state => state.deleteAsset)
     const addAsset = useStore(state => state.addAsset)
+    const updateAsset = useStore(state => state.updateAsset)
     const setStatusMessage = useStore(state => state.setStatusMessage)
+    const addToast = useStore(state => state.addToast)
 
     const [filter, setFilter] = useState('all')
     const [search, setSearch] = useState('')
     const [contextMenu, setContextMenu] = useState(null)
+    const [renamingAssetId, setRenamingAssetId] = useState(null)
+    const [renameValue, setRenameValue] = useState('')
     const fileInputRef = useRef(null)
+    const renameInputRef = useRef(null)
 
     const processFiles = async (files) => {
         if (!files || !files.length) return;
+        let successCount = 0;
         for (const file of Array.from(files)) {
             const type = file.type.startsWith('video/') ? 'video'
                 : file.type.startsWith('audio/') ? 'audio'
@@ -29,6 +35,15 @@ export default function AssetsPanel() {
             if (type === 'unknown') continue;
 
             const metadata = await getMediaMetadata(file, type);
+
+            // BUG-16: Detect failed imports (no useful metadata) and revoke immediately
+            const isFailed = !metadata.width && !metadata.height && !metadata.duration && type !== 'audio';
+            if (isFailed) {
+                revokeMediaUrl(metadata.url);
+                addToast?.(`Failed to import: ${file.name}`, 'error', 'Import Failed');
+                continue;
+            }
+
             addAsset({
                 id: 'a_' + Date.now() + Math.random().toString(36).slice(2, 6),
                 name: file.name,
@@ -39,8 +54,9 @@ export default function AssetsPanel() {
                 url: metadata.url,
                 file: metadata.file
             });
+            successCount++;
         }
-        setStatusMessage(`Imported ${files.length} file(s)`);
+        if (successCount > 0) setStatusMessage(`Imported ${successCount} file(s)`);
     }
 
     const filteredAssets = assets.filter(a => {
@@ -55,11 +71,41 @@ export default function AssetsPanel() {
         return () => document.removeEventListener('click', handleClick)
     }, [])
 
+    // Auto-focus rename input when it appears
+    useEffect(() => {
+        if (renamingAssetId && renameInputRef.current) {
+            renameInputRef.current.focus();
+            renameInputRef.current.select();
+        }
+    }, [renamingAssetId]);
+
     const handleContextMenu = (e, assetId = null) => {
         e.preventDefault()
         if (assetId) setSelectedAsset(assetId)
         setContextMenu({ x: e.clientX, y: e.clientY, targetAssetId: assetId })
     }
+
+    const startRename = (assetId) => {
+        const asset = assets.find(a => a.id === assetId);
+        if (!asset) return;
+        setRenamingAssetId(assetId);
+        setRenameValue(asset.name);
+        setContextMenu(null);
+    };
+
+    const commitRename = () => {
+        if (!renamingAssetId) return;
+        const trimmed = renameValue.trim();
+        const asset = assets.find(a => a.id === renamingAssetId);
+        if (trimmed && asset && trimmed !== asset.name) {
+            updateAsset(renamingAssetId, { name: trimmed });
+        }
+        setRenamingAssetId(null);
+    };
+
+    const cancelRename = () => {
+        setRenamingAssetId(null);
+    };
 
     return (
         <aside
@@ -145,10 +191,28 @@ export default function AssetsPanel() {
                             <div className="w-8 h-6 bg-ae-surface rounded flex items-center justify-center text-xs shrink-0 overflow-hidden">
                                 {asset.type === 'image' && asset.url ? (
                                     <img src={asset.url} className="w-full h-full object-cover" />
-                                ) : asset.type === 'video' ? ' ' : asset.type === 'audio' ? ' ' : ' '}
+                                ) : asset.type === 'video' ? '🎬' : asset.type === 'audio' ? '🎵' : '📄'}
                             </div>
                             <div className="flex-1 min-w-0">
-                                <div className="text-2xs text-ae-text truncate">{asset.name}</div>
+                                {/* BUG-05: Inline rename input */}
+                                {renamingAssetId === asset.id ? (
+                                    <input
+                                        ref={renameInputRef}
+                                        type="text"
+                                        className="text-2xs bg-ae-active text-white rounded px-1 w-full outline-none border border-ae-accent"
+                                        value={renameValue}
+                                        onChange={(e) => setRenameValue(e.target.value)}
+                                        onBlur={commitRename}
+                                        onKeyDown={(e) => {
+                                            e.stopPropagation();
+                                            if (e.key === 'Enter') commitRename();
+                                            if (e.key === 'Escape') cancelRename();
+                                        }}
+                                        onClick={(e) => e.stopPropagation()}
+                                    />
+                                ) : (
+                                    <div className="text-2xs text-ae-text truncate">{asset.name}</div>
+                                )}
                                 <div className="text-2xs text-ae-muted flex justify-between">
                                     <span>{asset.type === 'composition' ? 'Composition' : asset.type}</span>
                                     {asset.duration && <span>{Math.round(asset.duration)}s</span>}
@@ -175,7 +239,11 @@ export default function AssetsPanel() {
                             >
                                 Delete Asset
                             </button>
-                            <button className="w-full text-left px-3 py-1.5 hover:bg-ae-active transition-colors">
+                            {/* BUG-05: Rename is now wired up */}
+                            <button
+                                className="w-full text-left px-3 py-1.5 hover:bg-ae-active transition-colors"
+                                onClick={() => startRename(contextMenu.targetAssetId)}
+                            >
                                 Rename...
                             </button>
                         </>

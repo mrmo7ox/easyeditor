@@ -1,8 +1,59 @@
 import { getInterpolatedTransform } from '../utils/interpolation';
 import { getAllEffects } from '../text-effects';
 import { buildAudioEffectChain, updateAudioEffectChain } from '../utils/audioEffects';
+import { isRTL, processBiDiText } from '../utils/arabicShaper';
 
 const lastDenoiseFrameMap = new Map();
+
+/**
+ * Seeded PRNG (mulberry32) — deterministic per seed, unlike Math.random().
+ * Used for noise-grain so frames are stable during multi-pass export.
+ */
+function seededRandom(seed) {
+  let t = (seed >>> 0) + 0x6D2B79F5;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+/**
+ * Convert RGB (0-255) to HSL (h: 0-360, s: 0-100, l: 0-100).
+ */
+function rgbToHsl(r, g, b) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  if (max === min) return [0, 0, l * 100];
+  const d = max - min;
+  const s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+  let h;
+  if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+  else if (max === g) h = ((b - r) / d + 2) / 6;
+  else h = ((r - g) / d + 4) / 6;
+  return [h * 360, s * 100, l * 100];
+}
+
+/**
+ * Convert HSL (h: 0-360, s: 0-100, l: 0-100) to RGB (0-255).
+ */
+function hslToRgb(h, s, l) {
+  h /= 360; s /= 100; l /= 100;
+  if (s === 0) { const v = Math.round(l * 255); return [v, v, v]; }
+  const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+  const p = 2 * l - q;
+  const hue2rgb = (p, q, t) => {
+    if (t < 0) t += 1; if (t > 1) t -= 1;
+    if (t < 1/6) return p + (q - p) * 6 * t;
+    if (t < 1/2) return q;
+    if (t < 2/3) return p + (q - p) * (2/3 - t) * 6;
+    return p;
+  };
+  return [
+    Math.round(hue2rgb(p, q, h + 1/3) * 255),
+    Math.round(hue2rgb(p, q, h) * 255),
+    Math.round(hue2rgb(p, q, h - 1/3) * 255),
+  ];
+}
 
 function applyPreLayerEffects(ctx, track, transform) {
   if (!track.effects || track.effects.length === 0) return;
@@ -28,10 +79,9 @@ function applyPreLayerEffects(ctx, track, transform) {
       case 'hue-saturation': {
         const h = getVal('hue', 0);
         const s = getVal('saturation', 0);
-        const l = getVal('lightness', 0);
+        // NOTE: Lightness is handled in post-processing (applyPostLayerEffects) via HSL pixel math
         if (h !== 0) filters.push(`hue-rotate(${h}deg)`);
         if (s !== 0) filters.push(`saturate(${100 + s}%)`);
-        if (l !== 0) filters.push(`brightness(${100 + l}%)`);
         break;
       }
       case 'invert-colors': {
@@ -124,6 +174,29 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
     const getVal = (id, def) => transform[`effect_${effect.instanceId}_${id}`] ?? def;
 
     switch (effect.id) {
+      case 'hue-saturation': {
+        // BUG-07: Lightness is handled here via pixel-level HSL conversion (correct),
+        // while hue-rotate and saturate CSS filters are applied in applyPreLayerEffects.
+        const l = getVal('lightness', 0);
+        if (l !== 0) {
+          const rw = Math.max(1, Math.round(w));
+          const rh = Math.max(1, Math.round(h));
+          try {
+            const imgData = ctx.getImageData(0, 0, rw, rh);
+            const data = imgData.data;
+            const lShift = l / 100; // l is -100..100, shift as fraction of 0-100 L range
+            for (let i = 0; i < data.length; i += 4) {
+              if (data[i + 3] === 0) continue;
+              const [hh, ss, ll] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
+              const newL = Math.min(100, Math.max(0, ll + l));
+              const [nr, ng, nb] = hslToRgb(hh, ss, newL);
+              data[i] = nr; data[i + 1] = ng; data[i + 2] = nb;
+            }
+            ctx.putImageData(imgData, 0, 0);
+          } catch (e) {}
+        }
+        break;
+      }
       case 'chroma-key': {
         const keyColor = getVal('keyColor', '#00ff00');
         const tol = getVal('tolerance', 35);
@@ -138,7 +211,7 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
         const rh = Math.max(1, Math.min(2048, Math.round(h)));
 
         try {
-          const imgData = ctx.getImageData(-rw / 2, -rh / 2, rw, rh);
+          const imgData = ctx.getImageData(0, 0, rw, rh);
           const data = imgData.data;
 
           for (let i = 0; i < data.length; i += 4) {
@@ -161,7 +234,7 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
               data[i + 1] = Math.round(g - excess * (spill / 100));
             }
           }
-          ctx.putImageData(imgData, -rw / 2, -rh / 2);
+          ctx.putImageData(imgData, 0, 0);
         } catch (e) {}
         break;
       }
@@ -170,7 +243,8 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
         const midpoint = getVal('midpoint', 50) / 100;
         const feather = getVal('feather', 80);
 
-        const radius = Math.max(w, h) / 2;
+        // Use Math.hypot so the gradient reaches all four corners of wide/tall layers
+        const radius = Math.hypot(w, h) / 2;
         const grad = ctx.createRadialGradient(0, 0, radius * midpoint, 0, 0, radius + feather);
         grad.addColorStop(0, 'rgba(0,0,0,0)');
         grad.addColorStop(1, `rgba(0,0,0,${amt})`);
@@ -184,7 +258,7 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
         const rw = Math.max(1, Math.round(w));
         const rh = Math.max(1, Math.round(h));
         try {
-          const imgData = ctx.getImageData(-rw / 2, -rh / 2, rw, rh);
+          const imgData = ctx.getImageData(0, 0, rw, rh);
           const data = imgData.data;
 
           for (let y = 0; y < rh; y += blockSize) {
@@ -206,7 +280,7 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
               }
             }
           }
-          ctx.putImageData(imgData, -rw / 2, -rh / 2);
+          ctx.putImageData(imgData, 0, 0);
         } catch (e) {}
         break;
       }
@@ -240,14 +314,14 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
         const rw = Math.max(1, Math.round(w));
         const rh = Math.max(1, Math.round(h));
         try {
-          const imgData = ctx.getImageData(-rw / 2, -rh / 2, rw, rh);
+          const imgData = ctx.getImageData(0, 0, rw, rh);
           const data = imgData.data;
           for (let i = 0; i < data.length; i += 4) {
             const gray = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
             const v = gray >= cutoff ? 255 : 0;
             data[i] = v; data[i + 1] = v; data[i + 2] = v;
           }
-          ctx.putImageData(imgData, -rw / 2, -rh / 2);
+          ctx.putImageData(imgData, 0, 0);
         } catch (e) {}
         break;
       }
@@ -257,14 +331,14 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
         const rw = Math.max(1, Math.round(w));
         const rh = Math.max(1, Math.round(h));
         try {
-          const imgData = ctx.getImageData(-rw / 2, -rh / 2, rw, rh);
+          const imgData = ctx.getImageData(0, 0, rw, rh);
           const data = imgData.data;
           for (let i = 0; i < data.length; i += 4) {
             data[i] = Math.round(Math.round(data[i] / step) * step);
             data[i + 1] = Math.round(Math.round(data[i + 1] / step) * step);
             data[i + 2] = Math.round(Math.round(data[i + 2] / step) * step);
           }
-          ctx.putImageData(imgData, -rw / 2, -rh / 2);
+          ctx.putImageData(imgData, 0, 0);
         } catch (e) {}
         break;
       }
@@ -273,24 +347,26 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
         const mono = getVal('monochrome', 1);
         const rw = Math.max(1, Math.round(w));
         const rh = Math.max(1, Math.round(h));
+        // BUG-15: Use a seeded PRNG so noise is stable per-frame during export
+        const baseSeed = Math.round((transform.__timeOffset ?? 0) * 1000);
         try {
-          const imgData = ctx.getImageData(-rw / 2, -rh / 2, rw, rh);
+          const imgData = ctx.getImageData(0, 0, rw, rh);
           const data = imgData.data;
           for (let i = 0; i < data.length; i += 4) {
-            if (data[i + 3] > 0 && Math.random() < amt) {
-              const noiseVal = (Math.random() - 0.5) * 100 * amt;
+            if (data[i + 3] > 0 && seededRandom(baseSeed + i) < amt) {
+              const noiseVal = (seededRandom(baseSeed + i + 1) - 0.5) * 100 * amt;
               if (mono) {
                 data[i] = Math.min(255, Math.max(0, data[i] + noiseVal));
                 data[i + 1] = Math.min(255, Math.max(0, data[i + 1] + noiseVal));
                 data[i + 2] = Math.min(255, Math.max(0, data[i + 2] + noiseVal));
               } else {
-                data[i] = Math.min(255, Math.max(0, data[i] + (Math.random() - 0.5) * 100 * amt));
-                data[i + 1] = Math.min(255, Math.max(0, data[i + 1] + (Math.random() - 0.5) * 100 * amt));
-                data[i + 2] = Math.min(255, Math.max(0, data[i + 2] + (Math.random() - 0.5) * 100 * amt));
+                data[i]     = Math.min(255, Math.max(0, data[i]     + (seededRandom(baseSeed + i + 2) - 0.5) * 100 * amt));
+                data[i + 1] = Math.min(255, Math.max(0, data[i + 1] + (seededRandom(baseSeed + i + 3) - 0.5) * 100 * amt));
+                data[i + 2] = Math.min(255, Math.max(0, data[i + 2] + (seededRandom(baseSeed + i + 4) - 0.5) * 100 * amt));
               }
             }
           }
-          ctx.putImageData(imgData, -rw / 2, -rh / 2);
+          ctx.putImageData(imgData, 0, 0);
         } catch (e) {}
         break;
       }
@@ -301,7 +377,7 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
         const denoiseKey = `${track.id}_${effect.instanceId}`;
 
         try {
-          const imgData = ctx.getImageData(-rw / 2, -rh / 2, rw, rh);
+          const imgData = ctx.getImageData(0, 0, rw, rh);
           const data = imgData.data;
 
           const prevInfo = lastDenoiseFrameMap.get(denoiseKey);
@@ -322,7 +398,7 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
               data[i + 1] = Math.round(data[i + 1] * currentWeight + prevData[i + 1] * alphaWeight);
               data[i + 2] = Math.round(data[i + 2] * currentWeight + prevData[i + 2] * alphaWeight);
             }
-            ctx.putImageData(imgData, -rw / 2, -rh / 2);
+            ctx.putImageData(imgData, 0, 0);
           }
 
           lastDenoiseFrameMap.set(denoiseKey, {
@@ -352,7 +428,7 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
         const rw = Math.max(1, Math.round(w));
         const rh = Math.max(1, Math.round(h));
         try {
-          const imgData = ctx.getImageData(-rw / 2, -rh / 2, rw, rh);
+          const imgData = ctx.getImageData(0, 0, rw, rh);
           const copy = new Uint8ClampedArray(imgData.data);
           const data = imgData.data;
 
@@ -368,12 +444,436 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
               data[srcIdx + 2] = copy[bIdx + 2];
             }
           }
-          ctx.putImageData(imgData, -rw / 2, -rh / 2);
+          ctx.putImageData(imgData, 0, 0);
         } catch (e) {}
         break;
       }
     }
   });
+}
+
+function applyAdjustmentLayer(ctx, compWidth, compHeight, track, transform, timeOffset = 0) {
+  if (!track || !ctx) return;
+  const w = compWidth || 1920;
+  const h = compHeight || 1080;
+
+  // 1. Create an offscreen canvas containing the current composition state below this adjustment layer
+  const offscreen = document.createElement('canvas');
+  offscreen.width = w;
+  offscreen.height = h;
+  const offCtx = offscreen.getContext('2d');
+
+  // Copy current main composition canvas content
+  offCtx.drawImage(ctx.canvas, 0, 0, w, h);
+
+  // 2. Apply pre-layer and post-layer effects to the offscreen canvas
+  if (track.effects && Array.isArray(track.effects) && track.effects.length > 0) {
+    applyPreLayerEffects(offCtx, track, transform);
+
+    if (offCtx.filter && offCtx.filter !== 'none') {
+      const tempCanvas = document.createElement('canvas');
+      tempCanvas.width = w;
+      tempCanvas.height = h;
+      const tempCtx = tempCanvas.getContext('2d');
+      tempCtx.drawImage(offscreen, 0, 0, w, h);
+
+      offCtx.clearRect(0, 0, w, h);
+      offCtx.drawImage(tempCanvas, 0, 0, w, h);
+      offCtx.filter = 'none';
+    }
+
+    offCtx.save();
+    offCtx.translate(w / 2, h / 2);
+    applyPostLayerEffects(offCtx, track, transform, w, h, timeOffset);
+    offCtx.restore();
+  }
+
+  // 3. Composite the adjusted result back onto main canvas with opacity, blendMode, and masks
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+
+  if (track.masks && track.masks.length > 0) {
+    ctx.beginPath();
+    track.masks.forEach((mask) => {
+      const mx = transform[`mask_${mask.id}_x`] ?? mask.x;
+      const my = transform[`mask_${mask.id}_y`] ?? mask.y;
+      const baseW = mask.width ?? (mask.rx ? mask.rx * 2 : 200);
+      const baseH = mask.height ?? (mask.ry ? mask.ry * 2 : 200);
+      const mw = transform[`mask_${mask.id}_width`] ?? baseW;
+      const mh = transform[`mask_${mask.id}_height`] ?? baseH;
+      const exp = (transform[`mask_${mask.id}_expansion`] ?? 100) / 100;
+      const finalW = mw * exp;
+      const finalH = mh * exp;
+
+      if (mask.type === 'rect') {
+        if (mask.roundness) {
+          ctx.roundRect(mx - finalW / 2, my - finalH / 2, finalW, finalH, mask.roundness);
+        } else {
+          ctx.rect(mx - finalW / 2, my - finalH / 2, finalW, finalH);
+        }
+      } else if (mask.type === 'ellipse') {
+        ctx.ellipse(mx, my, Math.max(0.1, finalW / 2), Math.max(0.1, finalH / 2), 0, 0, Math.PI * 2);
+      } else if (mask.type === 'path' && mask.points && mask.points.length > 0) {
+        const pt0 = mask.points[0];
+        const offX = mx - (mask.x || 0);
+        const offY = my - (mask.y || 0);
+        ctx.moveTo(pt0.x + offX, pt0.y + offY);
+        for (let j = 1; j < mask.points.length; j++) {
+          const pt = mask.points[j];
+          const prev = mask.points[j - 1];
+          const px = pt.x + offX;
+          const py = pt.y + offY;
+          if (pt.handleIn && prev.handleOut) {
+            ctx.bezierCurveTo(
+              prev.x + prev.handleOut.x + offX,
+              prev.y + prev.handleOut.y + offY,
+              pt.x + pt.handleIn.x + offX,
+              pt.y + pt.handleIn.y + offY,
+              px,
+              py
+            );
+          } else {
+            ctx.lineTo(px, py);
+          }
+        }
+        if (mask.closed) {
+          ctx.closePath();
+        }
+      }
+    });
+    ctx.clip();
+  }
+
+  const opacity = (transform.opacity ?? 100) / 100;
+  const blendMode = track.blendMode || 'source-over';
+  ctx.globalCompositeOperation = blendMode;
+  ctx.globalAlpha = opacity;
+
+  ctx.clearRect(0, 0, w, h);
+  ctx.drawImage(offscreen, 0, 0, w, h);
+  ctx.restore();
+}
+
+function renderLayerContent(targetCtx, track, clip, transform, w, h, timeOffset, isVideoReady, isImageReady, mediaEl, drawComposition, asset) {
+  if (asset && (asset.type === 'video' || asset.type === 'image')) {
+    if (asset.type === 'video' && isVideoReady) {
+      targetCtx.drawImage(mediaEl, -w / 2, -h / 2, w, h);
+      return true;
+    } else if (asset.type === 'image' && isImageReady) {
+      targetCtx.drawImage(mediaEl, -w / 2, -h / 2, w, h);
+      return true;
+    }
+  } else if (clip.isSolid || track.type === 'solid') {
+    targetCtx.fillStyle = clip.solidColor || track.color || '#ffffff';
+    targetCtx.fillRect(-w / 2, -h / 2, w, h);
+    return true;
+  } else if (clip.isShape || track.type === 'shape') {
+    const paths = clip.paths || [];
+    if (paths.length > 0) {
+      targetCtx.beginPath();
+      paths.forEach(path => {
+        if (path.type === 'rect') {
+          if (path.roundness) {
+            targetCtx.roundRect(path.x - path.width/2, path.y - path.height/2, path.width, path.height, path.roundness);
+          } else {
+            targetCtx.rect(path.x - path.width/2, path.y - path.height/2, path.width, path.height);
+          }
+        } else if (path.type === 'ellipse') {
+          targetCtx.ellipse(path.x, path.y, path.rx, path.ry, 0, 0, Math.PI * 2);
+        } else if (path.type === 'path' && path.points && path.points.length > 0) {
+          targetCtx.moveTo(path.points[0].x, path.points[0].y);
+          for (let j = 1; j < path.points.length; j++) {
+            const pt = path.points[j];
+            const prev = path.points[j-1];
+            if (pt.handleIn && prev.handleOut) {
+              targetCtx.bezierCurveTo(
+                prev.x + prev.handleOut.x, prev.y + prev.handleOut.y,
+                pt.x + pt.handleIn.x, pt.y + pt.handleIn.y,
+                pt.x, pt.y
+              );
+            } else {
+              targetCtx.lineTo(pt.x, pt.y);
+            }
+          }
+          if (path.closed) {
+            const pt = path.points[0];
+            const prev = path.points[path.points.length - 1];
+            if (pt.handleIn && prev.handleOut) {
+              targetCtx.bezierCurveTo(
+                prev.x + prev.handleOut.x, prev.y + prev.handleOut.y,
+                pt.x + pt.handleIn.x, pt.y + pt.handleIn.y,
+                pt.x, pt.y
+              );
+            } else {
+              targetCtx.closePath();
+            }
+          }
+        }
+      });
+
+      const fillColor = clip.fill || track.fill || track.color || '#ffab40';
+      if (fillColor && fillColor !== 'none') {
+        targetCtx.fillStyle = fillColor;
+        targetCtx.fill();
+      }
+      const strokeWidth = clip.strokeWidth ?? track.strokeWidth ?? 0;
+      const strokeColor = clip.stroke || track.stroke || '#ffffff';
+      if (strokeWidth > 0 && strokeColor && strokeColor !== 'none') {
+        targetCtx.strokeStyle = strokeColor;
+        targetCtx.lineWidth = strokeWidth;
+        targetCtx.stroke();
+      }
+    }
+    return true;
+  } else if (track.type === 'text') {
+    const opts = track.textOptions;
+    if (opts && opts.text) {
+      const currentFontSize = transform.fontSize !== undefined ? transform.fontSize : (opts.fontSize || 100);
+      const currentStrokeWidth = transform.strokeWidth !== undefined ? transform.strokeWidth : (opts.strokeWidth ?? 0);
+      const currentLineHeight = transform.lineHeight !== undefined ? transform.lineHeight : (opts.lineHeight || 1.2);
+      const currentTracking = transform.tracking !== undefined ? transform.tracking : (opts.tracking || 0);
+
+      const rangeStart = transform.rangeStart ?? 0;
+      const rangeEnd = transform.rangeEnd ?? 100;
+      const rangeOffset = transform.rangeOffset ?? 0;
+      const rangeSmoothness = Math.max(1, transform.rangeSmoothness ?? 100);
+
+      const rStart = Math.min(rangeStart, rangeEnd) + rangeOffset;
+      const rEnd = Math.max(rangeStart, rangeEnd) + rangeOffset;
+
+      const animCharOffsetX = transform.charOffsetX ?? 0;
+      const animCharOffsetY = transform.charOffsetY ?? 0;
+      const animCharScaleX = transform.charScaleX ?? (transform.charScale ?? 1);
+      const animCharScaleY = transform.charScaleY ?? (transform.charScale ?? 1);
+      const animCharRotation = transform.charRotation ?? 0;
+      const animCharOpacity = transform.charOpacity ?? 100;
+
+      const textSkew = transform.textSkew ?? 0;
+      const textBlur = transform.textBlur ?? 0;
+
+      const fontWeight = opts.fontWeight || 'normal';
+      targetCtx.font = `${fontWeight} ${currentFontSize}px ${opts.fontFamily}`;
+      targetCtx.fillStyle = opts.fillColor;
+      targetCtx.textAlign = 'center';
+      targetCtx.textBaseline = 'middle';
+
+      if (textBlur > 0) {
+        targetCtx.filter = `blur(${textBlur}px)`;
+      }
+
+      if (opts.shadowEnabled) {
+        targetCtx.shadowColor = opts.shadowColor || 'rgba(0, 0, 0, 0.8)';
+        targetCtx.shadowBlur = opts.shadowBlur ?? 8;
+        targetCtx.shadowOffsetX = opts.shadowOffsetX ?? 2;
+        targetCtx.shadowOffsetY = opts.shadowOffsetY ?? 2;
+      } else {
+        targetCtx.shadowColor = 'transparent';
+        targetCtx.shadowBlur = 0;
+        targetCtx.shadowOffsetX = 0;
+        targetCtx.shadowOffsetY = 0;
+      }
+
+      let processedText = opts.text;
+      if (opts.textTransform === 'uppercase') processedText = processedText.toUpperCase();
+      else if (opts.textTransform === 'lowercase') processedText = processedText.toLowerCase();
+      else if (opts.textTransform === 'capitalize') processedText = processedText.replace(/\b\w/g, l => l.toUpperCase());
+
+      const textAlign = opts.align || 'center';
+      const isTextRtl = isRTL(processedText);
+      const lines = processedText.split('\n');
+      const totalChars = processedText.length;
+      const lineHeightPx = currentFontSize * currentLineHeight;
+      const startY = -((lines.length - 1) / 2) * lineHeightPx;
+
+      const hasCharAnimators = (
+        animCharOffsetX || animCharOffsetY ||
+        animCharScaleX !== 1 || animCharScaleY !== 1 ||
+        animCharRotation || animCharOpacity !== 100 ||
+        (opts.charOverrides && Object.keys(opts.charOverrides).length > 0) ||
+        (track.effects && track.effects.some(e => {
+          const p = getAllEffects().find(fx => fx.id === e.id);
+          return p && p.applyEffect;
+        }))
+      );
+
+      if (isTextRtl && !hasCharAnimators && currentTracking === 0 && textSkew === 0) {
+        targetCtx.textAlign = textAlign;
+        targetCtx.direction = 'rtl';
+
+        let maxLineWidth = 0;
+        lines.forEach(lineStr => {
+          const m = targetCtx.measureText(lineStr).width;
+          if (m > maxLineWidth) maxLineWidth = m;
+        });
+
+        lines.forEach((lineStr, lineIdx) => {
+          const lineCenterY = startY + lineIdx * lineHeightPx;
+          let lineX = 0;
+          if (textAlign === 'left') lineX = -maxLineWidth / 2;
+          else if (textAlign === 'right') lineX = maxLineWidth / 2;
+          else lineX = 0;
+
+          const drawStrokeWidth = currentStrokeWidth;
+          if (opts.strokeEnabled && drawStrokeWidth > 0) {
+            targetCtx.strokeStyle = opts.strokeColor || '#000000';
+            targetCtx.lineWidth = drawStrokeWidth;
+            targetCtx.strokeText(lineStr, lineX, lineCenterY);
+          }
+          targetCtx.fillText(lineStr, lineX, lineCenterY);
+        });
+      } else {
+        let maxLineWidth = 0;
+        const measuredLines = lines.map((lineStr) => {
+          const displayLine = isRTL(lineStr) ? processBiDiText(lineStr) : lineStr;
+          const lineChars = Array.from(displayLine);
+          let lineTotalWidth = 0;
+          const lineCharWidths = [];
+
+          lineChars.forEach((char) => {
+            const m = targetCtx.measureText(char).width;
+            lineCharWidths.push(m);
+            lineTotalWidth += m + currentTracking;
+          });
+          if (lineChars.length > 0) lineTotalWidth -= currentTracking;
+          if (lineTotalWidth > maxLineWidth) {
+            maxLineWidth = lineTotalWidth;
+          }
+          return { lineStr, lineChars, lineCharWidths, lineTotalWidth };
+        });
+
+        let globalCharIndex = 0;
+
+        measuredLines.forEach(({ lineStr, lineChars, lineCharWidths, lineTotalWidth }, lineIdx) => {
+          let startX;
+          if (textAlign === 'left') {
+            startX = -maxLineWidth / 2;
+          } else if (textAlign === 'right') {
+            startX = maxLineWidth / 2 - lineTotalWidth;
+          } else {
+            startX = -lineTotalWidth / 2;
+          }
+          const lineCenterY = startY + lineIdx * lineHeightPx;
+
+          lineChars.forEach((char, i) => {
+            targetCtx.save();
+            let cx = startX + lineCharWidths[i] / 2;
+            let cy = lineCenterY;
+            let copacity = 1;
+            let cscaleX = 1;
+            let cscaleY = 1;
+            let crotation = 0;
+
+            const charPos = totalChars > 1 ? (globalCharIndex / (totalChars - 1)) * 100 : 0;
+
+            let rangeWeight = 0;
+            if (rStart === rEnd) {
+              rangeWeight = charPos <= rStart ? 1 : 0;
+            } else if (charPos >= rStart && charPos <= rEnd) {
+              rangeWeight = 1;
+            } else if (charPos < rStart) {
+              const dist = rStart - charPos;
+              rangeWeight = Math.max(0, 1 - dist / rangeSmoothness);
+            } else if (charPos > rEnd) {
+              const dist = charPos - rEnd;
+              rangeWeight = Math.max(0, 1 - dist / rangeSmoothness);
+            }
+
+            if (animCharOffsetX) cx += Number(animCharOffsetX) * rangeWeight;
+            if (animCharOffsetY) cy += Number(animCharOffsetY) * rangeWeight;
+            if (animCharScaleX !== 1) cscaleX *= 1 + (Number(animCharScaleX) - 1) * rangeWeight;
+            if (animCharScaleY !== 1) cscaleY *= 1 + (Number(animCharScaleY) - 1) * rangeWeight;
+            if (animCharRotation) crotation += ((Number(animCharRotation) * Math.PI) / 180) * rangeWeight;
+            if (animCharOpacity !== 100) {
+              const targetOp = Math.max(0, Math.min(100, Number(animCharOpacity))) / 100;
+              copacity *= 1 - (1 - targetOp) * rangeWeight;
+            }
+
+            if (textSkew !== 0) {
+              targetCtx.transform(1, 0, Math.tan((textSkew * Math.PI) / 180), 1, 0, 0);
+            }
+
+            if (track.effects) {
+              const clipTime = timeOffset;
+              const clipDuration = clip.duration;
+
+              track.effects.forEach((effect) => {
+                const plugin = getAllEffects().find((fx) => fx.id === effect.id);
+                if (plugin && plugin.applyEffect) {
+                  const controls = {};
+                  effect.controls.forEach((ctrl) => {
+                    const key = `effect_${effect.instanceId}_${ctrl.id}`;
+                    controls[ctrl.id] = transform[key] ?? ctrl.default;
+                  });
+                  const res = plugin.applyEffect({
+                    charIndex: globalCharIndex,
+                    totalChars: totalChars,
+                    time: clipTime,
+                    clipDuration: clipDuration,
+                    controls,
+                  }) || {};
+                  if (res.yOffset) cy += res.yOffset;
+                  if (res.xOffset) cx += res.xOffset;
+                  if (res.opacity !== undefined) {
+                    copacity *= res.opacity > 1 ? res.opacity / 100 : res.opacity;
+                  }
+                  if (res.scale !== undefined) {
+                    cscaleX *= res.scale;
+                  }
+                  if (res.scaleX !== undefined) cscaleX *= res.scaleX;
+                  if (res.scaleY !== undefined) cscaleY *= res.scaleY;
+                  if (res.rotation !== undefined) crotation += (res.rotation * Math.PI) / 180;
+                }
+              });
+            }
+
+            if (opts.charOverrides && opts.charOverrides[globalCharIndex]) {
+              const ov = opts.charOverrides[globalCharIndex];
+              if (ov.xOffset) cx += Number(ov.xOffset);
+              if (ov.yOffset) cy += Number(ov.yOffset);
+              if (ov.opacity !== undefined) copacity *= ov.opacity > 1 ? ov.opacity / 100 : ov.opacity;
+              if (ov.scale !== undefined) {
+                cscaleX *= Number(ov.scale);
+              }
+              if (ov.rotation !== undefined) crotation += (Number(ov.rotation) * Math.PI) / 180;
+              if (ov.fillColor) targetCtx.fillStyle = ov.fillColor;
+            }
+
+            targetCtx.translate(cx, cy);
+            if (crotation) targetCtx.rotate(crotation);
+            if (cscaleX !== 1 || cscaleY !== 1) targetCtx.scale(cscaleX, cscaleY);
+            targetCtx.globalAlpha *= Math.max(0, Math.min(1, copacity));
+
+            const drawStrokeWidth = currentStrokeWidth;
+            if (opts.strokeEnabled && drawStrokeWidth > 0) {
+              targetCtx.strokeStyle = opts.strokeColor || '#000000';
+              targetCtx.lineWidth = drawStrokeWidth;
+              targetCtx.strokeText(char, 0, 0);
+            }
+
+            targetCtx.fillText(char, 0, 0);
+            targetCtx.restore();
+
+            startX += lineCharWidths[i] + currentTracking;
+            globalCharIndex++;
+          });
+
+          if (lineIdx < lines.length - 1) {
+            globalCharIndex++;
+          }
+        });
+      }
+    }
+    return true;
+  } else if (!asset) {
+    targetCtx.fillStyle = track.color || '#2D8CFF';
+    targetCtx.fillRect(-w / 2, -h / 2, w, h);
+    return true;
+  } else if (asset?.type === 'composition') {
+    targetCtx.translate(-w / 2, -h / 2);
+    drawComposition(asset.id, timeOffset);
+    return true;
+  }
+  return false;
 }
 
 export default class RenderEngine {
@@ -549,12 +1049,50 @@ export default class RenderEngine {
             (parentAbsolute.position?.[1] ?? 0) + (local.position?.[1] ?? 0) - (comp.height / 2 || 540),
           ],
           rotation: (parentAbsolute.rotation ?? 0) + (local.rotation ?? 0),
-          scale: [(pScale[0] / 100) * lScale[0], (pScale[1] / 100) * lScale[1]],
-          opacity: ((parentAbsolute.opacity ?? 100) / 100) * (local.opacity ?? 100),
         };
       };
 
+      // Find topmost visible camera track
+      const activeCameraTrackIndex = tracks.findIndex(
+        (t) => (t.type === 'camera' || t.clips?.some(c => c.isCamera)) &&
+               t.visible !== false &&
+               (!hasSoloTrack || t.solo === true)
+      );
+
+      let cameraTransformSaved = false;
+
       for (let i = tracks.length - 1; i >= 0; i--) {
+        if (activeCameraTrackIndex !== -1) {
+          if (i > activeCameraTrackIndex && !cameraTransformSaved) {
+            ctx.save();
+            cameraTransformSaved = true;
+
+            const camTrack = tracks[activeCameraTrackIndex];
+            const camTransform = resolveAbsoluteTransform(camTrack.id, timeOffset);
+            const compCenterX = comp.width / 2 || 960;
+            const compCenterY = comp.height / 2 || 540;
+
+            const camPos = camTransform.position ?? [compCenterX, compCenterY];
+            const camX = camPos[0];
+            const camY = camPos[1];
+
+            const camZoom = camTransform.zoom ?? 100;
+            const camFov = camTransform.fov ?? 50;
+            // Lower FOV = narrower lens / zoomed in
+            const fovFactor = 50 / (camFov || 50);
+            const camScale = (camZoom / 100) * fovFactor;
+            const camRot = -((camTransform.rotation ?? 0) * Math.PI) / 180;
+
+            ctx.translate(compCenterX, compCenterY);
+            ctx.scale(camScale, camScale);
+            ctx.rotate(camRot);
+            ctx.translate(-camX, -camY);
+          } else if (i <= activeCameraTrackIndex && cameraTransformSaved) {
+            ctx.restore();
+            cameraTransformSaved = false;
+          }
+        }
+
         const track = tracks[i];
 
         // Skip hidden layers or non-solo'd layers when solo mode is active
@@ -596,7 +1134,21 @@ export default class RenderEngine {
               mediaEl.src = asset.url;
               mediaEl.muted = !isEffectiveAudioEnabled;
               mediaEl.playsInline = true;
+              mediaEl.crossOrigin = 'anonymous';
               mediaEl.preload = 'auto';
+
+              const onMediaUpdate = () => {
+                if (!this.getState().isPlaying) {
+                  this.forceRender();
+                }
+              };
+              mediaEl.addEventListener('loadedmetadata', onMediaUpdate);
+              mediaEl.addEventListener('loadeddata', onMediaUpdate);
+              mediaEl.addEventListener('canplay', onMediaUpdate);
+              mediaEl.addEventListener('seeked', onMediaUpdate);
+              mediaEl.addEventListener('error', (err) => {
+                console.warn(`[RenderEngine] Video playback error for "${asset.name}":`, err);
+              });
               mediaEl.load();
             } else if (asset.type === 'audio') {
               mediaEl = new Audio();
@@ -606,14 +1158,26 @@ export default class RenderEngine {
               mediaEl.load();
             } else if (asset.type === 'image') {
               mediaEl = new Image();
+              mediaEl.crossOrigin = 'anonymous';
               mediaEl.src = asset.url;
+              mediaEl.onload = () => {
+                if (!this.getState().isPlaying) {
+                  this.forceRender();
+                }
+              };
             }
             if (mediaEl) this.mediaElements.set(asset.id, mediaEl);
+          } else if (mediaEl.src !== asset.url && asset.url) {
+            mediaEl.src = asset.url;
+            if (typeof mediaEl.load === 'function') mediaEl.load();
           }
 
-          if (asset.type === 'video' && mediaEl && mediaEl.readyState >= 2) isVideoReady = true;
-          if (asset.type === 'image' && mediaEl && mediaEl.complete && mediaEl.naturalWidth > 0)
+          if (asset.type === 'video' && mediaEl && (mediaEl.readyState >= 2 || (mediaEl.readyState >= 1 && mediaEl.videoWidth > 0))) {
+            isVideoReady = true;
+          }
+          if (asset.type === 'image' && mediaEl && mediaEl.complete && mediaEl.naturalWidth > 0) {
             isImageReady = true;
+          }
 
           if (asset.type === 'solid' || clip?.isSolid) {
             w = clip?.solidWidth || w;
@@ -822,18 +1386,7 @@ export default class RenderEngine {
                 applyPreLayerEffects(ctx, track, bTrans);
 
                 try {
-                  if (clip.isSolid || track.type === 'solid') {
-                    ctx.fillStyle = clip.solidColor || track.color || '#2D8CFF';
-                    ctx.fillRect(-w / 2, -h / 2, w, h);
-                  } else if (!asset) {
-                    ctx.fillStyle = track.color || '#2D8CFF';
-                    ctx.fillRect(-w / 2, -h / 2, w, h);
-                  } else if (asset.type === 'composition') {
-                    ctx.translate(-w / 2, -h / 2);
-                    drawComposition(asset.id, blurTime - clip.start);
-                  } else if (isVideoReady || isImageReady) {
-                    ctx.drawImage(mediaEl, -w / 2, -h / 2, w, h);
-                  }
+                  renderLayerContent(ctx, track, clip, bTrans, w, h, blurTime - clip.start, isVideoReady, isImageReady, mediaEl, drawComposition, asset);
                 } catch (e) {}
                 ctx.restore();
               }
@@ -842,32 +1395,53 @@ export default class RenderEngine {
         }
 
         if (!renderedWithBlur) {
-          const x = transform.position?.[0] ?? comp.width / 2;
-          const y = transform.position?.[1] ?? comp.height / 2;
-
-          let sc = transform.scale ?? [100, 100];
-          if (typeof sc === 'number') sc = [sc, sc];
-          const scaleX = sc[0] / 100;
-          const scaleY = sc[1] / 100;
-
-          const rotation = ((transform.rotation ?? 0) * Math.PI) / 180;
-
-          ctx.globalAlpha = opacity;
-          ctx.translate(x, y);
-          ctx.rotate(rotation);
-          ctx.scale(scaleX, scaleY);
-
           if (track.type === 'adjustment' || clip.isAdjustment) {
-            // Adjustment layers are invisible
-          } else if (track.type === 'null' || clip.isNull) {
-            // Null layers are invisible
-          } else if (track.type === 'camera' || clip.isCamera) {
-            // Cameras are invisible
-          } else if (track.visible !== false) {
+            if (track.visible !== false) {
+              applyAdjustmentLayer(ctx, comp.width, comp.height, track, transform, timeOffset - clip.start);
+            }
+          } else {
+            const x = transform.position?.[0] ?? comp.width / 2;
+            const y = transform.position?.[1] ?? comp.height / 2;
+
+            let sc = transform.scale ?? [100, 100];
+            if (typeof sc === 'number') sc = [sc, sc];
+            const scaleX = sc[0] / 100;
+            const scaleY = sc[1] / 100;
+
+            const rotation = ((transform.rotation ?? 0) * Math.PI) / 180;
+
+            ctx.globalAlpha = opacity;
+            ctx.translate(x, y);
+            ctx.rotate(rotation);
+            ctx.scale(scaleX, scaleY);
+
+            if (track.type === 'null' || clip.isNull) {
+              // Null layers are invisible
+            } else if (track.type === 'camera' || clip.isCamera) {
+              // Cameras are invisible
+            } else if (track.visible !== false) {
             
+            const hasPixelPostEffects = track.effects && track.effects.some(e =>
+              ['chroma-key', 'pixelate', 'threshold', 'posterize', 'noise-grain', 'denoise', 'glitch-rgb'].includes(e.id)
+            );
+
+            let targetCtx = ctx;
+            let offscreenCanvas = null;
+            const rw = Math.max(1, Math.min(4096, Math.round(w)));
+            const rh = Math.max(1, Math.min(4096, Math.round(h)));
+
+            if (hasPixelPostEffects) {
+              offscreenCanvas = document.createElement('canvas');
+              offscreenCanvas.width = rw;
+              offscreenCanvas.height = rh;
+              targetCtx = offscreenCanvas.getContext('2d');
+              targetCtx.save();
+              targetCtx.translate(rw / 2, rh / 2);
+            }
+
             // Apply layer masks
             if (track.masks && track.masks.length > 0) {
-              ctx.beginPath();
+              targetCtx.beginPath();
               track.masks.forEach(mask => {
                  const mx = transform[`mask_${mask.id}_x`] ?? mask.x;
                  const my = transform[`mask_${mask.id}_y`] ?? mask.y;
@@ -881,294 +1455,55 @@ export default class RenderEngine {
 
                  if (mask.type === 'rect') {
                      if (mask.roundness) {
-                         ctx.roundRect(mx - finalW/2, my - finalH/2, finalW, finalH, mask.roundness);
+                         targetCtx.roundRect(mx - finalW/2, my - finalH/2, finalW, finalH, mask.roundness);
                      } else {
-                         ctx.rect(mx - finalW/2, my - finalH/2, finalW, finalH);
+                         targetCtx.rect(mx - finalW/2, my - finalH/2, finalW, finalH);
                      }
                  } else if (mask.type === 'ellipse') {
-                     ctx.ellipse(mx, my, Math.max(0.1, finalW/2), Math.max(0.1, finalH/2), 0, 0, Math.PI * 2);
+                     targetCtx.ellipse(mx, my, Math.max(0.1, finalW/2), Math.max(0.1, finalH/2), 0, 0, Math.PI * 2);
                  } else if (mask.type === 'path' && mask.points && mask.points.length > 0) {
                      const pt0 = mask.points[0];
                      const offX = mx - (mask.x || 0);
                      const offY = my - (mask.y || 0);
-                     ctx.moveTo(pt0.x + offX, pt0.y + offY);
+                     targetCtx.moveTo(pt0.x + offX, pt0.y + offY);
                      for (let j = 1; j < mask.points.length; j++) {
                          const pt = mask.points[j];
                          const prev = mask.points[j-1];
                          const px = pt.x + offX;
                          const py = pt.y + offY;
                          if (pt.handleIn && prev.handleOut) {
-                             ctx.bezierCurveTo(
+                             targetCtx.bezierCurveTo(
                                prev.x + prev.handleOut.x + offX, prev.y + prev.handleOut.y + offY,
                                pt.x + pt.handleIn.x + offX, pt.y + pt.handleIn.y + offY,
                                px, py
                              );
                          } else {
-                             ctx.lineTo(px, py);
+                             targetCtx.lineTo(px, py);
                          }
                      }
                      if (mask.closed) {
-                         ctx.closePath();
+                         targetCtx.closePath();
                      }
                  }
               });
-              ctx.clip();
+              targetCtx.clip();
             }
 
-            applyPreLayerEffects(ctx, track, transform);
+            applyPreLayerEffects(targetCtx, track, transform);
             let drawn = false;
             try {
-              if (asset && (asset.type === 'video' || asset.type === 'image')) {
-                if (asset.type === 'video' && isVideoReady) {
-                  ctx.drawImage(mediaEl, -w / 2, -h / 2, w, h);
-                  drawn = true;
-                } else if (asset.type === 'image' && isImageReady) {
-                  ctx.drawImage(mediaEl, -w / 2, -h / 2, w, h);
-                  drawn = true;
-                }
-              } else if (clip.isSolid || track.type === 'solid') {
-                ctx.fillStyle = clip.solidColor || track.color || '#ffffff';
-                ctx.fillRect(-w / 2, -h / 2, w, h);
-                drawn = true;
-              } else if (clip.isShape || track.type === 'shape') {
-                const paths = clip.paths || [];
-                if (paths.length > 0) {
-                    ctx.beginPath();
-                    paths.forEach(path => {
-                        if (path.type === 'rect') {
-                            if (path.roundness) {
-                                ctx.roundRect(path.x - path.width/2, path.y - path.height/2, path.width, path.height, path.roundness);
-                            } else {
-                                ctx.rect(path.x - path.width/2, path.y - path.height/2, path.width, path.height);
-                            }
-                        } else if (path.type === 'ellipse') {
-                            ctx.ellipse(path.x, path.y, path.rx, path.ry, 0, 0, Math.PI * 2);
-                        } else if (path.type === 'path' && path.points && path.points.length > 0) {
-                            ctx.moveTo(path.points[0].x, path.points[0].y);
-                            for (let j = 1; j < path.points.length; j++) {
-                                const pt = path.points[j];
-                                const prev = path.points[j-1];
-                                if (pt.handleIn && prev.handleOut) {
-                                    ctx.bezierCurveTo(prev.x + prev.handleOut.x, prev.y + prev.handleOut.y, pt.x + pt.handleIn.x, pt.y + pt.handleIn.y, pt.x, pt.y);
-                                } else {
-                                    ctx.lineTo(pt.x, pt.y);
-                                }
-                            }
-                            if (path.closed) {
-                                const pt = path.points[0];
-                                const prev = path.points[path.points.length - 1];
-                                if (pt.handleIn && prev.handleOut) {
-                                    ctx.bezierCurveTo(prev.x + prev.handleOut.x, prev.y + prev.handleOut.y, pt.x + pt.handleIn.x, pt.y + pt.handleIn.y, pt.x, pt.y);
-                                } else {
-                                    ctx.closePath();
-                                }
-                            }
-                        }
-                    });
-                    
-                    const fillColor = clip.fill || track.fill || track.color || '#ffab40';
-                    if (fillColor && fillColor !== 'none') {
-                        ctx.fillStyle = fillColor;
-                        ctx.fill();
-                    }
-                    const strokeWidth = clip.strokeWidth ?? track.strokeWidth ?? 0;
-                    const strokeColor = clip.stroke || track.stroke || '#ffffff';
-                    if (strokeWidth > 0 && strokeColor && strokeColor !== 'none') {
-                        ctx.strokeStyle = strokeColor;
-                        ctx.lineWidth = strokeWidth;
-                        ctx.stroke();
-                    }
-                }
-                drawn = true;
-              } else if (track.type === 'text') {
-                const opts = track.textOptions;
-                if (opts && opts.text) {
-                  const currentFontSize = transform.fontSize !== undefined ? transform.fontSize : (opts.fontSize || 100);
-                  const currentTracking = transform.tracking !== undefined ? transform.tracking : (opts.tracking || 0);
-                  const currentStrokeWidth = transform.strokeWidth !== undefined ? transform.strokeWidth : (opts.strokeWidth || 0);
-
-                  // After Effects Range Selector Parameters
-                  const rangeStart = transform.rangeStart ?? 0;
-                  const rangeEnd = transform.rangeEnd ?? 100;
-                  const rangeOffset = transform.rangeOffset ?? 0;
-                  const rangeSmoothness = Math.max(1, transform.rangeSmoothness ?? 100);
-
-                  const rStart = Math.min(rangeStart, rangeEnd) + rangeOffset;
-                  const rEnd = Math.max(rangeStart, rangeEnd) + rangeOffset;
-
-                  const animCharOffsetX = transform.charOffsetX ?? 0;
-                  const animCharOffsetY = transform.charOffsetY ?? 0;
-                  const animCharScaleX = transform.charScaleX ?? (transform.charScale ?? 1);
-                  const animCharScaleY = transform.charScaleY ?? (transform.charScale ?? 1);
-                  const animCharRotation = transform.charRotation ?? 0;
-                  const animCharOpacity = transform.charOpacity ?? 100;
-
-                  const textSkew = transform.textSkew ?? 0;
-                  const textBlur = transform.textBlur ?? 0;
-
-                  const fontWeight = opts.fontWeight || 'normal';
-                  ctx.font = `${fontWeight} ${currentFontSize}px ${opts.fontFamily}`;
-                  ctx.fillStyle = opts.fillColor;
-                  ctx.textAlign = 'center';
-                  ctx.textBaseline = 'middle';
-
-                  if (textBlur > 0) {
-                    ctx.filter = `blur(${textBlur}px)`;
-                  }
-
-                  if (opts.shadowEnabled) {
-                    ctx.shadowColor = opts.shadowColor || 'rgba(0, 0, 0, 0.8)';
-                    ctx.shadowBlur = opts.shadowBlur ?? 8;
-                    ctx.shadowOffsetX = opts.shadowOffsetX ?? 2;
-                    ctx.shadowOffsetY = opts.shadowOffsetY ?? 2;
-                  } else {
-                    ctx.shadowColor = 'transparent';
-                    ctx.shadowBlur = 0;
-                    ctx.shadowOffsetX = 0;
-                    ctx.shadowOffsetY = 0;
-                  }
-
-                  let text = opts.text;
-                  if (opts.textTransform === 'uppercase') text = text.toUpperCase();
-                  else if (opts.textTransform === 'lowercase') text = text.toLowerCase();
-                  else if (opts.textTransform === 'capitalize') text = text.replace(/\b\w/g, l => l.toUpperCase());
-
-                  const chars = text.split('');
-
-                  let totalWidth = 0;
-                  const charWidths = [];
-                  chars.forEach((char) => {
-                    const m = ctx.measureText(char).width;
-                    charWidths.push(m);
-                    totalWidth += m + currentTracking;
-                  });
-                  if (chars.length > 0) totalWidth -= currentTracking;
-
-                  let startX = -totalWidth / 2;
-
-                  chars.forEach((char, i) => {
-                    ctx.save();
-                    let cx = startX + charWidths[i] / 2;
-                    let cy = 0;
-                    let copacity = 1;
-                    let cscaleX = 1;
-                    let cscaleY = 1;
-                    let crotation = 0;
-
-                    // Calculate character position in string (0 to 100%)
-                    const charPos = chars.length > 1 ? (i / (chars.length - 1)) * 100 : 0;
-
-                    // After Effects Range Selector weight calculation
-                    let rangeWeight = 0;
-                    if (rStart === rEnd) {
-                      rangeWeight = charPos <= rStart ? 1 : 0;
-                    } else if (charPos >= rStart && charPos <= rEnd) {
-                      rangeWeight = 1;
-                    } else if (charPos < rStart) {
-                      const dist = rStart - charPos;
-                      rangeWeight = Math.max(0, 1 - dist / rangeSmoothness);
-                    } else if (charPos > rEnd) {
-                      const dist = charPos - rEnd;
-                      rangeWeight = Math.max(0, 1 - dist / rangeSmoothness);
-                    }
-
-                    // Apply character animators modulated by Range Selector weight
-                    if (animCharOffsetX) cx += Number(animCharOffsetX) * rangeWeight;
-                    if (animCharOffsetY) cy += Number(animCharOffsetY) * rangeWeight;
-                    if (animCharScaleX !== 1) cscaleX *= 1 + (Number(animCharScaleX) - 1) * rangeWeight;
-                    if (animCharScaleY !== 1) cscaleY *= 1 + (Number(animCharScaleY) - 1) * rangeWeight;
-                    if (animCharRotation) crotation += ((Number(animCharRotation) * Math.PI) / 180) * rangeWeight;
-                    if (animCharOpacity !== 100) {
-                      const targetOp = Math.max(0, Math.min(100, Number(animCharOpacity))) / 100;
-                      copacity *= 1 - (1 - targetOp) * rangeWeight;
-                    }
-
-                    if (textSkew !== 0) {
-                      ctx.transform(1, 0, Math.tan((textSkew * Math.PI) / 180), 1, 0, 0);
-                    }
-
-                    if (track.effects) {
-                      const clipTime = timeOffset - clip.start;
-                      const clipDuration = clip.duration;
-
-                      track.effects.forEach((effect) => {
-                        const plugin = getAllEffects().find((fx) => fx.id === effect.id);
-                        if (plugin && plugin.applyEffect) {
-                          const controls = {};
-                          effect.controls.forEach((ctrl) => {
-                            const key = `effect_${effect.instanceId}_${ctrl.id}`;
-                            controls[ctrl.id] = transform[key] ?? ctrl.default;
-                          });
-                          const res = plugin.applyEffect({
-                            charIndex: i,
-                            totalChars: chars.length,
-                            time: clipTime,
-                            clipDuration: clipDuration,
-                            controls,
-                          }) || {};
-                          if (res.yOffset) cy += res.yOffset;
-                          if (res.xOffset) cx += res.xOffset;
-                          if (res.opacity !== undefined) {
-                            copacity *= res.opacity > 1 ? res.opacity / 100 : res.opacity;
-                          }
-                          if (res.scale !== undefined) {
-                            cscaleX *= res.scale;
-                            cscaleY *= res.scale;
-                          }
-                          if (res.scaleX !== undefined) cscaleX *= res.scaleX;
-                          if (res.scaleY !== undefined) cscaleY *= res.scaleY;
-                          if (res.rotation !== undefined) crotation += (res.rotation * Math.PI) / 180;
-                        }
-                      });
-                    }
-
-                    // Per-character overrides from Character Panel
-                    if (opts.charOverrides && opts.charOverrides[i]) {
-                      const ov = opts.charOverrides[i];
-                      if (ov.xOffset) cx += Number(ov.xOffset);
-                      if (ov.yOffset) cy += Number(ov.yOffset);
-                      if (ov.opacity !== undefined) copacity *= ov.opacity > 1 ? ov.opacity / 100 : ov.opacity;
-                      if (ov.scale !== undefined) {
-                        cscaleX *= Number(ov.scale);
-                        cscaleY *= Number(ov.scale);
-                      }
-                      if (ov.rotation !== undefined) crotation += (Number(ov.rotation) * Math.PI) / 180;
-                      if (ov.fillColor) ctx.fillStyle = ov.fillColor;
-                    }
-
-                    ctx.translate(cx, cy);
-                    if (crotation) ctx.rotate(crotation);
-                    if (cscaleX !== 1 || cscaleY !== 1) ctx.scale(cscaleX, cscaleY);
-                    ctx.globalAlpha *= Math.max(0, Math.min(1, copacity));
-
-                    const drawStrokeWidth = currentStrokeWidth || opts.strokeWidth;
-                    if (opts.strokeEnabled && drawStrokeWidth) {
-                      ctx.strokeStyle = opts.strokeColor || '#000000';
-                      ctx.lineWidth = drawStrokeWidth;
-                      ctx.strokeText(char, 0, 0);
-                    }
-
-                    ctx.fillText(char, 0, 0);
-                    ctx.restore();
-
-                    startX += charWidths[i] + currentTracking;
-                  });
-                }
-                drawn = true;
-              } else if (!asset) {
-                ctx.fillStyle = track.color || '#2D8CFF';
-                ctx.fillRect(-w / 2, -h / 2, w, h);
-                drawn = true;
-              } else if (asset?.type === 'composition') {
-                ctx.translate(-w / 2, -h / 2);
-                drawComposition(asset.id, timeOffset - clip.start);
-                drawn = true;
-              }
+              drawn = renderLayerContent(targetCtx, track, clip, transform, w, h, timeOffset - clip.start, isVideoReady, isImageReady, mediaEl, drawComposition, asset);
               if (drawn) {
-                applyPostLayerEffects(ctx, track, transform, w, h, timeOffset - clip.start);
+                applyPostLayerEffects(targetCtx, track, transform, w, h, timeOffset - clip.start);
               }
             } catch (e) {
+              console.error('[RenderEngine] Layer render error:', e);
               drawn = false;
+            }
+
+            if (hasPixelPostEffects && offscreenCanvas) {
+              targetCtx.restore();
+              ctx.drawImage(offscreenCanvas, -w / 2, -h / 2, w, h);
             }
 
             if (!drawn && asset && asset.type !== 'audio' && asset.type !== 'composition') {
@@ -1182,8 +1517,14 @@ export default class RenderEngine {
               ctx.fillText(asset.name + ' (Loading...)', 0, 0);
             }
           }
+          ctx.restore();
         }
+      }
+      ctx.restore();
+    }
+      if (cameraTransformSaved) {
         ctx.restore();
+        cameraTransformSaved = false;
       }
       renderDepth--;
     };

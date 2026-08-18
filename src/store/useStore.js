@@ -629,14 +629,19 @@ const useStore = create((set, get) => ({
         const allIds = comp.tracks.map(t => t.id);
         set({ selectedTrackIds: allIds, selectedTrack: allIds[allIds.length - 1], selectedClip: null, selectedKeyframes: [] });
     },
-    setCurrentTime: (time) => set({ currentTime: time }),
+    setCurrentTime: (time) => set((state) => {
+        const comp = state.assets.find(a => a.id === state.activeCompositionId);
+        const maxDur = comp?.duration ?? Infinity;
+        const clamped = Math.max(0, Math.min(maxDur, time));
+        return { currentTime: clamped };
+    }),
     setZoom: (zoom) => set({ zoom }),
     setTrackRowHeight: (height) => set({ trackRowHeight: height }),
     addMarker: (time, label = '') => {
-        get().commitHistory('Add Marker');
         const { updateActiveComposition, getActiveComposition } = get();
         const comp = getActiveComposition();
         if (!comp) return;
+        get().commitHistory('Add Marker');
         const existing = comp.markers || [];
         const newMarker = {
             id: 'm' + Date.now() + Math.floor(Math.random() * 1000),
@@ -698,13 +703,13 @@ const useStore = create((set, get) => ({
             return;
         }
 
-        get().commitHistory('Paste Effects');
         const selectedTrackIds = get().selectedTrackIds || [];
         const targetIds = (targetTrackId && selectedTrackIds.includes(targetTrackId) && selectedTrackIds.length > 1)
             ? selectedTrackIds
             : [targetTrackId || get().selectedTrack].filter(Boolean);
 
         if (targetIds.length === 0) return;
+        get().commitHistory('Paste Effects');
 
         get().updateActiveComposition(comp => {
             const updatedTracks = comp.tracks.map(t => {
@@ -748,9 +753,9 @@ const useStore = create((set, get) => ({
         get().setStatusMessage(`Pasted ${clipboard.effects.length} effect(s)`);
     },
     setIsPlaying: (isPlaying) => set({ isPlaying, lastTimeUpdate: performance.now() }),
-    tickTime: () => set((state) => {
+    tickTime: (rafTimestamp) => set((state) => {
         if (!state.isPlaying) return state;
-        const now = performance.now();
+        const now = rafTimestamp ?? performance.now();
         const delta = (now - state.lastTimeUpdate) / 1000;
         let newTime = state.currentTime + delta;
 
@@ -1015,11 +1020,42 @@ const useStore = create((set, get) => ({
     },
     
     updateTextProperty: (trackId, prop, value) => {
-        get().updateActiveComposition(comp => ({
+        const { currentTime, updateActiveComposition } = get();
+        updateActiveComposition(comp => ({
             ...comp,
-            tracks: comp.tracks.map(t => t.id === trackId && t.textOptions ? {
-                ...t, textOptions: { ...t.textOptions, [prop]: value }, name: prop === 'text' ? value.substring(0, 15) : t.name
-            } : t)
+            tracks: comp.tracks.map(t => {
+                if (t.id !== trackId || !t.textOptions) return t;
+                const newTextOpts = { ...t.textOptions, [prop]: value };
+                let newTransform = t.transform ? { ...t.transform } : {};
+
+                if (['fontSize', 'tracking', 'lineHeight', 'strokeWidth'].includes(prop)) {
+                    const existingProp = newTransform[prop];
+                    if (existingProp && typeof existingProp === 'object' && Array.isArray(existingProp.keyframes)) {
+                        const kfs = existingProp.keyframes;
+                        const kfIdx = kfs.findIndex(k => Math.abs(k.time - currentTime) < 0.01);
+                        let updatedKfs = [...kfs];
+                        if (kfIdx !== -1) {
+                            updatedKfs[kfIdx] = { ...updatedKfs[kfIdx], value: value };
+                        }
+                        newTransform[prop] = {
+                            ...existingProp,
+                            value: value,
+                            keyframes: updatedKfs
+                        };
+                    } else {
+                        newTransform[prop] = { value: value, keyframes: [] };
+                    }
+                }
+
+                return {
+                    ...t,
+                    textOptions: newTextOpts,
+                    transform: newTransform,
+                    name: prop === 'text' && typeof value === 'string'
+                        ? (value.trim().substring(0, 20) || t.name)
+                        : t.name
+                };
+            })
         }));
     },
     
@@ -1044,7 +1080,8 @@ const useStore = create((set, get) => ({
             ...comp,
             tracks: comp.tracks.map(t => {
                 if (t.id === trackId) {
-                    const newEffects = [...(t.effects || []), cleanEffect];
+                    const existingEffects = Array.isArray(t.effects) ? t.effects : [];
+                    const newEffects = [...existingEffects, cleanEffect];
                     // Map effect controls to transform properties so they can be keyframed
                     const newTransform = { ...t.transform };
                     effect.controls.forEach(ctrl => {
@@ -1058,6 +1095,11 @@ const useStore = create((set, get) => ({
     },
     
     removeTrackEffect: (trackId, instanceId) => {
+        const comp = get().getActiveComposition();
+        if (!comp) return;
+        const track = comp.tracks?.find(t => t.id === trackId);
+        if (!track || !track.effects?.some(e => e.instanceId === instanceId)) return;
+
         get().commitHistory('Remove Effect');
         get().updateActiveComposition(comp => ({
             ...comp,
@@ -1081,6 +1123,11 @@ const useStore = create((set, get) => ({
 
     /** Set the parent of a track (layer parenting). Pass null to clear. */
     setTrackParent: (trackId, parentId) => {
+        const comp = get().getActiveComposition();
+        if (!comp) return;
+        const track = comp.tracks?.find(t => t.id === trackId);
+        if (!track || track.parentId === (parentId || null)) return;
+
         get().commitHistory('Parent Layer');
         get().updateActiveComposition(comp => ({
             ...comp,
@@ -1165,7 +1212,9 @@ const useStore = create((set, get) => ({
     },
 
     toggleKeyframe: (trackId, propKey) => {
-        get().commitHistory();
+        const comp = get().getActiveComposition();
+        if (!comp || !comp.tracks?.some(t => t.id === trackId)) return;
+        get().commitHistory('Toggle Keyframe');
         const { currentTime, updateActiveComposition } = get();
         updateActiveComposition(comp => ({
             ...comp,
@@ -1192,6 +1241,10 @@ const useStore = create((set, get) => ({
         }));
     },
     reorderTrack: (draggedIndex, targetIndex) => {
+        if (draggedIndex === targetIndex) return;
+        const comp = get().getActiveComposition();
+        if (!comp || !comp.tracks || draggedIndex < 0 || targetIndex < 0 || draggedIndex >= comp.tracks.length || targetIndex >= comp.tracks.length) return;
+
         get().commitHistory('Reorder Tracks');
         set(state => {
             if (!state.activeCompositionId) return state;
@@ -1205,11 +1258,23 @@ const useStore = create((set, get) => ({
     },
 
     moveClip: (oldTrackId, clipId, newTrackId, newStart, shiftedTransform = null) => set(state => {
-        if (!state.activeCompositionId || oldTrackId === newTrackId) return state;
+        if (!state.activeCompositionId) return state;
         const comp = state.assets.find(a => a.id === state.activeCompositionId);
         if (!comp) return state;
 
         const newTracks = JSON.parse(JSON.stringify(comp.tracks));
+
+        // Same-track move: just update the clip's start time in-place
+        if (oldTrackId === newTrackId) {
+            const track = newTracks.find(t => t.id === oldTrackId);
+            if (!track) return state;
+            const clipIdx = track.clips.findIndex(c => c.id === clipId);
+            if (clipIdx === -1) return state;
+            track.clips[clipIdx] = { ...track.clips[clipIdx], start: newStart };
+            if (shiftedTransform) track.transform = shiftedTransform;
+            return { assets: state.assets.map(a => a.id === comp.id ? { ...a, tracks: newTracks } : a) };
+        }
+
         const oldTrack = newTracks.find(t => t.id === oldTrackId);
         const newTrack = newTracks.find(t => t.id === newTrackId);
 
@@ -1226,8 +1291,7 @@ const useStore = create((set, get) => ({
             newTrack.transform = shiftedTransform;
         }
 
-        const finalTracks = newTracks.filter(t => t.clips.length > 0);
-        return { assets: state.assets.map(a => a.id === comp.id ? { ...a, tracks: finalTracks } : a) };
+        return { assets: state.assets.map(a => a.id === comp.id ? { ...a, tracks: newTracks } : a) };
     }),
 
     moveClipToNewTrack: (oldTrackId, clipId, newStart, shiftedTransform = null) => set(state => {
@@ -1255,12 +1319,15 @@ const useStore = create((set, get) => ({
             expanded: false,
             motionBlur: oldTrack.motionBlur || false,
             blendMode: oldTrack.blendMode || 'source-over',
+            parentId: null,
+            masks: [],
+            effects: [],
             transform: shiftedTransform || JSON.parse(JSON.stringify(oldTrack.transform)),
             clips: [clip]
         };
 
         newTracks.push(newTrack);
-        const finalTracks = newTracks.filter(t => t.clips.length > 0);
+        const finalTracks = newTracks;
 
         return {
             assets: state.assets.map(a => a.id === comp.id ? { ...a, tracks: finalTracks } : a),
@@ -1367,8 +1434,24 @@ const useStore = create((set, get) => ({
         }));
     },
     updateSelectedKeyframesBounceParams: (params) => {
-        get().commitHistory();
-        const { selectedKeyframes, selectedTrack, updateActiveComposition } = get();
+        const { selectedKeyframes, selectedTrack, updateActiveComposition, getActiveComposition } = get();
+        const comp = getActiveComposition();
+        if (!comp) return;
+
+        let hasTarget = false;
+        if (selectedKeyframes.length > 0) {
+            hasTarget = true;
+        } else if (selectedTrack) {
+            const track = comp.tracks?.find(t => t.id === selectedTrack);
+            if (track && track.transform) {
+                hasTarget = Object.values(track.transform).some(
+                    prop => prop && Array.isArray(prop.keyframes) && prop.keyframes.some(k => k.easing === 'bounce' || k.easing === 'elastic')
+                );
+            }
+        }
+        if (!hasTarget) return;
+
+        get().commitHistory('Update Bounce Parameters');
         updateActiveComposition(comp => ({
             ...comp,
             tracks: comp.tracks.map(t => {
@@ -1399,9 +1482,9 @@ const useStore = create((set, get) => ({
         }));
     },
     deleteSelectedKeyframes: () => {
-        get().commitHistory();
         const { selectedKeyframes, updateActiveComposition } = get();
-        if (selectedKeyframes.length === 0) return;
+        if (!selectedKeyframes || selectedKeyframes.length === 0) return;
+        get().commitHistory('Delete Keyframes');
         updateActiveComposition(comp => ({
             ...comp,
             tracks: comp.tracks.map(t => {
@@ -1425,24 +1508,27 @@ const useStore = create((set, get) => ({
         set({ selectedKeyframes: [] });
     },
     deleteSelection: () => {
-        get().commitHistory();
         const { selectedKeyframes, selectedTrack, selectedTrackIds, selectedClip, selectedAsset, deleteSelectedKeyframes, deleteAsset, updateActiveComposition } = get();
 
         if (selectedKeyframes.length > 0) { deleteSelectedKeyframes(); return; }
+
+        const idsToDelete = (selectedTrackIds && selectedTrackIds.length > 0) ? selectedTrackIds : (selectedTrack ? [selectedTrack] : []);
+        if (!selectedClip && idsToDelete.length === 0 && !selectedAsset) return;
+
+        get().commitHistory('Delete Selection');
 
         if (selectedClip) {
             updateActiveComposition(comp => {
                 const newTracks = comp.tracks.map(t => ({
                     ...t,
                     clips: t.clips.filter(c => c.id !== selectedClip.clipId)
-                })).filter(t => t.clips.length > 0);
+                }));
                 return { ...comp, tracks: newTracks };
             });
             set({ selectedClip: null });
             return;
         }
 
-        const idsToDelete = (selectedTrackIds && selectedTrackIds.length > 0) ? selectedTrackIds : (selectedTrack ? [selectedTrack] : []);
         if (idsToDelete.length > 0) {
             updateActiveComposition(comp => ({ ...comp, tracks: comp.tracks.filter(t => !idsToDelete.includes(t.id)) }));
             set({ selectedTrack: null, selectedTrackIds: [] }); return;
@@ -1451,10 +1537,10 @@ const useStore = create((set, get) => ({
         if (selectedAsset) { deleteAsset(selectedAsset); set({ selectedAsset: null }); return; }
     },
     centerTrack: (trackId) => {
-        get().commitHistory();
         const { updateActiveComposition, getActiveComposition } = get();
         const comp = getActiveComposition();
-        if (!comp) return;
+        if (!comp || !comp.tracks?.some(t => t.id === trackId)) return;
+        get().commitHistory('Center Layer');
         updateActiveComposition(c => ({
             ...c,
             tracks: c.tracks.map(t => {
@@ -1466,9 +1552,19 @@ const useStore = create((set, get) => ({
         }));
     },
     splitTrack: (trackIds) => {
-        get().commitHistory();
-        const { currentTime, updateActiveComposition } = get();
+        const { currentTime, updateActiveComposition, getActiveComposition } = get();
+        const comp = getActiveComposition();
+        if (!comp) return;
+
         const idsToSplit = Array.isArray(trackIds) ? trackIds : [trackIds];
+        const canSplit = idsToSplit.some(trackId => {
+            const track = comp.tracks?.find(t => t.id === trackId);
+            if (!track || !track.clips || track.clips.length === 0) return false;
+            return track.clips.some(c => currentTime > c.start && currentTime < (c.start + c.duration));
+        });
+        if (!canSplit) return;
+
+        get().commitHistory('Split Layer');
         updateActiveComposition(comp => {
             let updatedTracks = [...comp.tracks];
             let modified = false;
@@ -1480,26 +1576,32 @@ const useStore = create((set, get) => ({
                 const track = updatedTracks[trackIndex];
                 if (!track.clips || track.clips.length === 0) return;
 
-                const clip = track.clips[0];
+                const clipIndex = track.clips.findIndex(c => currentTime > c.start && currentTime < (c.start + c.duration));
+                if (clipIndex === -1) return;
+
+                const clip = track.clips[clipIndex];
                 const clipEnd = clip.start + clip.duration;
-                if (currentTime > clip.start && currentTime < clipEnd) {
-                    const newTrack = JSON.parse(JSON.stringify(track));
-                    newTrack.id = 't' + generateId();
-                    newTrack.name = track.name + ' (Split)';
-                    newTrack.color = getRandomLightHex();
 
-                    const newDuration = currentTime - clip.start;
-                    const oldSourceOffset = clip.sourceOffset || 0;
-                    
-                    newTrack.clips[0].id = 'c' + generateId();
-                    newTrack.clips[0].start = currentTime;
-                    newTrack.clips[0].duration = clipEnd - currentTime;
-                    newTrack.clips[0].sourceOffset = oldSourceOffset + newDuration;
+                const newTrack = JSON.parse(JSON.stringify(track));
+                newTrack.id = 't' + generateId();
+                newTrack.name = track.name + ' (Split)';
+                newTrack.color = getRandomLightHex();
 
-                    updatedTracks[trackIndex] = { ...track, clips: [{ ...clip, duration: newDuration }] };
-                    updatedTracks.splice(trackIndex, 0, newTrack);
-                    modified = true;
-                }
+                const newDuration = currentTime - clip.start;
+                const oldSourceOffset = clip.sourceOffset || 0;
+                
+                newTrack.clips[clipIndex].id = 'c' + generateId();
+                newTrack.clips[clipIndex].start = currentTime;
+                newTrack.clips[clipIndex].duration = clipEnd - currentTime;
+                newTrack.clips[clipIndex].sourceOffset = oldSourceOffset + newDuration;
+
+                const updatedClips = track.clips.map((c, idx) =>
+                    idx === clipIndex ? { ...c, duration: newDuration } : c
+                );
+
+                updatedTracks[trackIndex] = { ...track, clips: updatedClips };
+                updatedTracks.splice(trackIndex, 0, newTrack);
+                modified = true;
             });
 
             return modified ? { ...comp, tracks: updatedTracks } : comp;
