@@ -379,6 +379,7 @@ export default function Viewport() {
     if (selectedTrack) {
         const track = activeComp?.tracks?.find(t => t.id === selectedTrack);
         if (track && track.type === 'text') {
+            useStore.getState().commitHistory('Edit Text Content');
             setEditingTextTrackId(track.id);
         }
     }
@@ -1259,6 +1260,7 @@ export default function Viewport() {
                   }}
                   onBlur={() => {
                       if (!opts.text || opts.text.trim() === '') {
+                          useStore.getState().commitHistory('Delete Empty Text Layer');
                           useStore.getState().updateActiveComposition(c => ({
                               ...c,
                               tracks: c.tracks.filter(t => t.id !== gizmoTrack.id)
@@ -1270,6 +1272,7 @@ export default function Viewport() {
                     e.stopPropagation();
                     if (e.key === 'Escape') {
                         if (!opts.text || opts.text.trim() === '') {
+                            useStore.getState().commitHistory('Delete Empty Text Layer');
                             useStore.getState().updateActiveComposition(c => ({
                                 ...c,
                                 tracks: c.tracks.filter(t => t.id !== gizmoTrack.id)

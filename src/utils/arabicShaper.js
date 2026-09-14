@@ -189,11 +189,6 @@ export function processBiDiText(line) {
     // First shape the Arabic characters in the line
     const shaped = shapeArabic(line);
 
-    // Split line into tokens of LTR (English/numbers/punctuation) and RTL runs
-    // Tokenizer regex matches sequences of Arabic presentation forms / Arabic letters vs LTR words/numbers
-    const tokens = [];
-    const rtlBlockRegex = /([\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF\s\u0020-\u002F\u003A-\u0040\u005B-\u0060\u007B-\u007E]+)/g;
-
     // Use a robust segmentation approach:
     // Split into words, identify script direction of each word, and reverse the sequence of visual words
     const words = shaped.split(/(\s+)/);

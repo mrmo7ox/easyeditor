@@ -17,7 +17,7 @@ export function isFontAvailable(fontFamily) {
     if (typeof document === 'undefined' || !document.fonts) return true;
     try {
         return document.fonts.check(`16px "${fontFamily}"`);
-    } catch (e) {
+    } catch {
         return true;
     }
 }

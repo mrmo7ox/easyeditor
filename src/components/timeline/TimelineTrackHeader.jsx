@@ -7,7 +7,8 @@ import React from 'react'
 import useStore from '../../store/useStore'
 import ScrubbableInput from '../ScrubbableInput'
 import { getInterpolatedValue } from '../../utils/interpolation'
-import { ChevronRight, ChevronDown, Eye, EyeOff, Volume2, VolumeX, Lock, Unlock, TrendingUp, Diamond } from 'lucide-react'
+import { ChevronRight, ChevronDown, Eye, EyeOff, Volume2, VolumeX, Lock, Unlock, TrendingUp, Diamond, Sparkles } from 'lucide-react'
+import { isTrackInActiveCaptionBatch } from '../../utils/captionBatch'
 
 export default function TimelineTrackHeader({
     activeComp, selectedTrack, headersRef,
@@ -27,6 +28,8 @@ export default function TimelineTrackHeader({
     const reorderTrack = useStore(s => s.reorderTrack)
     const setTrackParent = useStore(s => s.setTrackParent)
     const assets = useStore(s => s.assets)
+    const showCaptionStudio = useStore(s => s.showCaptionStudio)
+    const captionStudioLastGroupId = useStore(s => s.captionStudioLastGroupId)
 
     // Specialized component to prevent full header re-render on playback
     const CurrentValue = ({ propData, isArray, idx, trackId, propKey, locked }) => {
@@ -202,7 +205,7 @@ export default function TimelineTrackHeader({
 
     if (!activeComp) {
         return (
-            <div ref={headersRef} className="w-[320px] bg-ae-panel border-r border-ae-border overflow-hidden shrink-0 pb-10 z-50 relative">
+            <div ref={headersRef} className="w-[380px] bg-ae-panel border-r border-ae-border overflow-hidden shrink-0 pb-10 z-50 relative">
                 <div className="p-2 text-2xs text-ae-muted text-center mt-8">No Composition</div>
             </div>
         )
@@ -212,6 +215,7 @@ export default function TimelineTrackHeader({
         <div ref={headersRef} className="w-[380px] bg-ae-panel border-r border-ae-border overflow-hidden shrink-0 pb-10 z-50 relative flex flex-col" onClick={() => { toggleTrackSelection(null, false); useStore.getState().setSelectedClip(null); }}>
             {activeComp.tracks?.map((track, i) => {
                 const isSelected = selectedTrack === track.id || selectedTrackIds.includes(track.id)
+                const isCaptionBatch = isTrackInActiveCaptionBatch(track, showCaptionStudio, captionStudioLastGroupId)
                 const rowTextColor = isSelected ? getContrastColor(accentColor) : undefined
                 
                 // Exclude current track from parent options to prevent circular dependency
@@ -223,7 +227,7 @@ export default function TimelineTrackHeader({
                     return a && a.type === 'audio';
                 }));
 
-                const hasAudio = track.type === 'audio' || track.type === 'video' || track.type === 'composition' || track.transform?.volume !== undefined || (track.clips && track.clips.some(c => {
+                const hasAudio = track.type === 'audio' || track.type === 'video' || track.type === 'composition' || (track.clips && track.clips.some(c => {
                     const a = assets.find(ass => ass.id === c.assetId);
                     return a && (a.type === 'audio' || a.type === 'video' || a.type === 'composition');
                 }));
@@ -241,7 +245,13 @@ export default function TimelineTrackHeader({
                                 const dragIndex = parseInt(e.dataTransfer.getData('trackIndex'))
                                 if (!isNaN(dragIndex) && dragIndex !== i) reorderTrack(dragIndex, i)
                             }}
-                            className={`border-b border-ae-border flex items-center px-2 text-2xs cursor-pointer select-none group transition-colors shrink-0 ${isSelected ? 'bg-ae-accent' : (i % 2 === 0 ? 'bg-ae-track' : 'bg-ae-trackAlt')}`}
+                            className={`border-b border-ae-border flex items-center px-2 text-2xs cursor-pointer select-none group transition-colors shrink-0 ${
+                                isSelected
+                                    ? 'bg-ae-accent'
+                                    : isCaptionBatch
+                                    ? 'bg-ae-accent/10 border-l-2 border-l-ae-accent'
+                                    : (i % 2 === 0 ? 'bg-ae-track' : 'bg-ae-trackAlt')
+                            }`}
                             style={isSelected ? { backgroundColor: accentColor, height: `${trackRowHeight}px` } : { height: `${trackRowHeight}px` }}
                             onClick={(e) => {
                                 e.stopPropagation();
@@ -363,10 +373,17 @@ export default function TimelineTrackHeader({
                                 <div className="w-full h-full pointer-events-none" style={{ backgroundColor: track.color || '#2D8CFF' }} />
                             </div>
 
-                            {/* Track Name */}
-                            <span className="truncate w-28 mr-2 font-bold text-xs text-white shrink-0 tracking-wide" style={{ color: rowTextColor || '#ffffff' }} title={track.name}>
-                                {track.name}
-                            </span>
+                            {/* Track Name & Caption Badge */}
+                            <div className="flex items-center gap-1 w-28 mr-2 shrink-0 overflow-hidden">
+                                {track.isCaption && (
+                                    <span title="Auto-Generated Caption Layer" className="shrink-0 text-ae-accent">
+                                        <Sparkles size={10} className="fill-ae-accent/30" />
+                                    </span>
+                                )}
+                                <span className="truncate font-bold text-xs text-white tracking-wide flex-1" style={{ color: rowTextColor || '#ffffff' }} title={track.name}>
+                                    {track.name}
+                                </span>
+                            </div>
 
                             {/* 🔗 PARENT DROPDOWN */}
                             {!isPureAudioTrack && (

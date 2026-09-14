@@ -1,9 +1,53 @@
-import { getInterpolatedTransform } from '../utils/interpolation';
+import { getInterpolatedTransform, getInterpolatedValue } from '../utils/interpolation';
 import { getAllEffects } from '../text-effects';
 import { buildAudioEffectChain, updateAudioEffectChain } from '../utils/audioEffects';
 import { isRTL, processBiDiText } from '../utils/arabicShaper';
 
 const lastDenoiseFrameMap = new Map();
+
+/**
+ * Maps composition time to source-media time for a clip, honoring a keyframeable
+ * speed (%) transform property and a track-level reverse flag. Speed is integrated
+ * (numerically, sampled in fixed steps) rather than looked up pointwise, since the
+ * clip's effective source position is the accumulation of speed over elapsed time,
+ * not the speed value at a single instant. Reverse flips the direction that source
+ * time advances, anchored at the clip's sourceOffset.
+ */
+function resolveClipSourceTime(transform, clipStart, compTime, sourceOffset, reverse) {
+  const elapsed = Math.max(0, compTime - clipStart);
+  const speedProp = transform?.speed;
+  const hasKeyframes = speedProp && Array.isArray(speedProp.keyframes) && speedProp.keyframes.length > 1;
+
+  let consumed;
+  if (!hasKeyframes) {
+    const speedPct = typeof speedProp === 'number' ? speedProp : (speedProp?.value ?? 100);
+    const speedFactor = Math.max(0.01, speedPct || 100) / 100;
+    consumed = elapsed * speedFactor;
+  } else {
+    const steps = Math.min(240, Math.max(20, Math.round(elapsed / 0.05)));
+    const dt = elapsed / steps;
+    let acc = 0;
+    for (let i = 0; i < steps; i++) {
+      const sampleTime = clipStart + (i + 0.5) * dt;
+      const speedPct = getInterpolatedValue(speedProp, sampleTime, transform, 'speed');
+      const speedFactor = Math.max(0.01, speedPct ?? 100) / 100;
+      acc += speedFactor * dt;
+    }
+    consumed = acc;
+  }
+
+  return reverse ? (sourceOffset - consumed) : (sourceOffset + consumed);
+}
+
+// These effect catch blocks run every rendered frame (playback/export). If an effect
+// throws on every frame, logging with console.warn's default formatting at 30-60Hz
+// floods devtools and can itself tank frame rate — so warn once per distinct message.
+const warnedEffectErrors = new Set();
+function warnEffectErrorOnce(message, error) {
+  if (warnedEffectErrors.has(message)) return;
+  warnedEffectErrors.add(message);
+  console.warn(message, error);
+}
 
 /**
  * Seeded PRNG (mulberry32) — deterministic per seed, unlike Math.random().
@@ -184,7 +228,6 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
           try {
             const imgData = ctx.getImageData(0, 0, rw, rh);
             const data = imgData.data;
-            const lShift = l / 100; // l is -100..100, shift as fraction of 0-100 L range
             for (let i = 0; i < data.length; i += 4) {
               if (data[i + 3] === 0) continue;
               const [hh, ss, ll] = rgbToHsl(data[i], data[i + 1], data[i + 2]);
@@ -193,7 +236,9 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
               data[i] = nr; data[i + 1] = ng; data[i + 2] = nb;
             }
             ctx.putImageData(imgData, 0, 0);
-          } catch (e) {}
+          } catch (e) {
+            warnEffectErrorOnce("RenderEngine lightness effect error:", e);
+          }
         }
         break;
       }
@@ -235,7 +280,9 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
             }
           }
           ctx.putImageData(imgData, 0, 0);
-        } catch (e) {}
+        } catch (e) {
+          warnEffectErrorOnce("RenderEngine chroma-key effect error:", e);
+        }
         break;
       }
       case 'vignette': {
@@ -281,7 +328,9 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
             }
           }
           ctx.putImageData(imgData, 0, 0);
-        } catch (e) {}
+        } catch (e) {
+          warnEffectErrorOnce("RenderEngine pixelate effect error:", e);
+        }
         break;
       }
       case 'stroke-border': {
@@ -322,7 +371,9 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
             data[i] = v; data[i + 1] = v; data[i + 2] = v;
           }
           ctx.putImageData(imgData, 0, 0);
-        } catch (e) {}
+        } catch (e) {
+          warnEffectErrorOnce("RenderEngine threshold effect error:", e);
+        }
         break;
       }
       case 'posterize': {
@@ -339,7 +390,9 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
             data[i + 2] = Math.round(Math.round(data[i + 2] / step) * step);
           }
           ctx.putImageData(imgData, 0, 0);
-        } catch (e) {}
+        } catch (e) {
+          warnEffectErrorOnce("RenderEngine posterize effect error:", e);
+        }
         break;
       }
       case 'noise-grain': {
@@ -367,7 +420,9 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
             }
           }
           ctx.putImageData(imgData, 0, 0);
-        } catch (e) {}
+        } catch (e) {
+          warnEffectErrorOnce("RenderEngine noise-grain effect error:", e);
+        }
         break;
       }
       case 'denoise': {
@@ -407,7 +462,9 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
             time: timeOffset,
             data: new Uint8ClampedArray(data)
           });
-        } catch (e) {}
+        } catch (e) {
+          warnEffectErrorOnce("RenderEngine denoise effect error:", e);
+        }
         break;
       }
       case 'crt-scanlines': {
@@ -445,7 +502,9 @@ function applyPostLayerEffects(ctx, track, transform, w, h, timeOffset = 0) {
             }
           }
           ctx.putImageData(imgData, 0, 0);
-        } catch (e) {}
+        } catch (e) {
+          warnEffectErrorOnce("RenderEngine glitch-rgb effect error:", e);
+        }
         break;
       }
     }
@@ -743,7 +802,7 @@ function renderLayerContent(targetCtx, track, clip, transform, w, h, timeOffset,
 
         let globalCharIndex = 0;
 
-        measuredLines.forEach(({ lineStr, lineChars, lineCharWidths, lineTotalWidth }, lineIdx) => {
+        measuredLines.forEach(({ lineChars, lineCharWidths, lineTotalWidth }, lineIdx) => {
           let startX;
           if (textAlign === 'left') {
             startX = -maxLineWidth / 2;
@@ -818,6 +877,7 @@ function renderLayerContent(targetCtx, track, clip, transform, w, h, timeOffset,
                   }
                   if (res.scale !== undefined) {
                     cscaleX *= res.scale;
+                    cscaleY *= res.scale;
                   }
                   if (res.scaleX !== undefined) cscaleX *= res.scaleX;
                   if (res.scaleY !== undefined) cscaleY *= res.scaleY;
@@ -833,6 +893,7 @@ function renderLayerContent(targetCtx, track, clip, transform, w, h, timeOffset,
               if (ov.opacity !== undefined) copacity *= ov.opacity > 1 ? ov.opacity / 100 : ov.opacity;
               if (ov.scale !== undefined) {
                 cscaleX *= Number(ov.scale);
+                cscaleY *= Number(ov.scale);
               }
               if (ov.rotation !== undefined) crotation += (Number(ov.rotation) * Math.PI) / 180;
               if (ov.fillColor) targetCtx.fillStyle = ov.fillColor;
@@ -870,7 +931,8 @@ function renderLayerContent(targetCtx, track, clip, transform, w, h, timeOffset,
     return true;
   } else if (asset?.type === 'composition') {
     targetCtx.translate(-w / 2, -h / 2);
-    drawComposition(asset.id, timeOffset);
+    const nestedTime = resolveClipSourceTime(track.transform, 0, timeOffset, clip.sourceOffset || 0, track.reverse === true);
+    drawComposition(asset.id, Math.max(0, nestedTime));
     return true;
   }
   return false;
@@ -1192,7 +1254,12 @@ export default class RenderEngine {
 
           if (mediaEl && (asset.type === 'video' || asset.type === 'audio')) {
             usedMediaIds.add(asset.id);
-            
+
+            // Audio time-stretching/reversal isn't implemented, so clips with an
+            // altered speed or reverse enabled are muted rather than playing audio
+            // at the wrong pitch/direction (or, for reverse, not at all).
+            const isTimeAltered = track.reverse === true || (transform.speed !== undefined && Math.round(transform.speed) !== 100);
+
             // Audio volume from transform, default 100
             const vol =
               transform.volume !== undefined
@@ -1232,8 +1299,8 @@ export default class RenderEngine {
                     if (audioNodeData.currentEffectsStr !== effectsStr) {
                         audioNodeData.source.disconnect();
                         if (audioNodeData.chainNodes) {
-                            try { audioNodeData.chainNodes.input.disconnect(); } catch (_) {}
-                            try { audioNodeData.chainNodes.output.disconnect(); } catch (_) {}
+                            try { audioNodeData.chainNodes.input.disconnect(); } catch { /* ignore */ }
+                            try { audioNodeData.chainNodes.output.disconnect(); } catch { /* ignore */ }
                             audioNodeData.chainNodes = null;
                         }
 
@@ -1253,7 +1320,7 @@ export default class RenderEngine {
                     }
 
                     // Control volume and mute via masterGain
-                    const targetGain = !isEffectiveAudioEnabled ? 0 : vol;
+                    const targetGain = (!isEffectiveAudioEnabled || isTimeAltered) ? 0 : vol;
                     audioNodeData.masterGain.gain.setTargetAtTime(targetGain, this.audioContext.currentTime, 0.01);
 
                     // Ensure media element itself is unmuted so audio streams to WebAudio graph
@@ -1262,21 +1329,40 @@ export default class RenderEngine {
                 }
             } else {
                 // AudioContext not instantiated, fallback to default HTMLMediaElement volume/mute
-                mediaEl.muted = !isEffectiveAudioEnabled;
+                mediaEl.muted = !isEffectiveAudioEnabled || isTimeAltered;
                 if (mediaEl.volume !== vol) mediaEl.volume = vol;
             }
 
-            const targetTime = timeOffset - clip.start + (clip.sourceOffset || 0);
+            const targetTime = resolveClipSourceTime(track.transform, clip.start, timeOffset, clip.sourceOffset || 0, track.reverse === true);
             const drift = Math.abs(mediaEl.currentTime - targetTime);
-            // Only seek if drift is large (during playback) or if paused and the target time changed
-            if (drift > (isPlaying ? 0.25 : 0.01)) {
+            // Reversed playback can't rely on native <video>/<audio> playback (browsers
+            // don't support negative playbackRate), so it's driven entirely by seeking
+            // every frame instead of playing naturally with periodic drift correction.
+            if (track.reverse) {
               if (mediaEl._lastTargetTime !== targetTime) {
-                mediaEl.currentTime = targetTime;
+                mediaEl.currentTime = Math.max(0, targetTime);
                 mediaEl._lastTargetTime = targetTime;
               }
+              if (!mediaEl.paused) mediaEl.pause();
+            } else {
+              // Keep native playback tracking the composition's expected pace so drift
+              // (and therefore seek-jitter) stays small even at non-100% speed.
+              const speedPct = transform.speed !== undefined ? transform.speed : 100;
+              const desiredRate = Math.max(0.1, Math.min(16, (speedPct || 100) / 100));
+              if (Math.abs(mediaEl.playbackRate - desiredRate) > 0.01) {
+                mediaEl.playbackRate = desiredRate;
+              }
+
+              // Only seek if drift is large (during playback) or if paused and the target time changed
+              if (drift > (isPlaying ? 0.25 : 0.01)) {
+                if (mediaEl._lastTargetTime !== targetTime) {
+                  mediaEl.currentTime = Math.max(0, targetTime);
+                  mediaEl._lastTargetTime = targetTime;
+                }
+              }
+              if (isPlaying && mediaEl.paused) mediaEl.play().catch(() => {});
+              else if (!isPlaying && !mediaEl.paused) mediaEl.pause();
             }
-            if (isPlaying && mediaEl.paused) mediaEl.play().catch(() => {});
-            else if (!isPlaying && !mediaEl.paused) mediaEl.pause();
           }
         }
 
@@ -1387,7 +1473,9 @@ export default class RenderEngine {
 
                 try {
                   renderLayerContent(ctx, track, clip, bTrans, w, h, blurTime - clip.start, isVideoReady, isImageReady, mediaEl, drawComposition, asset);
-                } catch (e) {}
+                } catch (e) {
+                  warnEffectErrorOnce("RenderEngine renderLayerContent blur error:", e);
+                }
                 ctx.restore();
               }
             }
@@ -1517,7 +1605,6 @@ export default class RenderEngine {
               ctx.fillText(asset.name + ' (Loading...)', 0, 0);
             }
           }
-          ctx.restore();
         }
       }
       ctx.restore();

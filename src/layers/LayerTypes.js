@@ -30,16 +30,15 @@ export const getRandomLightHex = () => {
     return `#${r}${g}${b}`
 }
 
-/** Layer-type metadata: display name, icon emoji, default colour */
 export const LAYER_META = {
-    [LAYER_TYPES.VIDEO]:       { label: 'Video',       icon: '🎬', color: '#4fc3f7' },
-    [LAYER_TYPES.IMAGE]:       { label: 'Image',       icon: '🖼',  color: '#81c784' },
-    [LAYER_TYPES.AUDIO]:       { label: 'Audio',       icon: '🔊', color: '#ffb74d' },
-    [LAYER_TYPES.COMPOSITION]: { label: 'Composition', icon: '📦', color: '#ba68c8' },
-    [LAYER_TYPES.ADJUSTMENT]:  { label: 'Adjustment',  icon: '🎛', color: '#fff176' },
-    [LAYER_TYPES.NULL]:        { label: 'Null Object', icon: '⬚',  color: '#b0bec5' },
-    [LAYER_TYPES.CAMERA]:      { label: 'Camera',      icon: '📷', color: '#80cbc4' },
-    [LAYER_TYPES.SOLID]:       { label: 'Solid',       icon: '⬜', color: '#e0e0e0' },
-    [LAYER_TYPES.TEXT]:        { label: 'Text',        icon: '📝', color: '#ff8a65' },
-    [LAYER_TYPES.SHAPE]:       { label: 'Shape Layer', icon: '⭐', color: '#ffab40' },
+    [LAYER_TYPES.VIDEO]:       { label: 'Video',       color: '#4fc3f7' },
+    [LAYER_TYPES.IMAGE]:       { label: 'Image',       color: '#81c784' },
+    [LAYER_TYPES.AUDIO]:       { label: 'Audio',       color: '#ffb74d' },
+    [LAYER_TYPES.COMPOSITION]: { label: 'Composition', color: '#ba68c8' },
+    [LAYER_TYPES.ADJUSTMENT]:  { label: 'Adjustment',  color: '#fff176' },
+    [LAYER_TYPES.NULL]:        { label: 'Null Object', color: '#b0bec5' },
+    [LAYER_TYPES.CAMERA]:      { label: 'Camera',      color: '#80cbc4' },
+    [LAYER_TYPES.SOLID]:       { label: 'Solid',       color: '#e0e0e0' },
+    [LAYER_TYPES.TEXT]:        { label: 'Text',        color: '#ff8a65' },
+    [LAYER_TYPES.SHAPE]:       { label: 'Shape Layer', color: '#ffab40' },
 }

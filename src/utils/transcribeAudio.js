@@ -10,6 +10,14 @@ env.allowLocalModels = false;
 env.useBrowserCache = true;
 
 const transcriberInstances = new Map();
+let isTranscribing = false;
+
+class TranscriptionCancelledError extends Error {
+    constructor() {
+        super('Transcription cancelled');
+        this.name = 'TranscriptionCancelledError';
+    }
+}
 
 /**
  * Decodes source audio URL or Blob into 16kHz float32 mono PCM data for Whisper,
@@ -141,63 +149,85 @@ export function groupIntoPhraseSegments(result, maxWordsPerSegment = 4, audioDur
     return segments;
 }
 
-/**
- * Main transcription pipeline execution
- */
-export async function transcribeAudio(audioUrl, onProgress = () => {}, startOffsetSec = 0, durationSec = null, maxWordsPerSegment = 4, modelId = 'Xenova/whisper-tiny.en') {
-    const targetModel = modelId || 'Xenova/whisper-tiny.en';
-    console.log('[CaptionGenerator] 🚀 Initializing Transcription Pipeline for:', audioUrl, 'using model:', targetModel);
-    console.log(`[CaptionGenerator] 🔢 Max words per caption layer setting: ${maxWordsPerSegment}`);
-    onProgress({ status: 'loading', progress: 5, message: `Initializing Whisper AI model (${targetModel})...` });
+export async function transcribeAudio(audioUrl, onProgress = () => {}, startOffsetSec = 0, durationSec = null, maxWordsPerSegment = 4, modelId = 'Xenova/whisper-tiny.en', cancelToken = null) {
+    if (isTranscribing) {
+        throw new Error('A transcription is already in progress. Please wait for it to finish.')
+    }
+    isTranscribing = true
 
-    if (!transcriberInstances.has(targetModel)) {
-        console.log(`[CaptionGenerator] 🤖 Loading AI Speech-to-Text Model: ${targetModel}...`);
-        const instance = await pipeline('automatic-speech-recognition', targetModel, {
-            progress_callback: (p) => {
-                if (p.status === 'progress' || p.status === 'downloading') {
-                    const loadedPct = Math.round(p.progress || 0);
-                    console.log(`[CaptionGenerator] ⏬ Model download (${targetModel}): ${loadedPct}% (${p.file || 'weights'})`);
-                    onProgress({
-                        status: 'loading',
-                        progress: Math.min(40, Math.max(5, loadedPct * 0.4)),
-                        message: `Downloading Whisper model (${loadedPct}%)...`
-                    });
-                }
-            }
-        });
-        transcriberInstances.set(targetModel, instance);
-        console.log(`[CaptionGenerator] ✅ Whisper AI model (${targetModel}) loaded successfully!`);
-    } else {
-        console.log(`[CaptionGenerator] ⚡ Using cached Whisper AI model instance for ${targetModel}.`);
+    const checkCancelled = () => {
+        if (cancelToken?.cancelled) throw new TranscriptionCancelledError()
     }
 
-    const transcriber = transcriberInstances.get(targetModel);
+    try {
+        const progressCallback = typeof onProgress === 'function' ? onProgress : () => {}
+        const targetModel = typeof modelId === 'string' ? modelId : 'Xenova/whisper-tiny.en'
 
-    onProgress({ status: 'decoding', progress: 45, message: 'Decoding audio channel data...' });
-    const audioData = await loadAudioAs16kHzFloat32(audioUrl, startOffsetSec, durationSec);
-    const actualAudioDurationSec = audioData ? (audioData.length / 16000) : (durationSec || null);
+        const cleanMaxWords = Math.max(1, Math.round(Number(maxWordsPerSegment) || 4))
 
-    console.log('[CaptionGenerator] 🎙️ Running Whisper speech recognition on 16kHz PCM audio...');
-    onProgress({ status: 'transcribing', progress: 65, message: 'Transcribing speech audio...' });
+        console.log('[CaptionGenerator] Initializing Transcription Pipeline for:', audioUrl, 'using model:', targetModel)
+        console.log('[CaptionGenerator] Max words per caption layer setting:', cleanMaxWords)
+        progressCallback({ status: 'loading', progress: 5, message: `Initializing Whisper AI model (${targetModel})...` })
 
-    const startTime = performance.now();
-    const result = await transcriber(audioData, {
-        return_timestamps: 'word',
-        chunk_length_s: 30,
-        stride_length_s: 5,
-    });
-    const elapsedSec = ((performance.now() - startTime) / 1000).toFixed(2);
-    console.log(`[CaptionGenerator] 📝 Whisper transcription completed in ${elapsedSec}s:`, result);
+        checkCancelled()
 
-    onProgress({ status: 'formatting', progress: 90, message: 'Structuring caption segments...' });
-    console.log(`[CaptionGenerator] ✂️ Grouping raw word timestamps into phrase-length captions (Max ${maxWordsPerSegment} words per layer)...`);
-    const segments = groupIntoPhraseSegments(result, maxWordsPerSegment, actualAudioDurationSec);
+        if (!transcriberInstances.has(targetModel)) {
+            console.log(`[CaptionGenerator] Loading AI Speech-to-Text Model: ${targetModel}...`)
+            const instance = await pipeline('automatic-speech-recognition', targetModel, {
+                progress_callback: (p) => {
+                    if (p.status === 'progress' || p.status === 'downloading') {
+                        const loadedPct = Math.round(p.progress || 0)
+                        console.log(`[CaptionGenerator] Model download (${targetModel}): ${loadedPct}% (${p.file || 'weights'})`)
+                        progressCallback({
+                            status: 'loading',
+                            progress: Math.min(40, Math.max(5, loadedPct * 0.4)),
+                            message: `Downloading Whisper model (${loadedPct}%)...`
+                        })
+                    }
+                }
+            })
+            transcriberInstances.set(targetModel, instance)
+            console.log(`[CaptionGenerator] Whisper AI model (${targetModel}) loaded successfully!`)
+        } else {
+            console.log(`[CaptionGenerator] Using cached Whisper AI model instance for ${targetModel}.`)
+        }
 
-    console.log(`[CaptionGenerator] 🎉 Successfully generated ${segments.length} phrase caption segments:`);
-    segments.forEach((seg, idx) => {
-        console.log(`  [Segment ${idx + 1}] (${seg.start.toFixed(2)}s ➔ ${seg.end.toFixed(2)}s): "${seg.text}"`);
-    });
+        checkCancelled()
 
-    onProgress({ status: 'done', progress: 100, message: 'Transcription complete!' });
-    return segments;
+        const transcriber = transcriberInstances.get(targetModel)
+
+        progressCallback({ status: 'decoding', progress: 45, message: 'Decoding audio channel data...' })
+        const audioData = await loadAudioAs16kHzFloat32(audioUrl, startOffsetSec, durationSec)
+        const actualAudioDurationSec = audioData ? (audioData.length / 16000) : (durationSec || null)
+
+        checkCancelled()
+
+        console.log('[CaptionGenerator] Running Whisper speech recognition on 16kHz PCM audio...')
+        progressCallback({ status: 'transcribing', progress: 65, message: 'Transcribing speech audio...' })
+
+        const startTime = performance.now()
+        const result = await transcriber(audioData, {
+            return_timestamps: 'word',
+            chunk_length_s: 30,
+            stride_length_s: 5,
+        })
+        const elapsedSec = ((performance.now() - startTime) / 1000).toFixed(2)
+        console.log(`[CaptionGenerator] Whisper transcription completed in ${elapsedSec}s:`, result)
+
+        checkCancelled()
+
+        progressCallback({ status: 'formatting', progress: 90, message: 'Structuring caption segments...' })
+        console.log(`[CaptionGenerator] Grouping raw word timestamps into phrase-length captions (Max ${cleanMaxWords} words per layer)...`)
+        const segments = groupIntoPhraseSegments(result, cleanMaxWords, actualAudioDurationSec)
+
+        console.log(`[CaptionGenerator] 🎉 Successfully generated ${segments.length} phrase caption segments:`);
+        segments.forEach((seg, idx) => {
+            console.log(`  [Segment ${idx + 1}] (${seg.start.toFixed(2)}s ➔ ${seg.end.toFixed(2)}s): "${seg.text}"`);
+        });
+
+        progressCallback({ status: 'done', progress: 100, message: 'Transcription complete!' });
+        return segments;
+    } finally {
+        isTranscribing = false
+    }
 }

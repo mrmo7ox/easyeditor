@@ -96,7 +96,8 @@ export default function CharacterPanel() {
                             className="w-full bg-black/40 text-ae-text border border-ae-border rounded p-2 outline-none focus:border-ae-accent text-xs font-sans resize-y custom-scrollbar"
                             rows="2"
                             value={opts.text || ''}
-                            onChange={(e) => handleChange('text', e.target.value)}
+                            onFocus={() => commitHistory('Edit Text Content')}
+                            onChange={(e) => handleChange('text', e.target.value, false)}
                             placeholder="Enter text..."
                         />
                     </div>

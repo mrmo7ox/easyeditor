@@ -12,22 +12,76 @@ export function generateId(prefix = '') {
  */
 export function revokeMediaUrl(url) {
     if (url && typeof url === 'string' && url.startsWith('blob:')) {
-        try { URL.revokeObjectURL(url); } catch (_) {}
+        try { URL.revokeObjectURL(url); } catch { /* ignore */ }
     }
 }
 
 export function getMediaMetadata(file, type) {
     return new Promise((resolve) => {
         const url = URL.createObjectURL(file);
-        if (type === 'video' || type === 'audio') {
-            const media = document.createElement(type);
+        if (type === 'video') {
+            const media = document.createElement('video');
+            media.preload = 'auto';
+            media.muted = true;
+            media.playsInline = true;
             media.src = url;
-            media.onloadedmetadata = () => {
+            let resolved = false;
+
+            const captureThumbnail = () => {
+                if (resolved) return;
+                resolved = true;
+                let thumbnailUrl = null;
+                try {
+                    const canvas = document.createElement('canvas');
+                    const w = media.videoWidth || 160;
+                    const h = media.videoHeight || 90;
+                    canvas.width = Math.min(160, w);
+                    canvas.height = Math.round((canvas.width / w) * h) || 90;
+                    const ctx = canvas.getContext('2d');
+                    if (ctx) {
+                        ctx.drawImage(media, 0, 0, canvas.width, canvas.height);
+                        thumbnailUrl = canvas.toDataURL('image/jpeg', 0.7);
+                    }
+                } catch {
+                    thumbnailUrl = null;
+                }
                 resolve({
                     duration: media.duration || 10,
                     width: media.videoWidth || null,
                     height: media.videoHeight || null,
-                    url: url, // Keep URL to load later in canvas
+                    url: url,
+                    thumbnailUrl: thumbnailUrl,
+                    file: file
+                });
+            };
+
+            media.onloadeddata = () => {
+                if (media.duration > 0.1) {
+                    media.currentTime = Math.min(0.5, media.duration / 4);
+                } else {
+                    captureThumbnail();
+                }
+            };
+            media.onseeked = () => {
+                captureThumbnail();
+            };
+            media.onerror = () => {
+                if (resolved) return;
+                resolved = true;
+                resolve({ duration: 10, width: null, height: null, url: url, thumbnailUrl: null, file: file });
+            };
+            setTimeout(() => {
+                if (!resolved) captureThumbnail();
+            }, 1000);
+        } else if (type === 'audio') {
+            const media = document.createElement('audio');
+            media.src = url;
+            media.onloadedmetadata = () => {
+                resolve({
+                    duration: media.duration || 10,
+                    width: null,
+                    height: null,
+                    url: url,
                     file: file
                 });
             };
@@ -38,10 +92,10 @@ export function getMediaMetadata(file, type) {
             const img = new Image();
             img.src = url;
             img.onload = () => {
-                resolve({ width: img.width, height: img.height, duration: null, url: url, file: file });
+                resolve({ width: img.width, height: img.height, duration: null, url: url, thumbnailUrl: url, file: file });
             };
             img.onerror = () => {
-                resolve({ width: null, height: null, duration: null, url: url, file: file });
+                resolve({ width: null, height: null, duration: null, url: url, thumbnailUrl: null, file: file });
             };
         } else {
             resolve({ width: null, height: null, duration: null, url: url, file: file });

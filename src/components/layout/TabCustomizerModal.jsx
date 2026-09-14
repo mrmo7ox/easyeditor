@@ -19,6 +19,8 @@ export default function TabCustomizerModal() {
     const updateTabStyleSettings = useStore(state => state.updateTabStyleSettings)
     const resetWorkspaceLayout = useStore(state => state.resetWorkspaceLayout)
     const setStatusMessage = useStore(state => state.setStatusMessage)
+    const showConfirm = useStore(state => state.showConfirm)
+    const addToast = useStore(state => state.addToast)
 
     if (!showTabCustomizerModal) return null;
 
@@ -28,9 +30,6 @@ export default function TabCustomizerModal() {
         showIcons: true,
         accentColor: '#007acc'
     }
-
-    const showConfirm = useStore(state => state.showConfirm)
-    const addToast = useStore(state => state.addToast)
 
     const handleReset = () => {
         showConfirm({

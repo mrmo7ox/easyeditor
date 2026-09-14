@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react'
 import useStore from '../store/useStore'
 import { getMediaMetadata, revokeMediaUrl } from '../utils'
+import { Film, Music, Image as ImageIcon, Layers, FileText, Plus, Trash2, Edit3 } from 'lucide-react'
 
 export default function AssetsPanel() {
     const assets = useStore(state => state.assets)
@@ -36,7 +37,6 @@ export default function AssetsPanel() {
 
             const metadata = await getMediaMetadata(file, type);
 
-            // BUG-16: Detect failed imports (no useful metadata) and revoke immediately
             const isFailed = !metadata.width && !metadata.height && !metadata.duration && type !== 'audio';
             if (isFailed) {
                 revokeMediaUrl(metadata.url);
@@ -52,6 +52,7 @@ export default function AssetsPanel() {
                 width: metadata.width,
                 height: metadata.height,
                 url: metadata.url,
+                thumbnailUrl: metadata.thumbnailUrl || (type === 'image' ? metadata.url : null),
                 file: metadata.file
             });
             successCount++;
@@ -188,13 +189,24 @@ export default function AssetsPanel() {
                             }}
                             draggable
                         >
-                            <div className="w-8 h-6 bg-ae-surface rounded flex items-center justify-center text-xs shrink-0 overflow-hidden">
-                                {asset.type === 'image' && asset.url ? (
-                                    <img src={asset.url} className="w-full h-full object-cover" />
-                                ) : asset.type === 'video' ? '🎬' : asset.type === 'audio' ? '🎵' : '📄'}
+                            <div className="w-9 h-7 bg-ae-surface rounded flex items-center justify-center text-xs shrink-0 overflow-hidden border border-white/5 relative">
+                                {asset.thumbnailUrl ? (
+                                    <img src={asset.thumbnailUrl} alt={asset.name} className="w-full h-full object-cover" />
+                                ) : asset.type === 'image' && asset.url ? (
+                                    <img src={asset.url} alt={asset.name} className="w-full h-full object-cover" />
+                                ) : asset.type === 'video' && asset.url ? (
+                                    <video src={asset.url} className="w-full h-full object-cover pointer-events-none" muted preload="metadata" />
+                                ) : asset.type === 'video' ? (
+                                    <Film size={14} className="text-sky-400" />
+                                ) : asset.type === 'audio' ? (
+                                    <Music size={14} className="text-amber-400" />
+                                ) : asset.type === 'composition' ? (
+                                    <Layers size={14} className="text-purple-400" />
+                                ) : (
+                                    <FileText size={14} className="text-ae-muted" />
+                                )}
                             </div>
                             <div className="flex-1 min-w-0">
-                                {/* BUG-05: Inline rename input */}
                                 {renamingAssetId === asset.id ? (
                                     <input
                                         ref={renameInputRef}
@@ -211,10 +223,10 @@ export default function AssetsPanel() {
                                         onClick={(e) => e.stopPropagation()}
                                     />
                                 ) : (
-                                    <div className="text-2xs text-ae-text truncate">{asset.name}</div>
+                                    <div className="text-2xs text-ae-text truncate font-medium">{asset.name}</div>
                                 )}
-                                <div className="text-2xs text-ae-muted flex justify-between">
-                                    <span>{asset.type === 'composition' ? 'Composition' : asset.type}</span>
+                                <div className="text-[10px] text-ae-muted flex justify-between font-mono">
+                                    <span className="capitalize">{asset.type === 'composition' ? 'Composition' : asset.type}</span>
                                     {asset.duration && <span>{Math.round(asset.duration)}s</span>}
                                 </div>
                             </div>

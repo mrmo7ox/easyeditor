@@ -2,6 +2,8 @@ import Typewriter from './Typewriter';
 import FadeInChar from './FadeInChar';
 import SlideInChar from './SlideInChar';
 import ScalePopIn from './ScalePopIn';
+import ScaleBounceEffect from './ScaleBounceEffect';
+import WholeTextBounce from './WholeTextBounce';
 
 import FadeOutChar from './FadeOutChar';
 import SlideOutChar from './SlideOutChar';
@@ -18,6 +20,8 @@ export const TEXT_EFFECTS = {
     [FadeInChar.id]: FadeInChar,
     [SlideInChar.id]: SlideInChar,
     [ScalePopIn.id]: ScalePopIn,
+    [ScaleBounceEffect.id]: ScaleBounceEffect,
+    [WholeTextBounce.id]: WholeTextBounce,
     [BounceEffect.id]: BounceEffect,
     [KeyframeBounceController.id]: KeyframeBounceController,
 

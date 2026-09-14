@@ -159,7 +159,8 @@ export function useTimelineHandlers({
                     document.removeEventListener('mouseup', onUp)  // eslint-disable-line no-use-before-define
                     return
                 }
-                if (hoverId !== curTrackId && minDist < 40) {
+                const hoverTrack = activeComp.tracks.find(t => t.id === hoverId)
+                if (hoverId !== curTrackId && minDist < 40 && !hoverTrack?.locked) {
                     useStore.getState().moveClip(curTrackId, clip.id, hoverId, ns, iTx)
                     curTrackId = hoverId
                     setSelectedClip({ trackId: hoverId, clipId: clip.id })
@@ -389,6 +390,13 @@ export function useTimelineHandlers({
             if (data.type !== 'asset') return
             const asset = assets.find(a => a.id === data.assetId)
             if (!asset) return
+            if (targetTrackId) {
+                const targetTrack = activeComp.tracks?.find(t => t.id === targetTrackId)
+                if (targetTrack?.locked) {
+                    useStore.getState().addToast('Cannot add a clip to a locked layer.', 'warning', 'Layer Locked')
+                    return
+                }
+            }
             commitHistory('Add Clip')
             const rect = trackAreaRef.current.getBoundingClientRect()
             const x    = e.clientX - rect.left + trackAreaRef.current.scrollLeft
@@ -440,6 +448,7 @@ export function useTimelineHandlers({
 
         if (!isTargetSelected) {
             setSelectedTrack(track.id);
+            store.setSelectedClip(null);
         }
 
         const isAudioOrVideo = track.type === 'audio' || track.type === 'video' || track.type === 'composition'
@@ -448,9 +457,9 @@ export function useTimelineHandlers({
             options: [
                 ...(isAudioOrVideo ? [
                     {
-                        label: 'Generate Subtitles...',
+                        label: 'Generate Caption...',
                         icon: <Sparkles size={14} className="text-ae-accent" />,
-                        onClick: () => useStore.getState().openSubtitlesModal(track.id)
+                        onClick: () => useStore.getState().openCaptionStudio(track.id)
                     }
                 ] : []),
                 { label: 'Cut Layer (Split at Playhead)', icon: <Scissors size={14} />, onClick: () => splitTrack(track.id) },

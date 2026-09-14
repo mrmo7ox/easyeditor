@@ -177,9 +177,16 @@ export default function RenderQueue() {
 
                                     <div className="flex items-center gap-2">
                                         <span className="text-ae-muted">Format:</span>
-                                        <select 
+                                        <select
                                             value={item.format}
-                                            onChange={(e) => updateRenderQueueItem(item.id, { format: e.target.value })}
+                                            onChange={(e) => {
+                                                const nextFormat = e.target.value
+                                                const supportsAlpha = nextFormat === 'webm' || nextFormat === 'png-sequence'
+                                                updateRenderQueueItem(item.id, {
+                                                    format: nextFormat,
+                                                    exportAlpha: supportsAlpha ? item.exportAlpha : false
+                                                })
+                                            }}
                                             disabled={isItemDisabled}
                                             className="bg-black/40 border border-ae-border rounded px-2 py-0.5 outline-none text-white"
                                         >

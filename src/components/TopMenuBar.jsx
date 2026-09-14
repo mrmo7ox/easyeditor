@@ -1,7 +1,8 @@
 import React, { useState, useRef } from 'react'
 import useStore from '../store/useStore'
 import { generateProjectId } from '../store/storage'
-import { History, Undo2, Redo2 } from 'lucide-react'
+import { History, Undo2, Redo2, Sparkles, Check, Settings } from 'lucide-react'
+import { WHISPER_MODELS } from '../constants/captionStudio'
 
 export default function TopMenuBar() {
     const setShowShortcutsModal = useStore(state => state.setShowShortcutsModal)
@@ -16,6 +17,9 @@ export default function TopMenuBar() {
     const accentColor = useStore(state => state.accentColor)
     const setShowTabCustomizerModal = useStore(state => state.setShowTabCustomizerModal)
     const resetWorkspaceLayout = useStore(state => state.resetWorkspaceLayout)
+    const whisperModel = useStore(state => state.whisperModel)
+    const setWhisperModel = useStore(state => state.setWhisperModel)
+    const openCaptionStudio = useStore(state => state.openCaptionStudio)
 
     const past = useStore(state => state.past)
     const future = useStore(state => state.future)
@@ -23,6 +27,7 @@ export default function TopMenuBar() {
 
     const [fileMenuOpen, setFileMenuOpen] = useState(false)
     const [compMenuOpen, setCompMenuOpen] = useState(false)
+    const [captionsMenuOpen, setCaptionsMenuOpen] = useState(false)
     const [windowMenuOpen, setWindowMenuOpen] = useState(false)
     const [historyMenuOpen, setHistoryMenuOpen] = useState(false)
     const fileInputRef = useRef(null)
@@ -39,7 +44,7 @@ export default function TopMenuBar() {
         state.addToRenderQueue({
             compId: activeCompositionId,
             format: 'mp4',
-            exportAlpha: state.exportAlpha,
+            exportAlpha: false,
             fps: 30,
             bitrate: 10000000,
             workArea: [...state.workArea]
@@ -88,11 +93,26 @@ export default function TopMenuBar() {
             try {
                 const projectData = JSON.parse(ev.target.result)
                 if (projectData.data) {
-                    if (projectData.data.assets?.length > 0)
-                        addToast('Note: Imported JSON projects do not contain media files. You may need to re-import media assets.', 'info', 'Media Re-import Needed')
-                    loadProjectState(projectData)
-                    addToast(`Successfully imported ${projectData.name}`, 'success', 'Project Imported')
-                    setStatusMessage(`Imported: ${projectData.name}`)
+                    const applyImport = () => {
+                        if (projectData.data.assets?.length > 0)
+                            addToast('Note: Imported JSON projects do not contain media files. You may need to re-import media assets.', 'info', 'Media Re-import Needed')
+                        loadProjectState(projectData)
+                        addToast(`Successfully imported ${projectData.name}`, 'success', 'Project Imported')
+                        setStatusMessage(`Imported: ${projectData.name}`)
+                    }
+                    const state = useStore.getState()
+                    if (state.hasUnsavedChanges) {
+                        state.showConfirm({
+                            title: 'Import Project',
+                            message: 'You have unsaved changes in the current project. Importing will discard them. Continue?',
+                            confirmText: 'Import Without Saving',
+                            cancelText: 'Cancel',
+                            variant: 'danger',
+                            onConfirm: applyImport
+                        })
+                    } else {
+                        applyImport()
+                    }
                 }
             } catch (err) {
                 addToast('Failed to parse project file. Ensure it is a valid JSON file.', 'error', 'Import Error')
@@ -110,7 +130,7 @@ export default function TopMenuBar() {
             <div className="relative">
                 <span
                     className={`px-2 py-0.5 rounded cursor-pointer ${fileMenuOpen ? 'bg-ae-hover' : 'hover:bg-ae-hover'}`}
-                    onClick={() => { setFileMenuOpen(!fileMenuOpen); setCompMenuOpen(false) }}
+                    onClick={() => { setFileMenuOpen(!fileMenuOpen); setCompMenuOpen(false); setCaptionsMenuOpen(false); setWindowMenuOpen(false); setHistoryMenuOpen(false); }}
                 >
                     File
                 </span>
@@ -130,7 +150,22 @@ export default function TopMenuBar() {
                             </div>
                             <div className="h-px bg-ae-border my-1" />
                             <div className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer"
-                                onClick={() => { setFileMenuOpen(false); resetProjectState(null, 'Untitled Project') }}>
+                                onClick={() => {
+                                    setFileMenuOpen(false)
+                                    const state = useStore.getState()
+                                    if (state.hasUnsavedChanges) {
+                                        state.showConfirm({
+                                            title: 'Close Project',
+                                            message: 'You have unsaved changes. Closing this project will discard them. Continue?',
+                                            confirmText: 'Close Without Saving',
+                                            cancelText: 'Cancel',
+                                            variant: 'danger',
+                                            onConfirm: () => resetProjectState(null, 'Untitled Project')
+                                        })
+                                    } else {
+                                        resetProjectState(null, 'Untitled Project')
+                                    }
+                                }}>
                                 Close Project
                             </div>
                             <div className="h-px bg-ae-border my-1" />
@@ -169,7 +204,7 @@ export default function TopMenuBar() {
             <div className="relative">
                 <span
                     className={`px-2 py-0.5 rounded cursor-pointer ${compMenuOpen ? 'bg-ae-hover' : 'hover:bg-ae-hover'}`}
-                    onClick={() => { setCompMenuOpen(!compMenuOpen); setFileMenuOpen(false) }}
+                    onClick={() => { setCompMenuOpen(!compMenuOpen); setFileMenuOpen(false); setCaptionsMenuOpen(false); setWindowMenuOpen(false); setHistoryMenuOpen(false); }}
                 >
                     Composition
                 </span>
@@ -192,11 +227,66 @@ export default function TopMenuBar() {
                 )}
             </div>
 
+            {/* CAPTIONS & AI SPEECH MENU */}
+            <div className="relative">
+                <span
+                    className={`px-2 py-0.5 rounded cursor-pointer ${captionsMenuOpen ? 'bg-ae-hover' : 'hover:bg-ae-hover'}`}
+                    onClick={() => { setCaptionsMenuOpen(!captionsMenuOpen); setFileMenuOpen(false); setCompMenuOpen(false); setWindowMenuOpen(false); setHistoryMenuOpen(false); }}
+                >
+                    Captions & AI
+                </span>
+                {captionsMenuOpen && (
+                    <>
+                        <div className="fixed inset-0 z-40" onClick={() => setCaptionsMenuOpen(false)} />
+                        <div className="absolute top-full left-0 mt-1 w-64 bg-ae-panel border border-ae-border rounded shadow-xl z-50 py-1 flex flex-col select-none">
+                            <div
+                                className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer flex items-center justify-between text-xs"
+                                onClick={() => { openCaptionStudio(); setCaptionsMenuOpen(false); }}
+                            >
+                                <span>Open Caption Studio...</span>
+                                <Sparkles size={13} className="text-ae-accent" />
+                            </div>
+                            <div className="h-px bg-ae-border my-1" />
+                            <div className="px-3 py-1 text-[10px] uppercase font-semibold text-ae-muted tracking-wider">
+                                Speech AI Models
+                            </div>
+                            {WHISPER_MODELS.map(m => {
+                                const isSelected = (whisperModel || 'Xenova/whisper-tiny.en') === m.id
+                                return (
+                                    <div
+                                        key={m.id}
+                                        className={`px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer flex items-center justify-between text-2xs ${isSelected ? 'font-semibold text-ae-accent' : 'text-ae-text'}`}
+                                        onClick={() => {
+                                            setWhisperModel(m.id);
+                                            setCaptionsMenuOpen(false);
+                                            addToast(`Active Speech Recognition model set to: ${m.label}`, 'info', 'Model Selected');
+                                        }}
+                                    >
+                                        <div className="flex items-center gap-1.5 truncate">
+                                            {isSelected ? <Check size={12} className="text-ae-accent shrink-0" /> : <div className="w-3 shrink-0" />}
+                                            <span className="truncate">{m.label}</span>
+                                        </div>
+                                        <span className="text-[9px] font-mono text-ae-muted shrink-0">{m.size}</span>
+                                    </div>
+                                )
+                            })}
+                            <div className="h-px bg-ae-border my-1" />
+                            <div
+                                className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer text-2xs text-ae-muted hover:text-white"
+                                onClick={() => { setShowShortcutsModal(true); setCaptionsMenuOpen(false); }}
+                            >
+                                Download & Pre-cache AI Models...
+                            </div>
+                        </div>
+                    </>
+                )}
+            </div>
+
             {/* WINDOW / WORKSPACE MENU */}
             <div className="relative">
                 <span
                     className={`px-2 py-0.5 rounded cursor-pointer ${windowMenuOpen ? 'bg-ae-hover' : 'hover:bg-ae-hover'}`}
-                    onClick={() => { setWindowMenuOpen(!windowMenuOpen); setFileMenuOpen(false); setCompMenuOpen(false) }}
+                    onClick={() => { setWindowMenuOpen(!windowMenuOpen); setFileMenuOpen(false); setCompMenuOpen(false); setCaptionsMenuOpen(false); setHistoryMenuOpen(false); }}
                 >
                     Window
                 </span>
@@ -238,7 +328,7 @@ export default function TopMenuBar() {
                 </button>
                 <span
                     className={`px-1.5 py-0.5 rounded cursor-pointer flex items-center gap-1 text-2xs text-ae-muted hover:text-white transition-colors ${historyMenuOpen ? 'bg-ae-hover text-white' : 'hover:bg-ae-hover'}`}
-                    onClick={() => { setHistoryMenuOpen(!historyMenuOpen); setFileMenuOpen(false); setCompMenuOpen(false); setWindowMenuOpen(false); }}
+                    onClick={() => { setHistoryMenuOpen(!historyMenuOpen); setFileMenuOpen(false); setCompMenuOpen(false); setWindowMenuOpen(false); setCaptionsMenuOpen(false); }}
                     title="View Labeled History Steps"
                 >
                     <History size={11} />
@@ -293,7 +383,7 @@ export default function TopMenuBar() {
                 </span>
             )}
 
-            {/* ⚙ SETTINGS — single button for theme + shortcuts */}
+            {/* SETTINGS button */}
             <button
                 id="settings-btn"
                 onClick={() => setShowShortcutsModal(true)}
@@ -304,7 +394,8 @@ export default function TopMenuBar() {
                     className="w-2.5 h-2.5 rounded-full border border-white/30 shadow-sm shrink-0"
                     style={{ backgroundColor: accentColor }}
                 />
-                <span className="text-ae-muted group-hover:text-ae-text transition-colors">⚙ Settings</span>
+                <Settings size={12} className="text-ae-muted group-hover:text-ae-text transition-colors" />
+                <span className="text-ae-muted group-hover:text-ae-text transition-colors">Settings</span>
             </button>
 
             <span className="text-ae-muted/50 px-3 border-l border-ae-border/30 ml-1 hidden sm:inline">Motion Studio v2.0</span>

@@ -120,7 +120,9 @@ const getTrackBBox = (t, compWidth, compHeight, currentTime, assets) => {
         const opts = t.textOptions || {};
         const textTransform = getInterpolatedTransform(t.transform, currentTime);
         const { width: w, height: h } = getTextMetrics(opts, textTransform);
-        minX = -w / 2; maxX = w / 2;
+        const align = opts.align || opts.textAlign || 'center';
+        gizmoCX = align === 'left' ? w / 2 : align === 'right' ? -w / 2 : 0;
+        minX = gizmoCX - w / 2; maxX = gizmoCX + w / 2;
         minY = -h / 2; maxY = h / 2;
     } else {
         const asset = clip ? assets.find(a => a.id === clip.assetId) : null;

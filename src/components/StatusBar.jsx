@@ -18,6 +18,8 @@ export default function StatusBar() {
   const zoom = useStore(state => state.zoom)
   const hasUnsavedChanges = useStore(state => state.hasUnsavedChanges)
   const lastSavedAt = useStore(state => state.lastSavedAt)
+  const saveError = useStore(state => state.saveError)
+  const activeComp = useStore(state => state.getActiveComposition())
 
   const [, setTick] = useState(0)
 
@@ -26,11 +28,15 @@ export default function StatusBar() {
     return () => clearInterval(timer)
   }, [])
 
+  const compFps = activeComp?.fps || 30
+  const compWidth = activeComp?.width || 1920
+  const compHeight = activeComp?.height || 1080
+
   const formatTime = (t) => {
     const h = Math.floor(t / 3600).toString().padStart(2, '0');
     const m = Math.floor((t % 3600) / 60).toString().padStart(2, '0');
     const s = Math.floor(t % 60).toString().padStart(2, '0');
-    const f = Math.floor((t % 1) * 30).toString().padStart(2, '0');
+    const f = Math.floor((t % 1) * compFps).toString().padStart(2, '0');
     return `${h}:${m}:${s}:${f}`;
   }
 
@@ -42,7 +48,12 @@ export default function StatusBar() {
       </div>
 
       <div className="mx-4 flex items-center">
-        {hasUnsavedChanges ? (
+        {saveError ? (
+          <div className="flex items-center gap-1.5 text-red-400 font-medium" title="Autosave failed — your changes may be lost if you close this tab">
+            <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
+            <span>Save failed</span>
+          </div>
+        ) : hasUnsavedChanges ? (
           <div className="flex items-center gap-1.5 text-amber-400 font-medium" title="You have unsaved changes">
             <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse" />
             <span>Unsaved changes</span>
@@ -59,8 +70,8 @@ export default function StatusBar() {
       <div className="flex items-center gap-4">
         <span>Frame Render: 16ms</span>
         <span>{Math.round(zoom * 100)}%</span>
-        <span>30 fps</span>
-        <span>1920 x 1080</span>
+        <span>{compFps} fps</span>
+        <span>{compWidth} x {compHeight}</span>
         <span className="font-mono">{formatTime(currentTime)}</span>
       </div>
     </footer>

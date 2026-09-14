@@ -190,7 +190,7 @@ export function getInterpolatedValue(property, currentTime, parentTransform = nu
 }
 
 export function getInterpolatedTransform(trackTransform, currentTime) {
-    if (!trackTransform) return { position: [960, 540], scale: [100, 100], rotation: 0, opacity: 100, volume: 100 };
+    if (!trackTransform) return { position: [960, 540], scale: [100, 100], rotation: 0, opacity: 100, volume: 100, speed: 100 };
     let scale = getInterpolatedValue(trackTransform.scale ?? [100, 100], currentTime, trackTransform, 'scale');
     if (typeof scale === 'number') scale = [scale, scale];
 
@@ -199,12 +199,13 @@ export function getInterpolatedTransform(trackTransform, currentTime) {
         scale: scale,
         rotation: getInterpolatedValue(trackTransform.rotation ?? 0, currentTime, trackTransform, 'rotation'),
         opacity: getInterpolatedValue(trackTransform.opacity ?? 100, currentTime, trackTransform, 'opacity'),
-        volume: trackTransform.volume ? getInterpolatedValue(trackTransform.volume, currentTime, trackTransform, 'volume') : 100
+        volume: trackTransform.volume ? getInterpolatedValue(trackTransform.volume, currentTime, trackTransform, 'volume') : 100,
+        speed: trackTransform.speed ? getInterpolatedValue(trackTransform.speed, currentTime, trackTransform, 'speed') : 100
     };
 
     // Interpolate all custom properties (effect controls, text parameters, custom animators)
     Object.keys(trackTransform).forEach(key => {
-        if (!['position', 'scale', 'rotation', 'opacity', 'volume'].includes(key)) {
+        if (!['position', 'scale', 'rotation', 'opacity', 'volume', 'speed'].includes(key)) {
             result[key] = getInterpolatedValue(trackTransform[key], currentTime, trackTransform, key);
         }
     });

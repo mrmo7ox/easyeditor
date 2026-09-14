@@ -9,6 +9,7 @@ import InlineGraphEditor from '../GraphEditor'
 import AudioWaveform from './AudioWaveform'
 import { LAYER_TYPES, LAYER_META } from '../../layers/LayerTypes'
 import { Trash2, RefreshCw, Film, Volume2 } from 'lucide-react'
+import { isTrackInActiveCaptionBatch } from '../../utils/captionBatch'
 
 export default function TimelineTrackArea({
     activeComp, zoom, currentTime, selectedClip, selectedTrack,
@@ -24,6 +25,8 @@ export default function TimelineTrackArea({
     const selectedTrackIds = useStore(s => s.selectedTrackIds || [])
     const trackRowHeight = useStore(s => s.trackRowHeight || 40)
     const replaceClipAsset = useStore(s => s.replaceClipAsset)
+    const showCaptionStudio = useStore(s => s.showCaptionStudio)
+    const captionStudioLastGroupId = useStore(s => s.captionStudioLastGroupId)
     const [replaceModalData, setReplaceModalData] = React.useState(null)
 
     const renderKeyframes = (track, propName, propData, idx = null) => {
@@ -107,10 +110,10 @@ export default function TimelineTrackArea({
     }
 
     const getClipLabel = (clip, track) => {
-        if (clip.isAdjustment) return '🎛 Adjustment'
-        if (clip.isNull) return '⬚ Null Object'
-        if (clip.isCamera) return '📷 Camera'
-        if (clip.isSolid || track.type === 'solid') return '⬜ Solid'
+        if (clip.isAdjustment) return 'Adjustment'
+        if (clip.isNull) return 'Null Object'
+        if (clip.isCamera) return 'Camera'
+        if (clip.isSolid || track.type === 'solid') return 'Solid'
         return useStore.getState().assets.find(a => a.id === clip.assetId)?.name || 'Unknown'
     }
 
@@ -142,13 +145,14 @@ export default function TimelineTrackArea({
 
                 {activeComp?.tracks?.map((track, i) => {
                     const isSelected = selectedTrack === track.id || selectedTrackIds.includes(track.id)
+                    const isCaptionBatch = isTrackInActiveCaptionBatch(track, showCaptionStudio, captionStudioLastGroupId)
                     
                     const isPureAudioTrack = track.type === 'audio' || (track.clips && track.clips.length > 0 && track.clips.every(c => {
                         const a = assets.find(ass => ass.id === c.assetId);
                         return a && a.type === 'audio';
                     }));
 
-                    const hasAudio = track.type === 'audio' || track.type === 'video' || track.type === 'composition' || track.transform?.volume !== undefined || (track.clips && track.clips.some(c => {
+                    const hasAudio = track.type === 'audio' || track.type === 'video' || track.type === 'composition' || (track.clips && track.clips.some(c => {
                         const a = assets.find(ass => ass.id === c.assetId);
                         return a && (a.type === 'audio' || a.type === 'video' || a.type === 'composition');
                     }));
@@ -168,6 +172,7 @@ export default function TimelineTrackArea({
                             >
                                 {/* Selection Highlight Row */}
                                 {isSelected && <div className="absolute inset-0 pointer-events-none opacity-10" style={{ backgroundColor: accentColor }} />}
+                                {isCaptionBatch && !isSelected && <div className="absolute inset-0 pointer-events-none bg-ae-accent/5" />}
                                 
                                 {track.clips?.map(clip => {
                                     const isClipSelected = selectedClip?.clipId === clip.id

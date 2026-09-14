@@ -4,7 +4,7 @@ import RenderEngine from '../engine/RenderEngine'
 import JSZip from 'jszip'
 import { Output, Mp4OutputFormat, MovOutputFormat, WebMOutputFormat, BufferTarget, CanvasSource, AudioBufferSource } from 'mediabunny'
 import { buildAudioEffectChain, updateAudioEffectChain } from '../utils/audioEffects'
-import { getInterpolatedTransform } from '../utils/interpolation'
+import { getInterpolatedTransform, getInterpolatedValue } from '../utils/interpolation'
 
 // ------------------------------------------------------------
 // RenderQueueProcessor Component
@@ -149,6 +149,14 @@ export default function RenderQueueProcessor() {
                     const asset = assets.find(a => a.id === clip.assetId);
                     if (!asset || (asset.type !== 'audio' && asset.type !== 'video') || !asset.url) continue;
 
+                    // Speed/reverse time-remapping isn't applied to audio (see RenderEngine.js),
+                    // so a time-altered clip's audio is skipped rather than mixed out of sync.
+                    const speedProp = track.transform?.speed;
+                    const speedAtClip = speedProp !== undefined
+                        ? getInterpolatedValue(speedProp, clipStart, track.transform, 'speed')
+                        : 100;
+                    if (track.reverse === true || (speedAtClip !== undefined && Math.round(speedAtClip) !== 100)) continue;
+
                     try {
                         let audioBuffer = audioFetchCache.get(asset.url);
                         if (!audioBuffer) {
@@ -178,22 +186,25 @@ export default function RenderQueueProcessor() {
                         sourceNode.buffer = audioBuffer;
 
                         const gainNode = offlineCtx.createGain();
-                        const baseVol = clip.volume !== undefined 
-                            ? Math.max(0, Math.min(100, clip.volume)) / 100 
-                            : (track.volume !== undefined ? Math.max(0, Math.min(100, track.volume)) / 100 : 1);
+                        // Volume lives at track.transform.volume ({ value, keyframes }), the same
+                        // property the live-preview RenderEngine and the Effect Controls Volume
+                        // slider read/write — clip.volume/track.volume/clip.keyframes.volume never exist.
+                        const volumeProp = track.transform?.volume;
+                        const baseVol = Math.max(0, Math.min(100,
+                            getInterpolatedValue(volumeProp, clipStart) ?? 100
+                        )) / 100;
 
                         gainNode.gain.setValueAtTime(baseVol, 0);
 
-                        // Respect volume keyframes if present
-                        if (clip.keyframes && clip.keyframes.volume && Array.isArray(clip.keyframes.volume)) {
-                            const sortedKfs = [...clip.keyframes.volume].sort((a, b) => a.time - b.time);
-                            sortedKfs.forEach(kf => {
-                                const kfTimeInWorkArea = kf.time - workArea[0];
-                                const kfVol = Math.max(0, Math.min(100, kf.value)) / 100;
-                                if (kfTimeInWorkArea >= 0 && kfTimeInWorkArea <= workDuration) {
-                                    gainNode.gain.linearRampToValueAtTime(kfVol, kfTimeInWorkArea);
-                                }
-                            });
+                        // Respect volume keyframes if present — ramp gain across the clip's playback window
+                        if (volumeProp?.keyframes?.length > 0) {
+                            const numVolFrames = Math.ceil(durationToPlay / frameDuration);
+                            for (let i = 0; i <= numVolFrames; i++) {
+                                const localTimeOffset = playTimeInWorkArea + (i * frameDuration);
+                                const compTimeOffset = workArea[0] + localTimeOffset;
+                                const kfVol = Math.max(0, Math.min(100, getInterpolatedValue(volumeProp, compTimeOffset) ?? 100)) / 100;
+                                gainNode.gain.linearRampToValueAtTime(kfVol, localTimeOffset);
+                            }
                         }
 
                         sourceNode.connect(gainNode);
@@ -435,8 +446,9 @@ export default function RenderQueueProcessor() {
     const renderWithMediaRecorderOffline = async (item, comp, engine, canvas, totalFrames, fpsValue, frameDuration, workArea, videoBitsPerSecond) => {
         const resScale = item.resScale || 1.0;
         console.log(`[RenderQueueProcessor] 🎥 Using MediaRecorder offline frame capture fallback | HighQuality 2x SSAA: ${!!item.highQuality} | Scale: ${resScale}x`);
-        
+
         const streamCanvas = getEncodingCanvas(canvas, comp, !!item.highQuality, resScale);
+        const needsEncodingCanvasRefresh = streamCanvas !== canvas;
         let finalStream = streamCanvas.captureStream(0);
 
         let mimeType = 'video/webm; codecs=vp9';
@@ -469,6 +481,25 @@ export default function RenderQueueProcessor() {
             }
         };
 
+        // Best-effort audio: mix the composition's audio offline and pipe it into the
+        // recorded stream, since captureStream() on a plain <canvas> carries no audio.
+        let liveAudioCtx = null;
+        try {
+            const offlineAudioBuffer = await renderOfflineMixedAudioTrack(comp, workArea, useStore.getState().assets, fpsValue, frameDuration);
+            if (offlineAudioBuffer) {
+                const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+                liveAudioCtx = new AudioContextClass();
+                const destination = liveAudioCtx.createMediaStreamDestination();
+                const sourceNode = liveAudioCtx.createBufferSource();
+                sourceNode.buffer = offlineAudioBuffer;
+                sourceNode.connect(destination);
+                destination.stream.getAudioTracks().forEach(track => finalStream.addTrack(track));
+                sourceNode.start();
+            }
+        } catch (e) {
+            console.warn('[RenderQueueProcessor] Failed to attach audio to MediaRecorder fallback stream:', e);
+        }
+
         recorder.start(100);
         const videoTrack = finalStream.getVideoTracks()[0];
 
@@ -481,8 +512,8 @@ export default function RenderQueueProcessor() {
             const t = workArea[0] + (i * frameDuration);
             await syncFrameMedia(t, comp, engine);
 
-            if (item.highQuality) {
-                getEncodingCanvas(canvas, comp, true, resScale);
+            if (needsEncodingCanvasRefresh) {
+                getEncodingCanvas(canvas, comp, !!item.highQuality, resScale);
             }
 
             if (videoTrack && typeof videoTrack.requestFrame === 'function') {
@@ -498,6 +529,8 @@ export default function RenderQueueProcessor() {
 
         return new Promise((resolve) => {
             recorder.onstop = () => {
+                if (liveAudioCtx) liveAudioCtx.close().catch(() => {});
+
                 if (!isRenderingAllRef.current) {
                     console.log('[RenderQueueProcessor] 🛑 Render cancelled. Skipping MediaRecorder download.');
                     return resolve();
@@ -513,7 +546,7 @@ export default function RenderQueueProcessor() {
                 const downloadName = `${comp.name.replace(/\s+/g, '_')}_Render.${ext}`;
 
                 updateRenderQueueItem(item.id, { downloadUrl: url, downloadName });
-                
+
                 const a = document.createElement('a');
                 a.href = url;
                 a.download = downloadName;
@@ -660,6 +693,8 @@ export default function RenderQueueProcessor() {
                 if (err.message !== 'Render cancelled') {
                     updateRenderQueueItem(item.id, { status: 'failed', progress: 0 })
                     addToast(`Render failed: ${err.message}`, 'error')
+                } else {
+                    updateRenderQueueItem(item.id, { status: 'pending', progress: 0 })
                 }
             }
         }

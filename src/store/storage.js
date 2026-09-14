@@ -51,9 +51,15 @@ export const loadProjectFromLocal = async (projectId) => {
         data.assets = data.assets.map(asset => {
             if (asset.file instanceof File || asset.file instanceof Blob) {
                 if (asset.url && asset.url.startsWith('blob:')) {
-                    try { URL.revokeObjectURL(asset.url); } catch (e) { /* ignore */ }
+                    try { URL.revokeObjectURL(asset.url); } catch { /* ignore */ }
                 }
                 asset.url = URL.createObjectURL(asset.file);
+                // Image thumbnails reuse the main asset url (not a separate data URL like
+                // video thumbnails), so they must be regenerated the same way or they stay
+                // pointed at a dead blob url from the previous session.
+                if (asset.type === 'image' && asset.thumbnailUrl && asset.thumbnailUrl.startsWith('blob:')) {
+                    asset.thumbnailUrl = asset.url;
+                }
             }
             return asset;
         });

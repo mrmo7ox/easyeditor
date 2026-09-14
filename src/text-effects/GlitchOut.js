@@ -1,3 +1,5 @@
+import { computeStaggeredOutStart } from './staggerOut';
+
 export default {
     id: "glitch-out",
     name: "Glitch Disappear",
@@ -9,7 +11,7 @@ export default {
     ],
     applyEffect: ({ charIndex, time, clipDuration, controls }) => {
         const duration = Math.max(0.1, controls.duration ?? 0.8);
-        const outStartTime = Math.max(0, clipDuration - duration - (charIndex * (controls.stagger ?? 0.04)));
+        const outStartTime = computeStaggeredOutStart(clipDuration, duration, charIndex, controls.stagger ?? 0.04);
         if (time < outStartTime) return { opacity: 100 };
         const elapsed = time - outStartTime;
         const progress = Math.max(0, Math.min(1, elapsed / duration));

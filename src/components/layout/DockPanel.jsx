@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import useStore, { TAB_DEFINITIONS } from '../../store/useStore'
-import { Folder, Sliders, Monitor, Sparkles, Film, GripVertical, Layers, Type, AlignCenter } from 'lucide-react'
+import { Folder, Sliders, Monitor, Sparkles, Film, GripVertical, Layers, Type, AlignCenter, Music, Clapperboard, Video } from 'lucide-react'
 import AssetsPanel from '../AssetsPanel'
 import EffectControls from '../EffectControls'
 import CharacterPanel from '../CharacterPanel'
@@ -9,6 +9,7 @@ import Viewport from '../Viewport'
 import EffectsBrowser from '../EffectsBrowser'
 import Timeline from '../Timeline'
 import RenderQueue from '../RenderQueue'
+import MediaLibraryPanel from '../MediaLibraryPanel'
 
 const ICON_MAP = {
     Folder,
@@ -19,6 +20,9 @@ const ICON_MAP = {
     Sparkles,
     Film,
     Layers,
+    Music,
+    Clapperboard,
+    Video,
 };
 
 export default function DockPanel({ slotKey }) {
@@ -110,6 +114,10 @@ export default function DockPanel({ slotKey }) {
             case 'effectsBrowser': return <EffectsBrowser />
             case 'timeline': return <Timeline />
             case 'renderQueue': return <RenderQueue />
+            case 'mediaLibrary': return <MediaLibraryPanel />
+            case 'soundEffects': return <MediaLibraryPanel initialFilter="sfx" />
+            case 'gifs': return <MediaLibraryPanel initialFilter="gifs" />
+            case 'clips': return <MediaLibraryPanel initialFilter="videos" />
             default:
                 return (
                     <div className="p-4 text-center text-ae-muted text-2xs">

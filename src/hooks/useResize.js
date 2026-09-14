@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react'
+import { useCallback } from 'react'
 
 /**
  * useResize - creates a drag-to-resize handler
@@ -8,8 +8,7 @@ import { useCallback, useRef } from 'react'
  * @param {number} [opts.min] - minimum size in px
  * @param {number} [opts.max] - maximum size in px
  */
-export default function useResize({ onResize, direction = 'horizontal', min = 100, max = 2000 }) {
-    const startRef = useRef(null)
+export default function useResize({ onResize, direction = 'horizontal' }) {
 
     const onMouseDown = useCallback((e) => {
         e.preventDefault()

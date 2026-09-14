@@ -38,7 +38,6 @@ export default function Modals() {
     const setEditingCompId = useStore(state => state.setEditingCompId)
     const setActiveCompositionId = useStore(state => state.setActiveCompositionId)
 
-    const assets = useStore(state => state.assets)
     const addAsset = useStore(state => state.addAsset)
     const updateAsset = useStore(state => state.updateAsset)
     const setStatusMessage = useStore(state => state.setStatusMessage)
@@ -69,7 +68,7 @@ export default function Modals() {
     useEffect(() => {
         if (showCompModal) {
             if (editingCompId) {
-                const comp = assets.find(a => a.id === editingCompId);
+                const comp = useStore.getState().assets.find(a => a.id === editingCompId);
                 if (comp) {
                     const newSettings = {
                         name: comp.name,
@@ -101,7 +100,7 @@ export default function Modals() {
                 setSelectedPresetId('yt-1080p');
             }
         }
-    }, [showCompModal, editingCompId, assets]);
+    }, [showCompModal, editingCompId]);
 
     const detectMatchingPreset = (w, h, fps) => {
         const all = [...PRESET_OPTIONS, ...savedCustomPresets];

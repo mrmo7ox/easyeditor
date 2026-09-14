@@ -3,7 +3,25 @@ import reactHooks from "eslint-plugin-react-hooks";
 import reactRefresh from "eslint-plugin-react-refresh";
 
 export default [
+  {
+    ignores: ["dist/**", "node_modules/**", "combined_output/**"]
+  },
   js.configs.recommended,
+  {
+    files: ["vite.config.js", "postcss.config.js", "tailwind.config.js"],
+    languageOptions: {
+      ecmaVersion: "latest",
+      sourceType: "module",
+      globals: {
+        process: "readonly",
+        URL: "readonly",
+        fetch: "readonly",
+        Buffer: "readonly",
+        console: "readonly",
+        __dirname: "readonly"
+      }
+    }
+  },
   {
     files: ["src/**/*.{js,jsx}"],
     plugins: {
@@ -20,6 +38,11 @@ export default [
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "module",
+      parserOptions: {
+        ecmaFeatures: {
+          jsx: true
+        }
+      },
       globals: {
         document: "readonly",
         window: "readonly",
@@ -31,6 +54,24 @@ export default [
         clearInterval: "readonly",
         requestAnimationFrame: "readonly",
         cancelAnimationFrame: "readonly",
+        requestIdleCallback: "readonly",
+        cancelIdleCallback: "readonly",
+        performance: "readonly",
+        localStorage: "readonly",
+        sessionStorage: "readonly",
+        OfflineAudioContext: "readonly",
+        AudioContext: "readonly",
+        webkitAudioContext: "readonly",
+        MediaRecorder: "readonly",
+        ResizeObserver: "readonly",
+        caches: "readonly",
+        prompt: "readonly",
+        Path2D: "readonly",
+        OffscreenCanvas: "readonly",
+        Uint8ClampedArray: "readonly",
+        Uint8Array: "readonly",
+        Int32Array: "readonly",
+        Float32Array: "readonly",
         Math: "readonly",
         URL: "readonly",
         Blob: "readonly",
@@ -44,6 +85,7 @@ export default [
         Event: "readonly",
         MouseEvent: "readonly",
         KeyboardEvent: "readonly",
+        CustomEvent: "readonly",
         parseInt: "readonly",
         parseFloat: "readonly",
         isNaN: "readonly",
@@ -55,7 +97,11 @@ export default [
         String: "readonly",
         Number: "readonly",
         Boolean: "readonly",
-        alert: "readonly"
+        alert: "readonly",
+        btoa: "readonly",
+        atob: "readonly",
+        structuredClone: "readonly",
+        crypto: "readonly"
       }
     }
   }

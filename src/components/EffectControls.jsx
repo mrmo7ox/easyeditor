@@ -2,7 +2,7 @@ import React, { useState } from 'react'
 import useStore from '../store/useStore'
 import ScrubbableInput from './ScrubbableInput'
 import { getInterpolatedTransform } from '../utils/interpolation'
-import { Sliders, Trash2, Sparkles, Volume2, VolumeX, ChevronDown, ChevronRight } from 'lucide-react'
+import { Sliders, Trash2, Sparkles, Volume2, VolumeX, ChevronDown, ChevronRight, Gauge, Rewind } from 'lucide-react'
 
 export default function EffectControls() {
     const commitHistory = useStore(state => state.commitHistory)
@@ -43,60 +43,21 @@ export default function EffectControls() {
         }
     }
 
+    const updateTracksTransformProperty = useStore(state => state.updateTracksTransformProperty)
+
     const updateTrackTransform = (targetTrack, key, value, skipCommit = false) => {
         if (!targetTrack) return;
-        if (!skipCommit) {
-            const label = key === 'opacity' ? 'Change Opacity'
-                : key === 'position' ? 'Change Position'
-                : key === 'scale' ? 'Change Scale'
-                : key === 'rotation' ? 'Change Rotation'
-                : key === 'volume' ? 'Change Volume'
-                : key === 'anchorPoint' ? 'Change Anchor Point'
-                : key && key.startsWith('effect_') ? 'Change Effect Parameter'
-                : `Change ${key ? key.charAt(0).toUpperCase() + key.slice(1) : 'Transform'}`;
-            commitHistory(label);
-        }
-        updateActiveComposition(comp => {
-            const newTracks = comp.tracks.map(t => {
-                if (t.id === targetTrack.id) {
-                    const oldProp = t.transform?.[key];
-                    let newProp;
-                    if (typeof oldProp === 'object' && oldProp !== null && 'value' in oldProp) {
-                        newProp = { ...oldProp, keyframes: [...(oldProp.keyframes || [])] };
-                    } else {
-                        newProp = { value: oldProp ?? value, keyframes: [] };
-                    }
-
-                    const time = currentTime;
-                    const existingIdx = newProp.keyframes.findIndex(k => Math.abs(k.time - time) < 0.01);
-
-                    if (existingIdx >= 0) {
-                        newProp.keyframes[existingIdx] = { ...newProp.keyframes[existingIdx], value };
-                    } else if (newProp.keyframes.length > 0) {
-                        const newKf = {
-                            id: 'k' + Date.now() + Math.random(),
-                            time: time,
-                            value: Array.isArray(value) ? [...value] : value,
-                            easing: 'linear'
-                        };
-                        newProp.keyframes.push(newKf);
-                        newProp.keyframes.sort((a, b) => a.time - b.time);
-                    } else {
-                        newProp.value = value;
-                    }
-
-                    return {
-                        ...t,
-                        transform: {
-                            ...t.transform,
-                            [key]: newProp
-                        }
-                    };
-                }
-                return t;
-            });
-            return { ...comp, tracks: newTracks };
-        });
+        const label = !skipCommit ? (
+            key === 'opacity' ? 'Change Opacity'
+            : key === 'position' ? 'Change Position'
+            : key === 'scale' ? 'Change Scale'
+            : key === 'rotation' ? 'Change Rotation'
+            : key === 'volume' ? 'Change Volume'
+            : key === 'anchorPoint' ? 'Change Anchor Point'
+            : key && key.startsWith('effect_') ? 'Change Effect Parameter'
+            : `Change ${key ? key.charAt(0).toUpperCase() + key.slice(1) : 'Transform'}`
+        ) : null;
+        updateTracksTransformProperty([targetTrack.id], key, value, { commitLabel: label });
     };
 
     const toggleTrackKeyframe = (targetTrack, key) => {
@@ -212,7 +173,7 @@ export default function EffectControls() {
     };
 
     const renderAudioOptions = (track) => {
-        const hasAudioCapability = track.type === 'audio' || track.type === 'video' || track.type === 'composition' || track.transform?.volume !== undefined || track.clips?.some(c => {
+        const hasAudioCapability = track.type === 'audio' || track.type === 'video' || track.type === 'composition' || track.clips?.some(c => {
             const a = assets.find(ass => ass.id === c.assetId);
             return a && (a.type === 'audio' || a.type === 'video' || a.type === 'composition');
         });
@@ -274,6 +235,80 @@ export default function EffectControls() {
                             onChange={(val) => updateTrackTransform(track, 'volume', Math.max(0, val), true)}
                         />
                     </div>
+                </div>
+            </div>
+        );
+    };
+
+    const renderSpeedOptions = (track) => {
+        const hasTimeCapability = track.type === 'audio' || track.type === 'video' || track.type === 'composition' || track.clips?.some(c => {
+            const a = assets.find(ass => ass.id === c.assetId);
+            return a && (a.type === 'audio' || a.type === 'video' || a.type === 'composition');
+        });
+
+        if (!hasTimeCapability) return null;
+
+        const transformValues = getInterpolatedTransform(track.transform, currentTime);
+        const speedProp = track.transform?.speed;
+        const hasSpeedKf = speedProp?.keyframes?.some(k => Math.abs(k.time - currentTime) < 0.01);
+        const isSpeedAnimated = (speedProp?.keyframes?.length || 0) > 0;
+        const currentSpeed = transformValues.speed ?? 100;
+        const isReversed = track.reverse === true;
+
+        const toggleReverse = () => {
+            commitHistory('Toggle Reverse');
+            updateActiveComposition(comp => ({
+                ...comp,
+                tracks: comp.tracks.map(t => t.id === track.id ? { ...t, reverse: !t.reverse } : t)
+            }));
+        };
+
+        return (
+            <div className="bg-black/30 border border-ae-border/60 rounded p-2.5 space-y-2 mb-3">
+                <div className="font-semibold text-ae-text text-xs pb-1 border-b border-white/10 flex items-center justify-between">
+                    <div className="flex items-center gap-1.5">
+                        <Gauge className="w-3.5 h-3.5 text-purple-400" />
+                        <span className="text-white font-bold">Speed & Time</span>
+                    </div>
+                    <button
+                        onClick={toggleReverse}
+                        type="button"
+                        title={isReversed ? "Playing in Reverse" : "Play Forward"}
+                        className={`px-2 py-0.5 rounded text-[10px] flex items-center gap-1 font-mono transition-colors ${
+                            isReversed ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40' : 'bg-ae-surface text-ae-muted border border-ae-border'
+                        }`}
+                    >
+                        <Rewind className="w-3 h-3" />
+                        {isReversed ? 'Reversed' : 'Reverse'}
+                    </button>
+                </div>
+                <div className="space-y-2 pt-1">
+                    <div className="flex justify-between items-center text-2xs group/ctrl">
+                        <div className="flex items-center gap-1">
+                            <button
+                                type="button"
+                                onClick={() => toggleTrackKeyframe(track, 'speed')}
+                                title={hasSpeedKf ? "Remove Speed Keyframe" : "Add Speed Keyframe"}
+                                className={`text-[10px] transition-colors ${
+                                    hasSpeedKf ? 'text-ae-accent font-bold scale-110' : isSpeedAnimated ? 'text-blue-400 hover:text-white' : 'text-ae-muted/30 group-hover/ctrl:text-ae-muted'
+                                }`}
+                            >
+                                {hasSpeedKf || isSpeedAnimated ? '◆' : '◇'}
+                            </button>
+                            <span className="text-ae-muted">Speed (%)</span>
+                        </div>
+                        <ScrubbableInput
+                            className="w-16 bg-black/40 border border-ae-border rounded px-1 text-ae-accent font-mono text-right outline-none focus:border-ae-accent"
+                            value={currentSpeed}
+                            onDragStart={() => commitHistory('Change Speed')}
+                            onChange={(val) => updateTrackTransform(track, 'speed', Math.max(1, val), true)}
+                        />
+                    </div>
+                    {(currentSpeed !== 100 || isReversed) && (
+                        <div className="text-[10px] text-ae-muted/70 italic pt-0.5">
+                            Audio is muted on this layer while sped up or reversed.
+                        </div>
+                    )}
                 </div>
             </div>
         );
@@ -425,6 +460,7 @@ export default function EffectControls() {
 
                             {renderShapeOptions(track)}
                             {renderAudioOptions(track)}
+                            {renderSpeedOptions(track)}
                             {renderEffectsList(track)}
                         </div>
                     ))}
