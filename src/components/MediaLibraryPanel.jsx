@@ -38,6 +38,7 @@ export default function MediaLibraryPanel({ initialFilter = 'videos' }) {
     const addAssetToTimelineAtPlayhead = useStore(state => state.addAssetToTimelineAtPlayhead)
     const activeCompositionId = useStore(state => state.activeCompositionId)
     const addToast = useStore(state => state.addToast)
+    const commitHistory = useStore(state => state.commitHistory)
 
     const [activeFilter, setActiveFilter] = useState(initialFilter)
     const [query, setQuery] = useState('')
@@ -51,6 +52,7 @@ export default function MediaLibraryPanel({ initialFilter = 'videos' }) {
 
     const [playingAudioUrl, setPlayingAudioUrl] = useState(null)
     const audioRef = useRef(null)
+    const latestRequestRef = useRef(0)
 
     const stopAllPreviews = () => {
         setPlayingVideoId(null)
@@ -89,9 +91,14 @@ export default function MediaLibraryPanel({ initialFilter = 'videos' }) {
                 endpoint = `/api/vlipsy/search?q=${encoded}`
         }
 
+        const requestId = ++latestRequestRef.current
+        const isStale = () => requestId !== latestRequestRef.current
+
         try {
             const res = await fetch(endpoint)
+            if (!res.ok) throw new Error(`Search failed (${res.status})`)
             const data = await res.json()
+            if (isStale()) return
 
             if (filterType === 'myinstants') {
                 const normalized = (data.results || []).map((r, idx) => ({
@@ -105,10 +112,11 @@ export default function MediaLibraryPanel({ initialFilter = 'videos' }) {
                 setResults(data.results || [])
             }
         } catch {
+            if (isStale()) return
             addToast('Failed to fetch media. Check your server connection.', 'error', 'Search Error')
             setResults([])
         } finally {
-            setIsSearching(false)
+            if (!isStale()) setIsSearching(false)
         }
     }
 
@@ -191,6 +199,7 @@ export default function MediaLibraryPanel({ initialFilter = 'videos' }) {
             const metadata = await getMediaMetadata(file, type)
             const assetId = 'a_' + Date.now() + Math.random().toString(36).slice(2, 6)
 
+            commitHistory('Add Media')
             addAsset({
                 id: assetId,
                 name: fileName,
@@ -201,9 +210,8 @@ export default function MediaLibraryPanel({ initialFilter = 'videos' }) {
                 url: metadata.url,
                 thumbnailUrl: metadata.thumbnailUrl || item.thumbnailUrl || item.imageUrl || null,
                 file: metadata.file
-            })
-
-            addAssetToTimelineAtPlayhead(assetId)
+            }, { skipHistory: true })
+            addAssetToTimelineAtPlayhead(assetId, { skipHistory: true })
             addToast(`Added "${item.title}" to timeline`, 'success', 'Added to Timeline')
         } catch (err) {
             addToast('Failed to add to timeline: ' + (err.message || 'Unknown error'), 'error', 'Add Failed')

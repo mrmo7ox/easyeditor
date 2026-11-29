@@ -390,6 +390,7 @@ export default function AlignPanel() {
         const selectedProps = [...new Set(useStore.getState().selectedKeyframes.filter(k => k.trackId === selectedTrackObj.id).map(k => k.propKey))];
         const propertiesToTarget = selectedProps.length > 0 ? selectedProps : ['All'];
 
+        commitHistory('Apply Bounce Easing');
         propertiesToTarget.forEach((prop, i) => {
             const hasBouncePlugin = selectedTrackObj.effects?.some(e => {
                 const targetProp = e.controls?.find(c => c.id === 'targetProperty')?.default;
@@ -402,13 +403,13 @@ export default function AlignPanel() {
                         c.id === 'targetProperty' ? { ...c, default: prop } : c
                     );
                     const newEffect = { ...bouncePlugin, instanceId: 'eff_' + Date.now() + '_' + i, controls: modifiedControls, name: `Physics Bounce (${prop})` };
-                    addTrackEffect(selectedTrackObj.id, newEffect);
+                    addTrackEffect(selectedTrackObj.id, newEffect, { skipHistory: true });
                 }
             }
         });
 
         // Set bounce easing on selected keyframes (or all keyframes on the track)
-        setKeyframeEasing('bounce');
+        setKeyframeEasing('bounce', { skipHistory: true });
 
         // Switch to Effect Controls panel so user can tweak the parameters
         focusTab('effectControls');
@@ -424,6 +425,7 @@ export default function AlignPanel() {
         const selectedProps = [...new Set(useStore.getState().selectedKeyframes.filter(k => k.trackId === selectedTrackObj.id).map(k => k.propKey))];
         const propertiesToTarget = selectedProps.length > 0 ? selectedProps : ['All'];
 
+        commitHistory('Apply Elastic Easing');
         propertiesToTarget.forEach((prop, i) => {
             const hasElasticPlugin = selectedTrackObj.effects?.some(e => {
                 const targetProp = e.controls?.find(c => c.id === 'targetProperty')?.default;
@@ -436,13 +438,13 @@ export default function AlignPanel() {
                         c.id === 'targetProperty' ? { ...c, default: prop } : c
                     );
                     const newEffect = { ...elasticPlugin, instanceId: 'eff_' + Date.now() + '_' + i, controls: modifiedControls, name: `Elastic Spring (${prop})` };
-                    addTrackEffect(selectedTrackObj.id, newEffect);
+                    addTrackEffect(selectedTrackObj.id, newEffect, { skipHistory: true });
                 }
             }
         });
 
         // Set elastic easing on selected keyframes (or all keyframes on the track)
-        setKeyframeEasing('elastic');
+        setKeyframeEasing('elastic', { skipHistory: true });
 
         // Switch to Effect Controls panel so user can tweak the parameters
         focusTab('effectControls');

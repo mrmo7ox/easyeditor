@@ -6,9 +6,91 @@
 import React from 'react'
 import useStore from '../../store/useStore'
 import ScrubbableInput from '../ScrubbableInput'
-import { getInterpolatedValue } from '../../utils/interpolation'
+import { getInterpolatedValue, findKeyframeIndexAtTime } from '../../utils/interpolation'
 import { ChevronRight, ChevronDown, Eye, EyeOff, Volume2, VolumeX, Lock, Unlock, TrendingUp, Diamond, Sparkles } from 'lucide-react'
 import { isTrackInActiveCaptionBatch } from '../../utils/captionBatch'
+import { writePropValueAtTime } from '../../hooks/keyframeValue'
+import { MASK_PROPERTIES, getMaskPropKey, getMaskGroupKey } from '../../hooks/maskProperties'
+import { GRAPH_EDITOR_HEIGHT } from '../../utils/graphEditorModel'
+
+const PROP_CHANGE_LABELS = {
+    opacity: 'Change Opacity',
+    position: 'Change Position',
+    scale: 'Change Scale',
+    rotation: 'Change Rotation',
+    anchorPoint: 'Change Anchor Point',
+    volume: 'Change Volume',
+}
+
+const getPropChangeLabel = (propKey) => PROP_CHANGE_LABELS[propKey]
+    || `Change ${propKey ? propKey.charAt(0).toUpperCase() + propKey.slice(1) : 'Transform'}`
+
+const computeNextPropValue = (prop, time, val, isArray, idx, locked) => {
+    if (!isArray) return val
+    let current = getInterpolatedValue(prop, time)
+    if (typeof current === 'number') current = [current, current]
+    const next = [...(current || [0, 0, 0])]
+    const oldVal = next[idx] || 1
+    next[idx] = val
+    if (locked) {
+        const otherIdx = idx === 0 ? 1 : 0
+        next[otherIdx] *= (val / oldVal)
+    }
+    return next
+}
+
+const stopPropagation = (e) => e.stopPropagation()
+
+function CurrentValue({ propData, isArray, idx, trackId, propKey, locked }) {
+    const currentTime = useStore(s => s.currentTime)
+    let currentValue = getInterpolatedValue(propData, currentTime)
+    if (isArray && typeof currentValue === 'number') {
+        currentValue = [currentValue, currentValue]
+    }
+    const displayValue = isArray ? (currentValue?.[idx] ?? 0) : (currentValue ?? 0)
+
+    const handleChange = (val) => {
+        const state = useStore.getState()
+        const time = state.currentTime
+        state.updateActiveComposition(comp => ({
+            ...comp,
+            tracks: comp.tracks.map(t => {
+                if (t.id !== trackId) return t
+                const prop = t.transform?.[propKey]
+                const nextValue = computeNextPropValue(prop, time, val, isArray, idx, locked)
+                return { ...t, transform: { ...t.transform, [propKey]: writePropValueAtTime(prop, nextValue, time) } }
+            })
+        }))
+    }
+
+    return (
+        <ScrubbableInput
+            className={`font-mono min-w-[32px] text-right ${propData?.keyframes?.length > 0 ? 'text-red-400' : 'text-ae-accent'}`}
+            value={displayValue}
+            onDragStart={() => useStore.getState().commitHistory(getPropChangeLabel(propKey))}
+            onChange={handleChange}
+        />
+    )
+}
+
+function KeyframeToggleButton({ trackId, propKey, keyframes }) {
+    const currentTime = useStore(s => s.currentTime)
+    const isOnKeyframe = findKeyframeIndexAtTime(keyframes, currentTime) >= 0
+    const isAnimated = Array.isArray(keyframes) && keyframes.length > 0
+    const stateClass = isOnKeyframe
+        ? 'text-ae-accent opacity-100'
+        : isAnimated ? 'text-ae-accent/70 opacity-90' : 'opacity-50 group-hover:opacity-100'
+
+    return (
+        <button
+            className={`mr-1 flex items-center justify-center w-4 h-4 shrink-0 rounded hover:text-ae-accent hover:bg-white/10 ${stateClass}`}
+            onClick={() => useStore.getState().toggleKeyframe(trackId, propKey)}
+            title={isOnKeyframe ? 'Remove Keyframe at Current Time' : 'Add Keyframe at Current Time'}
+        >
+            <Diamond size={10} className={isOnKeyframe ? 'fill-current' : ''} />
+        </button>
+    )
+}
 
 export default function TimelineTrackHeader({
     activeComp, selectedTrack, headersRef,
@@ -17,12 +99,11 @@ export default function TimelineTrackHeader({
     const accentColor = useStore(s => s.accentColor)
     const collapsedGroups = useStore(s => s.collapsedGroups || {})
     const toggleTrackGroup = useStore(s => s.toggleTrackGroup)
-    const setSelectedTrack = useStore(s => s.setSelectedTrack)
     const selectedTrackIds = useStore(s => s.selectedTrackIds || [])
-    const setSelectedTrackIds = useStore(s => s.setSelectedTrackIds)
     const toggleTrackSelection = useStore(s => s.toggleTrackSelection)
     const selectTrackRange = useStore(s => s.selectTrackRange)
     const trackRowHeight = useStore(s => s.trackRowHeight || 40)
+    const layerPanelWidth = useStore(s => s.timelineLayerPanelWidth)
     const toggleTrackProperty = useStore(s => s.toggleTrackProperty)
     const updateTrackProperty = useStore(s => s.updateTrackProperty)
     const reorderTrack = useStore(s => s.reorderTrack)
@@ -30,115 +111,35 @@ export default function TimelineTrackHeader({
     const assets = useStore(s => s.assets)
     const showCaptionStudio = useStore(s => s.showCaptionStudio)
     const captionStudioLastGroupId = useStore(s => s.captionStudioLastGroupId)
+    const expandedGraphProps = useStore(s => s.expandedGraphProps || [])
+    const colorEditTrackRef = React.useRef(null)
 
-    // Specialized component to prevent full header re-render on playback
-    const CurrentValue = ({ propData, isArray, idx, trackId, propKey, locked }) => {
-        const currentTime = useStore(s => s.currentTime)
-        let currentValue = getInterpolatedValue(propData, currentTime)
-        
-        // Handle backwards compatibility for scale (number -> array)
-        if (isArray && typeof currentValue === 'number') {
-            currentValue = [currentValue, currentValue]
+    const applyTrackColor = (trackId, color) => {
+        const state = useStore.getState()
+        if (colorEditTrackRef.current !== trackId) {
+            state.commitHistory('Change Layer Color')
+            colorEditTrackRef.current = trackId
         }
-        
-        const displayValue = isArray ? (currentValue?.[idx] ?? 0) : (currentValue ?? 0)
-        
-        return (
-            <ScrubbableInput
-                className={`font-mono min-w-[32px] text-right ${propData?.keyframes?.length > 0 ? 'text-red-400' : 'text-ae-accent'}`}
-                value={displayValue}
-                onDragStart={() => {
-                    const label = propKey === 'opacity' ? 'Change Opacity'
-                        : propKey === 'position' ? 'Change Position'
-                        : propKey === 'scale' ? 'Change Scale'
-                        : propKey === 'rotation' ? 'Change Rotation'
-                        : propKey === 'anchorPoint' ? 'Change Anchor Point'
-                        : propKey === 'volume' ? 'Change Volume'
-                        : `Change ${propKey ? propKey.charAt(0).toUpperCase() + propKey.slice(1) : 'Transform'}`;
-                    useStore.getState().commitHistory(label);
-                }}
-                onChange={(val) => {
-                    const time = useStore.getState().currentTime;
-                    const state = useStore.getState();
-                    
-                    state.updateActiveComposition(comp => ({
-                        ...comp,
-                        tracks: comp.tracks.map(t => {
-                            if (t.id === trackId) {
-                                const newProp = { ...t.transform[propKey] }
-                                if (!newProp.keyframes?.length) {
-                                    if (isArray) {
-                                        const prevVals = [...(newProp.value || [0, 0, 0])]
-                                        const oldVal = prevVals[idx] || 1
-                                        newProp.value = prevVals
-                                        newProp.value[idx] = val
-                                        if (locked && oldVal !== 0) {
-                                            const otherIdx = idx === 0 ? 1 : 0
-                                            newProp.value[otherIdx] *= (val / oldVal)
-                                        }
-                                    } else {
-                                        newProp.value = val
-                                    }
-                                } else {
-                                    const kfIdx = newProp.keyframes.findIndex(k => Math.abs(k.time - time) < 0.01)
-                                    if (kfIdx >= 0) {
-                                        if (isArray) {
-                                            const prevVals = [...newProp.keyframes[kfIdx].value]
-                                            const oldVal = prevVals[idx] || 1
-                                            newProp.keyframes[kfIdx].value = prevVals
-                                            newProp.keyframes[kfIdx].value[idx] = val
-                                            if (locked && oldVal !== 0) {
-                                                const otherIdx = idx === 0 ? 1 : 0
-                                                newProp.keyframes[kfIdx].value[otherIdx] *= (val / oldVal)
-                                            }
-                                        } else {
-                                            newProp.keyframes[kfIdx].value = val
-                                        }
-                                    } else {
-                                        // Auto-keyframe: Insert a new keyframe at current time
-                                        const interpolated = getInterpolatedValue(newProp, time)
-                                        let newKfValue = val
-                                        if (isArray) {
-                                            newKfValue = [...(interpolated || [0, 0, 0])]
-                                            const oldVal = newKfValue[idx] || 1
-                                            newKfValue[idx] = val
-                                            if (locked && oldVal !== 0) {
-                                                const otherIdx = idx === 0 ? 1 : 0
-                                                newKfValue[otherIdx] *= (val / oldVal)
-                                            }
-                                        }
-                                        const newKf = { id: 'k' + Date.now() + Math.random(), time: time, value: newKfValue, easing: 'linear' }
-                                        newProp.keyframes = [...newProp.keyframes, newKf].sort((a, b) => a.time - b.time)
-                                    }
-                                }
-                                return { ...t, transform: { ...t.transform, [propKey]: newProp } }
-                            }
-                            return t
-                        })
-                    }))
-                }}
-            />
-        )
+        state.updateActiveComposition(comp => ({
+            ...comp,
+            tracks: comp.tracks.map(t => t.id === trackId ? { ...t, color } : t)
+        }))
     }
 
-    const [propLocks, setPropLocks] = React.useState({});
+    const renderGraphSpacer = (trackId, propKey) => (
+        expandedGraphProps.includes(`${trackId}-${propKey}-null`)
+            ? <div className="w-full border-b border-white/5 bg-black/20 shrink-0" style={{ height: `${GRAPH_EDITOR_HEIGHT}px` }} />
+            : null
+    )
 
-    // Helper for rendering expanded transform properties
     const renderInlineProperty = (trackId, transform, propName, propKey, isArray = false, idx = null, suffix = '') => {
         const propData = transform[propKey]
-        const hasKeyframes = propData?.keyframes?.length > 0
-        const expandedGraphProps = useStore.getState().expandedGraphProps
-        const toggleKeyframe = useStore.getState().toggleKeyframe
         const toggleGraphProp = useStore.getState().toggleGraphProp
 
         return (
+            <React.Fragment key={propKey}>
             <div className="h-5 flex items-center pl-10 pr-2 border-b border-white/5 text-2xs text-ae-muted group overflow-hidden shrink-0">
-                <button
-                    className={`mr-1 flex items-center justify-center w-4 h-4 shrink-0 rounded hover:text-ae-accent hover:bg-white/10 ${hasKeyframes ? 'text-ae-accent opacity-100' : 'opacity-50 group-hover:opacity-100'}`}
-                    onClick={() => toggleKeyframe(trackId, propKey)}
-                >
-                    <Diamond size={10} className={hasKeyframes ? 'fill-current' : ''} />
-                </button>
+                <KeyframeToggleButton trackId={trackId} propKey={propKey} keyframes={propData?.keyframes} />
                 <button
                     className={`mr-1 flex items-center justify-center w-4 h-4 shrink-0 rounded hover:text-ae-accent hover:bg-white/10 ${expandedGraphProps.includes(`${trackId}-${propKey}-${idx}`) ? 'text-ae-accent' : 'opacity-50 group-hover:opacity-100'}`}
                     onClick={() => toggleGraphProp(trackId, propKey, idx)}
@@ -152,25 +153,19 @@ export default function TimelineTrackHeader({
                     <span className="text-ae-muted/50 text-[10px] w-3 text-left">{suffix}</span>
                 </div>
             </div>
+            {renderGraphSpacer(trackId, propKey)}
+            </React.Fragment>
         )
     }
 
-    const renderVectorProperty = (trackId, transform, propName, propKey, hasLock = false, suffix = '') => {
+    const renderVectorProperty = (trackId, transform, propName, propKey, hasLock = false) => {
         const propData = transform[propKey]
-        const hasKeyframes = propData?.keyframes?.length > 0
-        const toggleKeyframe = useStore.getState().toggleKeyframe
         const toggleGraphProp = useStore.getState().toggleGraphProp
-        const expandedGraphProps = useStore.getState().expandedGraphProps
-        const isLocked = propLocks[`${trackId}-${propKey}`] ?? hasLock
 
         return (
+            <React.Fragment key={propKey}>
             <div className="h-5 flex items-center pl-10 pr-2 border-b border-white/5 text-2xs text-ae-muted group overflow-hidden shrink-0">
-                <button
-                    className={`mr-1 flex items-center justify-center w-4 h-4 shrink-0 rounded hover:text-ae-accent hover:bg-white/10 ${hasKeyframes ? 'text-ae-accent opacity-100' : 'opacity-50 group-hover:opacity-100'}`}
-                    onClick={() => toggleKeyframe(trackId, propKey)}
-                >
-                    <Diamond size={10} className={hasKeyframes ? 'fill-current' : ''} />
-                </button>
+                <KeyframeToggleButton trackId={trackId} propKey={propKey} keyframes={propData?.keyframes} />
                 <button
                     className={`mr-1 flex items-center justify-center w-4 h-4 shrink-0 rounded hover:text-ae-accent hover:bg-white/10 ${expandedGraphProps.includes(`${trackId}-${propKey}-null`) ? 'text-ae-accent' : 'opacity-50 group-hover:opacity-100'}`}
                     onClick={() => toggleGraphProp(trackId, propKey, null)}
@@ -182,15 +177,29 @@ export default function TimelineTrackHeader({
                 <div className="shrink-0 flex gap-2 items-center justify-end ml-2 mr-2">
                     <div className="flex items-center">
                         <span className="text-ae-muted/30 mr-1">X</span>
-                        <CurrentValue propData={propData} isArray={true} idx={0} trackId={trackId} propKey={propKey} locked={isLocked} />
+                        <CurrentValue propData={propData} isArray={true} idx={0} trackId={trackId} propKey={propKey} locked={hasLock} />
                     </div>
                     <div className="flex items-center">
                         <span className="text-ae-muted/30 mr-1">Y</span>
-                        <CurrentValue propData={propData} isArray={true} idx={1} trackId={trackId} propKey={propKey} locked={isLocked} />
+                        <CurrentValue propData={propData} isArray={true} idx={1} trackId={trackId} propKey={propKey} locked={hasLock} />
                     </div>
                 </div>
             </div>
+            {renderGraphSpacer(trackId, propKey)}
+            </React.Fragment>
         )
+    }
+
+    const renderGenericProperty = (track, propKey) => {
+        const maskMatch = (track.masks || []).flatMap(mask => MASK_PROPERTIES.map(p => ({ mask, p })))
+            .find(({ mask, p }) => getMaskPropKey(mask.id, p.suffix) === propKey)
+        if (maskMatch) {
+            const maskIndex = track.masks.indexOf(maskMatch.mask)
+            return renderInlineProperty(track.id, track.transform, `Mask ${maskIndex + 1} ${maskMatch.p.label}`, propKey, false, null, maskMatch.p.unit)
+        }
+        const value = getInterpolatedValue(track.transform?.[propKey], 0)
+        if (Array.isArray(value)) return renderVectorProperty(track.id, track.transform, propKey, propKey)
+        return renderInlineProperty(track.id, track.transform, propKey, propKey, false, null, '')
     }
 
     const getContrastColor = (hex) => {
@@ -205,14 +214,14 @@ export default function TimelineTrackHeader({
 
     if (!activeComp) {
         return (
-            <div ref={headersRef} className="w-[380px] bg-ae-panel border-r border-ae-border overflow-hidden shrink-0 pb-10 z-50 relative">
+            <div ref={headersRef} className="bg-ae-panel border-r border-ae-border overflow-hidden shrink-0 pb-10 z-50 relative" style={{ width: `${layerPanelWidth}px` }}>
                 <div className="p-2 text-2xs text-ae-muted text-center mt-8">No Composition</div>
             </div>
         )
     }
 
     return (
-        <div ref={headersRef} className="w-[380px] bg-ae-panel border-r border-ae-border overflow-hidden shrink-0 pb-10 z-50 relative flex flex-col" onClick={() => { toggleTrackSelection(null, false); useStore.getState().setSelectedClip(null); }}>
+        <div ref={headersRef} className="bg-ae-panel border-r border-ae-border overflow-hidden shrink-0 pb-10 z-50 relative flex flex-col" style={{ width: `${layerPanelWidth}px` }} onClick={() => { toggleTrackSelection(null, false); useStore.getState().setSelectedClip(null); }}>
             {activeComp.tracks?.map((track, i) => {
                 const isSelected = selectedTrack === track.id || selectedTrackIds.includes(track.id)
                 const isCaptionBatch = isTrackInActiveCaptionBatch(track, showCaptionStudio, captionStudioLastGroupId)
@@ -367,14 +376,16 @@ export default function TimelineTrackHeader({
                                 <input
                                     type="color"
                                     value={track.color || '#2D8CFF'}
-                                    onChange={(e) => updateTrackProperty(track.id, 'color', e.target.value)}
+                                    onChange={(e) => applyTrackColor(track.id, e.target.value)}
+                                    onBlur={() => { colorEditTrackRef.current = null }}
+                                    onClick={stopPropagation}
                                     className="absolute -inset-2 w-8 h-8 cursor-pointer opacity-0"
                                 />
                                 <div className="w-full h-full pointer-events-none" style={{ backgroundColor: track.color || '#2D8CFF' }} />
                             </div>
 
                             {/* Track Name & Caption Badge */}
-                            <div className="flex items-center gap-1 w-28 mr-2 shrink-0 overflow-hidden">
+                            <div className="flex items-center gap-1 flex-1 min-w-[40px] mr-2 overflow-hidden">
                                 {track.isCaption && (
                                     <span title="Auto-Generated Caption Layer" className="shrink-0 text-ae-accent">
                                         <Sparkles size={10} className="fill-ae-accent/30" />
@@ -387,7 +398,7 @@ export default function TimelineTrackHeader({
 
                             {/* 🔗 PARENT DROPDOWN */}
                             {!isPureAudioTrack && (
-                            <div className="flex-1 flex justify-end">
+                            <div className="shrink-0 flex justify-end">
                                 <div className="flex items-center gap-1 group/parent" title="Link to Parent Layer">
                                     <svg className={`w-3 h-3 ${track.parentId ? 'opacity-100' : 'opacity-20'} transition-opacity`} style={{ color: rowTextColor || 'var(--ae-muted)' }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                                         <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" strokeLinecap="round" strokeLinejoin="round"/>
@@ -424,7 +435,7 @@ export default function TimelineTrackHeader({
 
                             if (hasVisiblePropsFilter) {
                                 return (
-                                    <div className="flex flex-col bg-ae-surface/30 border-b border-ae-border">
+                                    <div className="flex flex-col bg-ae-surface/30 border-b border-ae-border" onClick={stopPropagation}>
                                         {track.visibleProps.map(propKey => {
                                             if (propKey === 'position') return <React.Fragment key={propKey}>{renderVectorProperty(track.id, track.transform, 'Position', 'position', false, 'px')}</React.Fragment>;
                                             if (propKey === 'scale') return <React.Fragment key={propKey}>{renderVectorProperty(track.id, track.transform, 'Scale', 'scale', true, '%')}</React.Fragment>;
@@ -461,14 +472,14 @@ export default function TimelineTrackHeader({
                                                     }
                                                 }
                                             }
-                                            return null;
+                                            return <React.Fragment key={propKey}>{renderGenericProperty(track, propKey)}</React.Fragment>;
                                         })}
                                     </div>
                                 );
                             }
 
                             return (
-                                <div className="flex flex-col bg-ae-surface/30 border-b border-ae-border">
+                                <div className="flex flex-col bg-ae-surface/30 border-b border-ae-border" onClick={stopPropagation}>
                                     {/* TEXT GROUP (for Text Layers) - Collapsed by default */}
                                     {track.type === 'text' && (
                                         <>
@@ -649,10 +660,10 @@ export default function TimelineTrackHeader({
                                             {isGroupOpen(track.id, 'Masks', true) && track.masks.map((mask, mIdx) => (
                                                 <React.Fragment key={mask.id || mIdx}>
                                                     <div
-                                                        onClick={() => toggleTrackGroup(track.id, `Mask-${mask.id || mIdx}`, true)}
+                                                        onClick={() => toggleTrackGroup(track.id, getMaskGroupKey(mask, mIdx), true)}
                                                         className="pl-8 pr-2 h-5 bg-black/30 border-b border-white/5 text-[10px] font-semibold flex items-center gap-1 cursor-pointer hover:bg-white/5 select-none transition-colors"
                                                     >
-                                                        {isGroupOpen(track.id, `Mask-${mask.id || mIdx}`, true) ? (
+                                                        {isGroupOpen(track.id, getMaskGroupKey(mask, mIdx), true) ? (
                                                             <ChevronDown className="w-3 h-3 text-amber-300" />
                                                         ) : (
                                                             <ChevronRight className="w-3 h-3 text-ae-muted" />
@@ -661,15 +672,9 @@ export default function TimelineTrackHeader({
                                                         <span className="uppercase tracking-wider text-amber-300 font-mono text-[9px] truncate">Mask {mIdx + 1} ({mask.type})</span>
                                                     </div>
 
-                                                    {isGroupOpen(track.id, `Mask-${mask.id || mIdx}`, true) && (
-                                                        <>
-                                                            {renderInlineProperty(track.id, track.transform, 'Position X', `mask_${mask.id}_x`, false, null, 'px')}
-                                                            {renderInlineProperty(track.id, track.transform, 'Position Y', `mask_${mask.id}_y`, false, null, 'px')}
-                                                            {renderInlineProperty(track.id, track.transform, 'Width', `mask_${mask.id}_width`, false, null, 'px')}
-                                                            {renderInlineProperty(track.id, track.transform, 'Height', `mask_${mask.id}_height`, false, null, 'px')}
-                                                            {renderInlineProperty(track.id, track.transform, 'Expansion', `mask_${mask.id}_expansion`, false, null, '%')}
-                                                        </>
-                                                    )}
+                                                    {isGroupOpen(track.id, getMaskGroupKey(mask, mIdx), true) && MASK_PROPERTIES.map(({ suffix, label, unit }) => (
+                                                        renderInlineProperty(track.id, track.transform, label, getMaskPropKey(mask.id, suffix), false, null, unit)
+                                                    ))}
                                                 </React.Fragment>
                                             ))}
                                         </>

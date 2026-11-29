@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
 import useStore from '../store/useStore';
 import { generateProjectId, getRecentProjects, loadProjectFromLocal, deleteProject } from '../store/storage';
 
 export default function ProjectManager() {
     const projectId = useStore(state => state.projectId);
-    const setProjectDetails = useStore(state => state.setProjectDetails);
     const loadProjectState = useStore(state => state.loadProjectState);
     const resetProjectState = useStore(state => state.resetProjectState);
     const setStatusMessage = useStore(state => state.setStatusMessage);
@@ -62,9 +62,15 @@ export default function ProjectManager() {
             cancelText: 'Cancel',
             variant: 'danger',
             onConfirm: async () => {
-                await deleteProject(id);
-                refreshRecent();
-                addToast('Project deleted successfully.', 'info', 'Project Deleted');
+                try {
+                    await deleteProject(id);
+                    addToast('Project deleted successfully.', 'info', 'Project Deleted');
+                } catch (err) {
+                    console.error('Failed to delete project:', err);
+                    addToast('Could not delete the project from local storage.', 'error', 'Delete Failed');
+                } finally {
+                    refreshRecent();
+                }
             }
         });
     };
@@ -117,7 +123,7 @@ export default function ProjectManager() {
                                             title="Delete Project"
                                             onClick={(e) => handleDeleteProject(e, p.id)}
                                         >
-                                            ✕
+                                            <X size={14} />
                                         </button>
                                     </div>
                                 ))

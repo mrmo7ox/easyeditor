@@ -5,22 +5,25 @@
  */
 import React from 'react'
 import useStore from '../../store/useStore'
+import { getKeyframeSides, getKeyframeHalfPath } from '../../utils/keyframeShape'
 import InlineGraphEditor from '../GraphEditor'
+import { GRAPH_EDITOR_HEIGHT } from '../../utils/graphEditorModel'
 import AudioWaveform from './AudioWaveform'
 import { LAYER_TYPES, LAYER_META } from '../../layers/LayerTypes'
 import { Trash2, RefreshCw, Film, Volume2 } from 'lucide-react'
 import { isTrackInActiveCaptionBatch } from '../../utils/captionBatch'
+import { isKeyframeSelected } from '../../hooks/keyframeSelection'
+import { MASK_PROPERTIES, getMaskPropKey, getMaskGroupKey } from '../../hooks/maskProperties'
 
 export default function TimelineTrackArea({
-    activeComp, zoom, currentTime, selectedClip, selectedTrack,
+    activeComp, zoom, selectedClip, selectedTrack,
     selectedKeyframes, trackAreaRef, trackRefs,
-    handleAssetDrop, handleScroll, handleWheel, handleMarqueeStart,
+    handleAssetDrop, handleScroll, handleMarqueeStart,
     handleClipInteraction, handleKeyframeInteraction, handleEmptyAreaContextMenu
 }) {
     const accentColor = useStore(s => s.accentColor)
     const expandedGraphProps = useStore(s => s.expandedGraphProps || [])
     const collapsedGroups = useStore(s => s.collapsedGroups || {})
-    const setKeyframeEasing = useStore(s => s.setKeyframeEasing)
     const assets = useStore(s => s.assets)
     const selectedTrackIds = useStore(s => s.selectedTrackIds || [])
     const trackRowHeight = useStore(s => s.trackRowHeight || 40)
@@ -29,21 +32,24 @@ export default function TimelineTrackArea({
     const captionStudioLastGroupId = useStore(s => s.captionStudioLastGroupId)
     const [replaceModalData, setReplaceModalData] = React.useState(null)
 
-    const renderKeyframes = (track, propName, propData, idx = null) => {
+    const renderKeyframes = (track, propName, propData) => {
         if (!propData?.keyframes || propData.keyframes.length === 0) return null
-        return propData.keyframes.map(kf => {
-            const isSelected = selectedKeyframes.some(sk => sk.keyframeId === kf.id)
+        const sortedKeyframes = [...propData.keyframes].sort((a, b) => a.time - b.time)
+        return sortedKeyframes.map((kf, kfIndex) => {
+            const isSelected = isKeyframeSelected(selectedKeyframes, track.id, propName, kf.id)
+            const { incoming, outgoing } = getKeyframeSides(sortedKeyframes, kfIndex)
+            const fillColor = isSelected ? accentColor : '#9ca3af'
             return (
                 <div
                     key={kf.id}
                     data-track={track.id}
                     data-prop={propName}
                     data-id={kf.id}
-                    className="kf-diamond absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rotate-45 cursor-move z-30 transition-transform hover:scale-125"
+                    className="kf-diamond absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 cursor-move z-30 transition-transform hover:scale-125"
+                    title={`In: ${incoming} / Out: ${outgoing}`}
                     style={{
                         left: `${kf.time * zoom}px`,
-                        backgroundColor: isSelected ? accentColor : '#9ca3af',
-                        boxShadow: isSelected ? `0 0 4px ${accentColor}` : 'none'
+                        filter: isSelected ? `drop-shadow(0 0 3px ${accentColor})` : 'none'
                     }}
                     onMouseDown={(e) => handleKeyframeInteraction(e, track, propName, kf)}
                     onContextMenu={(e) => {
@@ -51,7 +57,7 @@ export default function TimelineTrackArea({
                         e.stopPropagation()
                         // First select this keyframe so setKeyframeEasing / deleteSelectedKeyframes targets it
                         const store = useStore.getState();
-                        if (!store.selectedKeyframes.some(sk => sk.keyframeId === kf.id)) {
+                        if (!isKeyframeSelected(store.selectedKeyframes, track.id, propName, kf.id)) {
                             store.setSelectedKeyframes([{ trackId: track.id, propKey: propName, keyframeId: kf.id }]);
                         }
                         store.setContextMenu({
@@ -71,7 +77,12 @@ export default function TimelineTrackArea({
                             ]
                         })
                     }}
-                />
+                >
+                    <svg width="12" height="12" viewBox="0 0 12 12" className="pointer-events-none block">
+                        <path d={getKeyframeHalfPath(incoming)} fill={fillColor} />
+                        <path d={getKeyframeHalfPath(outgoing)} fill={fillColor} transform="translate(12 0) scale(-1 1)" />
+                    </svg>
+                </div>
             )
         })
     }
@@ -80,22 +91,22 @@ export default function TimelineTrackArea({
         const id = `${track.id}-${propName}-${idx}`
         if (!expandedGraphProps.includes(id)) return null
         return (
-            <div className="h-[120px] w-full relative border-b border-white/5 bg-[#141414]">
+            <div className="w-full relative border-b border-white/5 bg-[#141414]" style={{ height: `${GRAPH_EDITOR_HEIGHT}px` }}>
                 <InlineGraphEditor track={track} propKey={propName} idx={idx} activeComp={activeComp} />
             </div>
         )
     }
 
-    const renderExpandedPropRow = (track, propName, isArray = false, idx = null) => {
+    const renderExpandedPropRow = (track, propName) => {
         const propData = track.transform[propName]
-        const hasGraph = expandedGraphProps.includes(`${track.id}-${propName}-${idx}`)
+        const hasGraph = expandedGraphProps.includes(`${track.id}-${propName}-null`)
         return (
-            <React.Fragment key={`${propName}-${idx}`}>
-                <div className="h-6 w-full relative border-b border-white/5 bg-ae-panel/20">
+            <React.Fragment key={propName}>
+                <div className="h-5 w-full relative border-b border-white/5 bg-ae-panel/20">
                     <div className="absolute inset-0 bg-white/5 opacity-0 hover:opacity-100 pointer-events-none transition-opacity" />
-                    {renderKeyframes(track, propName, propData, idx)}
+                    {renderKeyframes(track, propName, propData)}
                 </div>
-                {hasGraph && renderGraphEditor(track, propName, propData, idx)}
+                {hasGraph && renderGraphEditor(track, propName, propData, null)}
             </React.Fragment>
         )
     }
@@ -160,7 +171,7 @@ export default function TimelineTrackArea({
                     return (
                         <div
                             key={track.id}
-                            ref={el => { if (el) trackRefs.current[track.id] = el }}
+                            ref={el => { if (el) trackRefs.current[track.id] = el; else delete trackRefs.current[track.id] }}
                             className="flex flex-col relative"
                         >
                             <div
@@ -381,6 +392,20 @@ export default function TimelineTrackArea({
                                                 ))}
                                             </>
                                         )}
+
+                                        {track.masks && track.masks.length > 0 && (
+                                            <>
+                                                <div className="h-5 bg-black/40 border-b border-white/5" />
+                                                {isGroupOpen(track.id, 'Masks', true) && track.masks.map((mask, mIdx) => (
+                                                    <React.Fragment key={mask.id || mIdx}>
+                                                        <div className="h-5 bg-black/30 border-b border-white/5" />
+                                                        {isGroupOpen(track.id, getMaskGroupKey(mask, mIdx), true) && MASK_PROPERTIES.map(({ suffix }) => (
+                                                            renderExpandedPropRow(track, getMaskPropKey(mask.id, suffix))
+                                                        ))}
+                                                    </React.Fragment>
+                                                ))}
+                                            </>
+                                        )}
                                     </div>
                                 );
                             })()}
@@ -390,7 +415,7 @@ export default function TimelineTrackArea({
             </div>
             {/* Replace Asset Picker Modal */}
             {replaceModalData && (
-                <div className="fixed inset-0 bg-black/60 z-[200] flex items-center justify-center select-none" onClick={() => setReplaceModalData(null)}>
+                <div role="dialog" aria-modal="true" className="fixed inset-0 bg-black/60 z-[200] flex items-center justify-center select-none" onClick={() => setReplaceModalData(null)}>
                     <div className="bg-ae-panel border border-ae-border rounded-lg w-[420px] max-h-[400px] shadow-2xl flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
                         <div className="h-10 border-b border-ae-border flex items-center justify-between px-4 bg-ae-surface">
                             <span className="font-semibold text-xs text-ae-text flex items-center gap-1.5">

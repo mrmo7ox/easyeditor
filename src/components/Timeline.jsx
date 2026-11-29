@@ -5,10 +5,54 @@ import TimelineTransport from './timeline/TimelineTransport'
 import TimelineRuler from './timeline/TimelineRuler'
 import TimelineTrackHeader from './timeline/TimelineTrackHeader'
 import TimelineTrackArea from './timeline/TimelineTrackArea'
+import useResize from '../hooks/useResize'
+import { formatTimecode } from '../utils'
+import { Settings, X } from 'lucide-react'
 
-function PlayheadOverlay({ activeComp, zoom, scrollLeft, playheadRef, handleRulerMouseDown }) {
+function LayerPanelResizeHandle() {
+    const layerPanelWidth = useStore(state => state.timelineLayerPanelWidth)
+    const setTimelineLayerPanelWidth = useStore(state => state.setTimelineLayerPanelWidth)
+    const startWidthRef = useRef(layerPanelWidth)
+    const { onMouseDown } = useResize({
+        direction: 'horizontal',
+        onResize: (delta) => setTimelineLayerPanelWidth(startWidthRef.current + delta)
+    })
+
+    return (
+        <div
+            className="absolute top-0 bottom-0 w-1.5 -translate-x-1/2 cursor-col-resize z-[61] hover:bg-ae-accent/60 active:bg-ae-accent transition-colors"
+            style={{ left: `${layerPanelWidth}px` }}
+            title="Drag to resize the layer panel"
+            onMouseDown={(e) => {
+                startWidthRef.current = layerPanelWidth
+                onMouseDown(e)
+            }}
+            onDoubleClick={() => setTimelineLayerPanelWidth(null)}
+        />
+    )
+}
+
+function CurrentTimeDisplay({ activeComp }) {
     const currentTime = useStore(state => state.currentTime)
     const accentColor = useStore(state => state.accentColor)
+    if (!activeComp) return null
+    const fps = activeComp.fps || 30
+    return (
+        <div className="flex flex-col justify-center leading-none select-none">
+            <span className="font-mono text-sm font-semibold tabular-nums" style={{ color: accentColor }}>
+                {formatTimecode(currentTime, fps)}
+            </span>
+            <span className="font-mono text-[9px] text-ae-muted tabular-nums mt-0.5">
+                {Math.round(currentTime * fps).toString().padStart(5, '0')} ({fps} fps)
+            </span>
+        </div>
+    )
+}
+
+function PlayheadOverlay({ activeComp, zoom, scrollLeft, handleRulerMouseDown }) {
+    const currentTime = useStore(state => state.currentTime)
+    const accentColor = useStore(state => state.accentColor)
+    const layerPanelWidth = useStore(state => state.timelineLayerPanelWidth)
     if (!activeComp) return null
 
     const playheadPx = currentTime * zoom - scrollLeft;
@@ -17,22 +61,19 @@ function PlayheadOverlay({ activeComp, zoom, scrollLeft, playheadRef, handleRule
 
     return (
         <div className="absolute top-0 bottom-0 pointer-events-none z-[60] flex overflow-visible" style={{ left: 0, right: 0 }}>
-            <div className="w-[380px] shrink-0 h-full border-r border-transparent" />
+            <div className="shrink-0 h-full border-r border-transparent" style={{ width: `${layerPanelWidth}px` }} />
             <div className="flex-1 relative h-full overflow-visible">
                 <div
-                    ref={playheadRef}
                     className="absolute top-0 bottom-0 w-px z-[60] pointer-events-none"
                     style={{ backgroundColor: accentColor, left: `${playheadPx}px` }}
                 >
-                    <div
-                        className="absolute -top-[23px] -translate-x-1/2 cursor-ew-resize pointer-events-auto flex flex-col items-center drop-shadow-md group"
+                    <svg
+                        className="absolute -top-[22px] -translate-x-1/2 cursor-ew-resize pointer-events-auto drop-shadow"
+                        width="11" height="12" viewBox="0 0 11 12"
                         onMouseDown={handleRulerMouseDown}
                     >
-                        <div className="text-white text-[9px] font-mono px-1.5 py-0.5 rounded-sm shadow-md whitespace-nowrap select-none font-bold tracking-tight border border-white/20 transition-colors" style={{ backgroundColor: accentColor }}>
-                            {currentTime.toFixed(2)}s
-                        </div>
-                        <div className="w-0 h-0 border-l-[5px] border-l-transparent border-r-[5px] border-r-transparent border-t-[6px]" style={{ borderTopColor: accentColor }} />
-                    </div>
+                        <path d="M0 0H11V7L5.5 12L0 7Z" fill={accentColor} />
+                    </svg>
                 </div>
             </div>
         </div>
@@ -48,28 +89,13 @@ export default function Timeline() {
     const closeComposition = useStore(state => state.closeComposition)
     
     // Extracted state for playback and view
-    const accentColor = useStore(state => state.accentColor)
+    const layerPanelWidth = useStore(state => state.timelineLayerPanelWidth)
     const zoom = useStore(state => state.zoom)
-    const trackRowHeight = useStore(state => state.trackRowHeight || 40)
-    const setTrackRowHeight = useStore(state => state.setTrackRowHeight)
-    const tickTime = useStore(state => state.tickTime)
     const selectedClip = useStore(state => state.selectedClip)
     const selectedTrack = useStore(state => state.selectedTrack)
     const selectedKeyframes = useStore(state => state.selectedKeyframes)
-    const setSelectedKeyframes = useStore(state => state.setSelectedKeyframes)
     const workArea = useStore(state => state.workArea)
-
-    // Deselect keyframes when clicking anywhere away from keyframes
-    useEffect(() => {
-        if (!selectedKeyframes || selectedKeyframes.length === 0) return;
-        const handleGlobalMouseDown = (e) => {
-            if (e.target.closest('.kf-diamond')) return;
-            if (e.target.closest('.fixed')) return;
-            setSelectedKeyframes([]);
-        };
-        window.addEventListener('mousedown', handleGlobalMouseDown);
-        return () => window.removeEventListener('mousedown', handleGlobalMouseDown);
-    }, [selectedKeyframes, setSelectedKeyframes]);
+    const isPlaying = useStore(state => state.isPlaying)
 
     // Local UI state
     const [marquee, setMarquee] = useState(null)
@@ -80,7 +106,6 @@ export default function Timeline() {
     const trackAreaRef = useRef(null)
     const rulerRef = useRef(null)
     const headersRef = useRef(null)
-    const playheadRef = useRef(null)
     const trackRefs = useRef({})
 
     // Initialize custom hook with all event handlers
@@ -90,10 +115,10 @@ export default function Timeline() {
     })
 
     // Playback loop (UI updates only, global time ticked by App.jsx)
+    const activeCompId = activeComp?.id
+
     useEffect(() => {
-        // Only run loop if playing
-        const state = useStore.getState();
-        if (!state.isPlaying || !activeComp) return;
+        if (!isPlaying || !activeCompId) return;
         
         let rafId;
         
@@ -113,7 +138,7 @@ export default function Timeline() {
         }
         rafId = requestAnimationFrame(loop);
         return () => cancelAnimationFrame(rafId);
-    }, [useStore(state => state.isPlaying), activeComp?.id]);
+    }, [isPlaying, activeCompId]);
 
     // Scroll synchronization
     const handleScroll = (e) => {
@@ -122,7 +147,6 @@ export default function Timeline() {
         setScrollLeft(left)
         if (rulerRef.current) rulerRef.current.scrollLeft = left
         if (headersRef.current) headersRef.current.scrollTop = top
-        if (playheadRef.current) playheadRef.current.style.transform = `translateX(-${left}px)`
     }
 
     const handleWheel = React.useCallback((e) => {
@@ -166,7 +190,6 @@ export default function Timeline() {
             const clampedScroll = Math.max(0, targetScrollLeft)
             trackAreaRef.current.scrollLeft = clampedScroll
             if (rulerRef.current) rulerRef.current.scrollLeft = clampedScroll
-            if (playheadRef.current) playheadRef.current.style.transform = `translateX(-${clampedScroll}px)`
         } else {
             useStore.getState().setZoom(newZoom)
         }
@@ -216,7 +239,6 @@ export default function Timeline() {
                 const clampedScroll = Math.max(0, targetScrollLeft);
                 trackAreaRef.current.scrollLeft = clampedScroll;
                 if (rulerRef.current) rulerRef.current.scrollLeft = clampedScroll;
-                if (playheadRef.current) playheadRef.current.style.transform = `translateX(-${clampedScroll}px)`;
             } else {
                 useStore.getState().setZoom(newZoom);
             }
@@ -238,6 +260,25 @@ export default function Timeline() {
                         <div
                             key={compId}
                             onClick={() => setActiveCompositionId(compId)}
+                            onContextMenu={(e) => {
+                                e.preventDefault()
+                                e.stopPropagation()
+                                useStore.getState().setContextMenu({
+                                    x: e.clientX, y: e.clientY,
+                                    options: [
+                                        {
+                                            label: 'Composition Settings...',
+                                            icon: <Settings size={14} />,
+                                            onClick: () => useStore.getState().setEditingCompId(compId)
+                                        },
+                                        {
+                                            label: 'Close Composition',
+                                            icon: <X size={14} />,
+                                            onClick: () => closeComposition(compId)
+                                        }
+                                    ]
+                                })
+                            }}
                             className={`flex items-center gap-1.5 px-3 h-full border-r border-ae-border cursor-pointer transition-colors ${isActive ? 'bg-ae-active text-white' : 'bg-ae-surface text-ae-muted hover:text-ae-text'}`}
                         >
                             <span></span>
@@ -253,53 +294,15 @@ export default function Timeline() {
 
             {/* Ruler Row */}
             <div 
-                className="h-8 bg-ae-ruler border-b border-ae-border relative flex items-end overflow-hidden shrink-0"
+                className="h-9 bg-ae-ruler border-b border-ae-border relative flex items-end overflow-hidden shrink-0"
                 onMouseDownCapture={() => {
                     if (useStore.getState().isPlaying) {
                         useStore.getState().setIsPlaying(false)
                     }
                 }}
             >
-                <div className="w-[380px] bg-ae-panel border-r border-ae-border h-full shrink-0 flex items-center justify-between px-2 text-[10px] text-ae-muted">
-                    {activeComp ? (
-                        <div className="flex items-center gap-1.5">
-                            <button
-                                className={`p-1 rounded transition-colors border ${activeComp.motionBlurEnabled ? 'text-white' : 'text-ae-muted border-transparent hover:bg-white/10 hover:text-white'}`}
-                                style={activeComp.motionBlurEnabled ? { backgroundColor: accentColor, borderColor: accentColor } : {}}
-                                onClick={() => { useStore.getState().commitHistory(); useStore.getState().updateActiveComposition(c => ({ ...c, motionBlurEnabled: !c.motionBlurEnabled })) }}
-                                title="Enable Global Motion Blur"
-                            >
-                                <svg width="12" height="12" viewBox="0 0 24 24"><circle cx="8" cy="12" r="4" fill="currentColor" opacity="0.5" /><circle cx="12" cy="12" r="4" fill="currentColor" opacity="0.7" /><circle cx="16" cy="12" r="4" fill="currentColor" /></svg>
-                            </button>
-                            <span className="truncate font-semibold text-ae-text">Switches</span>
-                        </div>
-                    ) : <div />}
-
-                    {/* Track Row Height Presets */}
-                    <div className="flex items-center gap-1.5">
-                        <div className="flex items-center gap-1 bg-black/40 px-1.5 py-0.5 rounded border border-ae-border/60">
-                            <span className="text-[9px] text-ae-muted font-mono">Row:</span>
-                            {[
-                                { label: 'S', height: 24, title: 'Small row height (24px)' },
-                                { label: 'M', height: 40, title: 'Medium row height (40px)' },
-                                { label: 'L', height: 64, title: 'Large row height (64px)' }
-                            ].map(preset => (
-                                <button
-                                    key={preset.label}
-                                    type="button"
-                                    onClick={() => setTrackRowHeight(preset.height)}
-                                    title={preset.title}
-                                    className={`px-1.5 py-0.5 rounded text-[9px] font-mono font-bold transition-colors ${
-                                        trackRowHeight === preset.height
-                                            ? 'bg-ae-accent text-white'
-                                            : 'text-ae-muted hover:text-white hover:bg-white/10'
-                                    }`}
-                                >
-                                    {preset.label}
-                                </button>
-                            ))}
-                        </div>
-                    </div>
+                <div className="bg-ae-panel border-r border-ae-border h-full shrink-0 flex items-center px-3" style={{ width: `${layerPanelWidth}px` }}>
+                    <CurrentTimeDisplay activeComp={activeComp} />
                 </div>
                 <TimelineRuler 
                     activeComp={activeComp} zoom={zoom} scrollLeft={scrollLeft} rulerRef={rulerRef} trackAreaWidth={trackAreaWidth}
@@ -317,9 +320,10 @@ export default function Timeline() {
                     }
                 }}
             >
+                <LayerPanelResizeHandle />
                 <PlayheadOverlay 
-                    activeComp={activeComp} zoom={zoom} scrollLeft={scrollLeft} 
-                    playheadRef={playheadRef} handleRulerMouseDown={handlers.handleRulerMouseDown} 
+                    activeComp={activeComp} zoom={zoom} scrollLeft={scrollLeft}
+                    handleRulerMouseDown={handlers.handleRulerMouseDown}
                 />
 
                 <TimelineTrackHeader 
@@ -331,7 +335,7 @@ export default function Timeline() {
                     activeComp={activeComp} zoom={zoom} selectedClip={selectedClip} 
                     selectedTrack={selectedTrack} selectedKeyframes={selectedKeyframes} 
                     trackAreaRef={trackAreaRef} trackRefs={trackRefs}
-                    handleAssetDrop={handlers.handleAssetDrop} handleScroll={handleScroll} handleWheel={handleWheel} 
+                    handleAssetDrop={handlers.handleAssetDrop} handleScroll={handleScroll}
                     handleMarqueeStart={(e) => handlers.handleMarqueeStart(e, setMarquee)}
                     handleClipInteraction={handlers.handleClipInteraction}
                     handleKeyframeInteraction={handlers.handleKeyframeInteraction}

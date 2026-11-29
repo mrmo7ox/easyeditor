@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import useStore from '../store/useStore'
+import { getProjectSaveLocation } from '../store/storage'
 
 function getRelativeSavedTime(lastSavedAt) {
     if (!lastSavedAt) return 'Saved'
@@ -20,8 +21,18 @@ export default function StatusBar() {
   const lastSavedAt = useStore(state => state.lastSavedAt)
   const saveError = useStore(state => state.saveError)
   const activeComp = useStore(state => state.getActiveComposition())
+  const projectId = useStore(state => state.projectId)
 
   const [, setTick] = useState(0)
+  const [saveLocation, setSaveLocation] = useState(null)
+
+  useEffect(() => {
+    let cancelled = false
+    getProjectSaveLocation(projectId)
+      .then(location => { if (!cancelled) setSaveLocation(location) })
+      .catch(() => { if (!cancelled) setSaveLocation(null) })
+    return () => { cancelled = true }
+  }, [projectId])
 
   useEffect(() => {
     const timer = setInterval(() => setTick(t => t + 1), 5000)
@@ -59,7 +70,7 @@ export default function StatusBar() {
             <span>Unsaved changes</span>
           </div>
         ) : (
-          <div className="flex items-center gap-1.5 text-ae-muted" title="All changes saved to local storage">
+          <div className="flex items-center gap-1.5 text-ae-muted" title={saveLocation ? `All changes saved to ${saveLocation}` : 'All changes saved to local storage'}>
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
             <span>{getRelativeSavedTime(lastSavedAt)}</span>
           </div>

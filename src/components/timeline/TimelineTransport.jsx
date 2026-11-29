@@ -4,14 +4,7 @@
  */
 import React from 'react'
 import useStore from '../../store/useStore'
-
-const formatTime = (t) => {
-    const h = Math.floor(t / 3600).toString().padStart(2, '0')
-    const m = Math.floor((t % 3600) / 60).toString().padStart(2, '0')
-    const s = Math.floor(t % 60).toString().padStart(2, '0')
-    const f = Math.floor((t % 1) * 30).toString().padStart(2, '0')
-    return `${h}:${m}:${s}:${f}`
-}
+import { formatTimecode } from '../../utils'
 
 export default function TimelineTransport({ activeComp }) {
     const isPlaying     = useStore(s => s.isPlaying)
@@ -21,6 +14,7 @@ export default function TimelineTransport({ activeComp }) {
     const zoom          = useStore(s => s.zoom)
     const setZoom       = useStore(s => s.setZoom)
     const accentColor   = useStore(s => s.accentColor)
+    const workArea      = useStore(s => s.workArea)
 
     const fps = activeComp?.fps || 30
     const frame = 1 / fps
@@ -31,9 +25,9 @@ export default function TimelineTransport({ activeComp }) {
             {/* Transport buttons */}
             <div className="flex items-center gap-0.5">
                 <button
-                    title="Go to Start (Home)"
+                    title="Go to Work Area Start (Home)"
                     className="w-6 h-6 flex items-center justify-center rounded text-ae-muted hover:text-white hover:bg-ae-hover transition-colors"
-                    onClick={() => setCurrentTime(0)}
+                    onClick={() => activeComp && setCurrentTime(workArea?.[0] ?? 0)}
                 >
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z" /></svg>
                 </button>
@@ -64,9 +58,9 @@ export default function TimelineTransport({ activeComp }) {
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6 1.41-1.41z" /></svg>
                 </button>
                 <button
-                    title="Go to End (End)"
+                    title="Go to Work Area End (End)"
                     className="w-6 h-6 flex items-center justify-center rounded text-ae-muted hover:text-white hover:bg-ae-hover transition-colors"
-                    onClick={() => activeComp && setCurrentTime(activeComp.duration)}
+                    onClick={() => activeComp && setCurrentTime(Math.min(activeComp.duration, workArea?.[1] ?? activeComp.duration))}
                 >
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" /></svg>
                 </button>
@@ -76,9 +70,9 @@ export default function TimelineTransport({ activeComp }) {
 
             {/* Timecode */}
             <div className="flex items-center gap-1 font-mono text-[11px]">
-                <span className="text-ae-text tabular-nums tracking-wide">{formatTime(currentTime)}</span>
+                <span className="text-ae-text tabular-nums tracking-wide">{formatTimecode(currentTime, fps)}</span>
                 <span className="text-ae-muted/50">/</span>
-                <span className="text-ae-muted tabular-nums">{activeComp ? formatTime(activeComp.duration) : '00:00:00:00'}</span>
+                <span className="text-ae-muted tabular-nums">{activeComp ? formatTimecode(activeComp.duration, fps) : '00:00:00:00'}</span>
             </div>
 
             <div className="w-px h-4 bg-ae-border mx-1 shrink-0" />

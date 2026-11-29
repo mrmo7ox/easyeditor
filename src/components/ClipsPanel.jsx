@@ -14,6 +14,7 @@ function formatDuration(sec) {
 export default function ClipsPanel() {
     const addAsset = useStore(state => state.addAsset)
     const addAssetToTimelineAtPlayhead = useStore(state => state.addAssetToTimelineAtPlayhead)
+    const commitHistory = useStore(state => state.commitHistory)
     const activeCompositionId = useStore(state => state.activeCompositionId)
     const addToast = useStore(state => state.addToast)
 
@@ -75,6 +76,7 @@ export default function ClipsPanel() {
             const metadata = await getMediaMetadata(file, 'video')
 
             const assetId = 'a_' + Date.now() + Math.random().toString(36).slice(2, 6)
+            commitHistory('Add Clip')
             addAsset({
                 id: assetId,
                 name: fileName,
@@ -85,8 +87,8 @@ export default function ClipsPanel() {
                 url: metadata.url,
                 thumbnailUrl: metadata.thumbnailUrl,
                 file: metadata.file
-            })
-            addAssetToTimelineAtPlayhead(assetId)
+            }, { skipHistory: true })
+            addAssetToTimelineAtPlayhead(assetId, { skipHistory: true })
             addToast(`Added "${clip.title}" to timeline`, 'success', 'Clip Added')
         } catch (err) {
             addToast('Failed to add clip: ' + (err.message || 'Unknown error'), 'error', 'Add Failed')

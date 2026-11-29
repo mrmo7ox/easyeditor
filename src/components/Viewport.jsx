@@ -1,11 +1,93 @@
-import React, { useEffect, useRef, useState, useCallback } from 'react'
+import { useEffect, useRef, useState, useCallback } from 'react'
 import useStore from '../store/useStore'
-import { getInterpolatedTransform } from '../utils/interpolation'
-import { getAllEffects } from '../text-effects'
 import RenderEngine from '../engine/RenderEngine'
 import { getTextMetrics } from '../utils/textMetrics'
+import { generateId } from '../utils'
+import { resolveTrackTransform, compToLayerLocal, toScaleArray } from '../hooks/resolveTrackTransform'
+import { createDragGesture } from '../hooks/dragGesture'
+import { writeTrackPropsAtTime } from '../hooks/keyframeValue'
+import { getInterpolatedTransform } from '../utils/interpolation'
 
-const HANDLE_SIZE = 8
+const MAX_CANVAS_SIDE = 8192
+const MAX_CANVAS_AREA = 8192 * 4096
+const MIN_VIEW_ZOOM = 0.05
+const MAX_VIEW_ZOOM = 8
+
+const clampViewZoom = (z) => Math.max(MIN_VIEW_ZOOM, Math.min(MAX_VIEW_ZOOM, z))
+
+const normalizeAngleDelta = (delta) => {
+    let d = delta
+    while (d > Math.PI) d -= 2 * Math.PI
+    while (d < -Math.PI) d += 2 * Math.PI
+    return d
+}
+
+const resolveDrawTarget = (store, comp) => {
+    const track = comp?.tracks?.find(t => t.id === store.selectedTrack) || null
+    const toolMode = store.toolMode || 'auto'
+    const isMask = !!track && toolMode !== 'shape'
+    const targetTrackId = track && (isMask || track.type === 'shape') ? track.id : null
+    return { track, toolMode, isMask, targetTrackId }
+}
+
+const createDrawnShapeId = (isMask) => generateId(isMask ? 'mask_' : 'shape_')
+
+const getMaskTransformDefaults = (shape) => ({
+    x: shape.x || 0,
+    y: shape.y || 0,
+    width: shape.width || (shape.rx ? shape.rx * 2 : 200),
+    height: shape.height || (shape.ry ? shape.ry * 2 : 200),
+    expansion: 100,
+})
+
+const findClipAtTime = (track, time) => track.clips?.find(cl => time >= cl.start && time <= cl.start + cl.duration) || track.clips?.[0]
+
+const commitDrawnShape = (shape, { track, toolMode, isMask }) => {
+    const store = useStore.getState()
+    if (isMask && track) {
+        store.commitHistory('Add Mask')
+        const defaults = getMaskTransformDefaults(shape)
+        store.updateActiveComposition(c => ({
+            ...c,
+            tracks: c.tracks.map(t => {
+                if (t.id !== track.id) return t
+                const transform = { ...(t.transform || {}) }
+                Object.entries(defaults).forEach(([key, value]) => {
+                    transform[`mask_${shape.id}_${key}`] = { value, keyframes: [] }
+                })
+                return { ...t, transform, masks: [...(t.masks || []), shape] }
+            })
+        }))
+        return
+    }
+    if (track && track.type === 'shape' && toolMode === 'shape' && findClipAtTime(track, store.currentTime)) {
+        store.commitHistory('Add Shape Path')
+        const time = store.currentTime
+        store.updateActiveComposition(c => ({
+            ...c,
+            tracks: c.tracks.map(t => {
+                if (t.id !== track.id) return t
+                const clip = findClipAtTime(t, time)
+                if (!clip) return t
+                const newClip = { ...clip, paths: [...(clip.paths || []), shape] }
+                return { ...t, clips: t.clips.map(cl => cl.id === clip.id ? newClip : cl) }
+            })
+        }))
+        return
+    }
+    store.addSpecialLayer('shape', { paths: [shape], fill: store.accentColor || '#ffab40', stroke: null })
+}
+
+const getMaskGeometry = (mask, transform) => {
+    const baseW = mask.width ?? (mask.rx ? mask.rx * 2 : 200)
+    const baseH = mask.height ?? (mask.ry ? mask.ry * 2 : 200)
+    const x = transform?.[`mask_${mask.id}_x`] ?? mask.x ?? 0
+    const y = transform?.[`mask_${mask.id}_y`] ?? mask.y ?? 0
+    const width = transform?.[`mask_${mask.id}_width`] ?? baseW
+    const height = transform?.[`mask_${mask.id}_height`] ?? baseH
+    const expansion = (transform?.[`mask_${mask.id}_expansion`] ?? 100) / 100
+    return { x, y, width, height, expansion, offsetX: x - (mask.x || 0), offsetY: y - (mask.y || 0) }
+}
 
 const MASK_COLORS = [
     '#ff5252', '#ff4081', '#e040fb', '#7c4dff',
@@ -80,7 +162,9 @@ export default function Viewport() {
       } else if (mediaQuery.addListener) {
         mediaQuery.addListener(mqListener)
       }
-    } catch (e) {}
+    } catch {
+      mediaQuery = null
+    }
 
     window.addEventListener('resize', updateDpr)
     return () => {
@@ -95,29 +179,33 @@ export default function Viewport() {
     }
   }, [dpr])
 
-  const effectiveScale = Math.max(1, viewZoom)
-  const targetCanvasW = Math.round(compW * effectiveScale * dpr)
-  const targetCanvasH = Math.round(compH * effectiveScale * dpr)
+  const desiredBackingScale = Math.max(1, viewZoom) * dpr
+  const backingScale = Math.min(
+    desiredBackingScale,
+    MAX_CANVAS_SIDE / Math.max(compW, compH),
+    Math.sqrt(MAX_CANVAS_AREA / (compW * compH))
+  )
+  const targetCanvasW = Math.max(1, Math.round(compW * backingScale))
+  const targetCanvasH = Math.max(1, Math.round(compH * backingScale))
 
-  // Shape/Mask drawing preview state
-  const [drawingPreview, setDrawingPreview] = useState(null) // { type, startX, startY, currentX, currentY, path: [] }
+  const [drawingPreview, setDrawingPreview] = useState(null)
   const drawingPreviewRef = useRef(drawingPreview)
   useEffect(() => {
     drawingPreviewRef.current = drawingPreview
   }, [drawingPreview])
 
+  const activeCompId = activeComp?.id
+
   const fitToScreen = useCallback(() => {
-    if (!containerRef.current || !activeComp) return
+    if (!containerRef.current || !activeCompId) return
     const { clientWidth: cw, clientHeight: ch } = containerRef.current
     if (cw < 100 || ch < 100) return
-    const compW = activeComp.width || 1920
-    const compH = activeComp.height || 1080
-    const fitZoom = Math.max(0.05, Math.min((cw - 32) / compW, (ch - 32) / compH))
+    const fitZoom = Math.max(MIN_VIEW_ZOOM, Math.min((cw - 32) / compW, (ch - 32) / compH))
     if (fitZoom > 0) {
       setViewZoom(fitZoom)
       setViewPan({ x: 0, y: 0 })
     }
-  }, [activeComp])
+  }, [activeCompId, compW, compH])
 
   useEffect(() => {
     fitToScreen()
@@ -125,11 +213,11 @@ export default function Viewport() {
     const ro = new ResizeObserver(() => fitToScreen())
     ro.observe(containerRef.current)
     return () => ro.disconnect()
-  }, [activeComp?.id, fitToScreen])
+  }, [fitToScreen])
 
   useEffect(() => {
     const handleZoom = (e) => {
-      setViewZoom(z => Math.max(0.05, Math.min(8, z * (e.detail?.delta || 1.1))))
+      setViewZoom(z => clampViewZoom(z * (e.detail?.delta || 1.1)))
     }
     const handleFit = () => {
       fitToScreen()
@@ -145,7 +233,7 @@ export default function Viewport() {
   const handleWheel = useCallback((e) => {
     e.preventDefault()
     const delta = e.deltaY < 0 ? 1.1 : 0.9
-    setViewZoom(z => Math.max(0.05, Math.min(8, z * delta)))
+    setViewZoom(z => clampViewZoom(z * delta))
   }, [])
 
   useEffect(() => {
@@ -161,49 +249,11 @@ export default function Viewport() {
          const prev = drawingPreviewRef.current;
          if (prev && prev.type === 'path' && prev.points && prev.points.length > 1) {
               const store = useStore.getState();
-              const trackId = store.selectedTrack;
-              const activeCompState = store.assets.find(a => a.id === store.activeCompositionId);
-              const track = activeCompState?.tracks?.find(t => t.id === trackId);
-              
-              const toolMode = store.toolMode || 'auto';
-              const isMask = track && (toolMode === 'mask' || (toolMode === 'auto' && track) || (toolMode !== 'shape' && track));
-              const shape = { id: (isMask ? 'mask_' : 'shape_') + Date.now() + Math.random().toString(36).slice(2, 5), color: isMask ? getRandomMaskColor() : undefined, type: 'path', points: prev.points, closed: e.key === 'Enter' };
-              
-              if (isMask && track) {
-                  store.updateActiveComposition(c => ({
-                      ...c,
-                      tracks: c.tracks.map(t => {
-                          if (t.id === trackId) {
-                              const transform = { ...(t.transform || {}) };
-                              transform[`mask_${shape.id}_x`] = { value: 0, keyframes: [] };
-                              transform[`mask_${shape.id}_y`] = { value: 0, keyframes: [] };
-                              transform[`mask_${shape.id}_width`] = { value: 200, keyframes: [] };
-                              transform[`mask_${shape.id}_height`] = { value: 200, keyframes: [] };
-                              transform[`mask_${shape.id}_expansion`] = { value: 100, keyframes: [] };
-                              return { ...t, transform, masks: [...(t.masks || []), shape] };
-                          }
-                          return t;
-                      })
-                  }));
-              } else if (track && track.type === 'shape' && toolMode === 'shape') {
-                  const currentTime = store.currentTime;
-                  store.updateActiveComposition(c => ({
-                      ...c,
-                      tracks: c.tracks.map(t => {
-                          if (t.id === track.id) {
-                              const clip = t.clips?.find(cl => currentTime >= cl.start && currentTime <= cl.start + cl.duration) || t.clips[0];
-                              if (clip) {
-                                  const newClip = { ...clip, paths: [...(clip.paths || []), shape] };
-                                  return { ...t, clips: t.clips.map(cl => cl.id === clip.id ? newClip : cl) };
-                              }
-                          }
-                          return t;
-                      })
-                  }));
-              } else {
-                  store.addSpecialLayer('shape', { paths: [shape], fill: store.accentColor || '#ffab40', stroke: null });
-              }
-              setTimeout(() => store.setActiveTool('selection'), 10);
+              const target = resolveDrawTarget(store, store.getActiveComposition());
+              const shape = { id: createDrawnShapeId(target.isMask), color: target.isMask ? getRandomMaskColor() : undefined, type: 'path', points: prev.points, closed: e.key === 'Enter' };
+              setDrawingPreview(null);
+              commitDrawnShape(shape, target);
+              setTimeout(() => useStore.getState().setActiveTool('selection'), 10);
          } else if (prev) {
              setDrawingPreview(null);
          }
@@ -213,8 +263,10 @@ export default function Viewport() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  const drawingPreviewType = drawingPreview?.type
+
   useEffect(() => {
-    if (!drawingPreview || drawingPreview.type !== 'path') return;
+    if (drawingPreviewType !== 'path') return;
     const onMouseMove = (e) => {
       if (!containerRef.current) return;
       const rect = containerRef.current.getBoundingClientRect();
@@ -235,7 +287,7 @@ export default function Viewport() {
     };
     window.addEventListener('mousemove', onMouseMove);
     return () => window.removeEventListener('mousemove', onMouseMove);
-  }, [drawingPreview?.type, viewPan, viewZoom, compW, compH]);
+  }, [drawingPreviewType, viewPan, viewZoom, compW, compH]);
 
   const handleCanvasClick = useCallback((e) => {
     if (!activeComp || !containerRef.current) return;
@@ -266,21 +318,8 @@ export default function Viewport() {
 
       const asset = clip ? assets.find(a => a.id === clip.assetId) : null;
 
-      const transform = getInterpolatedTransform(track.transform, currentTime);
-      const x = transform.position?.[0] ?? compW / 2;
-      const y = transform.position?.[1] ?? compH / 2;
-      let sc = transform.scale ?? [100, 100];
-      if (typeof sc === 'number') sc = [sc, sc];
-      const scaleX = sc[0] / 100;
-      const scaleY = sc[1] / 100;
-      const rotation = ((transform.rotation ?? 0) * Math.PI) / 180;
-
-      const dx = cx - x;
-      const dy = cy - y;
-      const cos = Math.cos(-rotation);
-      const sin = Math.sin(-rotation);
-      const localX = (dx * cos - dy * sin) / (scaleX || 1);
-      const localY = (dx * sin + dy * cos) / (scaleY || 1);
+      const transform = resolveTrackTransform(activeComp, track.id, currentTime);
+      const { x: localX, y: localY } = compToLayerLocal(transform, cx, cy, compW, compH);
 
       let w = 400;
       let h = 300;
@@ -375,7 +414,7 @@ export default function Viewport() {
   }, [activeComp, currentTime, viewZoom, viewPan, assets]);
 
 
-  const handleDoubleClick = useCallback((e) => {
+  const handleDoubleClick = useCallback(() => {
     if (selectedTrack) {
         const track = activeComp?.tracks?.find(t => t.id === selectedTrack);
         if (track && track.type === 'text') {
@@ -415,9 +454,7 @@ export default function Viewport() {
           const compX = (dropX - viewPan.x - rect.width / 2) / viewZoom + compW / 2;
           const compY = (dropY - viewPan.y - rect.height / 2) / viewZoom + compH / 2;
 
-          let duration = asset.duration || 5;
-          if (asset.type === 'composition' && asset.workArea) duration = asset.workArea[1] - asset.workArea[0];
-          else if (asset.type === 'image') duration = 5;
+          const duration = asset.type === 'image' ? 5 : (asset.duration || 5);
 
           const r = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0');
           const g = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0');
@@ -450,20 +487,22 @@ export default function Viewport() {
           updateActiveComposition(comp => ({ ...comp, tracks: [newTrack, ...(comp.tracks || [])] }));
         }
       }
-    } catch (err) { }
+    } catch {
+      return;
+    }
   };
 
   useEffect(() => {
     if (!canvasRef.current) return
     const engine = new RenderEngine(canvasRef.current, () => useStore.getState())
     engine.start()
-    return () => engine.stop()
+    return () => engine.dispose()
   }, [activeComp?.id])
 
   const selectedClip = useStore(state => state.selectedClip)
   const gizmoTrack = activeComp?.tracks?.find(t => t.id === (selectedClip?.trackId || selectedTrack))
   const isGizmoTrackActive = gizmoTrack ? (!gizmoTrack.clips || gizmoTrack.clips.length === 0 || gizmoTrack.clips.some(c => currentTime >= c.start && currentTime <= c.start + c.duration)) : false
-  const gizmoTransform = gizmoTrack ? getInterpolatedTransform(gizmoTrack?.transform, currentTime) : null
+  const gizmoTransform = gizmoTrack ? resolveTrackTransform(activeComp, gizmoTrack.id, currentTime) : null
 
   let gizmoW = 100, gizmoH = 100, gizmoCX = 0, gizmoCY = 0
   if (gizmoTrack) {
@@ -544,137 +583,124 @@ export default function Viewport() {
 
     const store = useStore.getState();
     const track = activeComp?.tracks?.find(t => t.id === store.selectedTrack);
-    if (!track) return;
-    
-    // Convert current mouse position to local coordinates using the unprojectCoordinates helper logic
-    const getLocalCoords = (clientX, clientY) => {
-        const transform = getInterpolatedTransform(track.transform, currentTime);
-        const px = transform.position?.[0] ?? compW / 2;
-        const py = transform.position?.[1] ?? compH / 2;
-        let sc = transform.scale ?? [100, 100];
-        if (typeof sc === 'number') sc = [sc, sc];
-        const scaleX = sc[0] / 100;
-        const scaleY = sc[1] / 100;
-        const rotation = ((transform.rotation ?? 0) * Math.PI) / 180;
+    if (!track || !containerRef.current) return;
 
-        const dx = clientX - px;
-        const dy = clientY - py;
-        const cos = Math.cos(-rotation);
-        const sin = Math.sin(-rotation);
-        const localX = (dx * cos - dy * sin) / (scaleX || 1);
-        const localY = (dx * sin + dy * cos) / (scaleY || 1);
-        return { x: localX, y: localY };
-    };
+    const time = currentTime;
+    const clip = track.clips?.find(c => time >= c.start && time <= c.start + c.duration);
+    const shapes = isMask ? track.masks : clip?.paths;
+    const originalShape = shapes?.[shapeIdx];
+    if (!originalShape) return;
+
+    const layerTransform = resolveTrackTransform(activeComp, track.id, time);
+    const maskGeometry = isMask ? getMaskGeometry(originalShape, layerTransform) : null;
+    const offsetX = maskGeometry?.offsetX ?? 0;
+    const offsetY = maskGeometry?.offsetY ?? 0;
 
     const rect = containerRef.current.getBoundingClientRect();
     const canvasCenterX = rect.left + rect.width / 2 + viewPan.x;
     const canvasCenterY = rect.top + rect.height / 2 + viewPan.y;
-    
-    // Store original shape state for dragging delta
-    const clip = track.clips?.find(c => currentTime >= c.start && currentTime <= c.start + c.duration);
-    const shapes = isMask ? track.masks : clip?.paths;
-    if (!shapes || !shapes[shapeIdx]) return;
-    
-    store.commitHistory('Edit Mask/Shape Point');
-    
-    const onMove = (ev) => {
+    const gesture = createDragGesture(e.clientX, e.clientY, 'Edit Mask/Shape Point');
+
+    const getLayerCoords = (ev) => {
         const cx = compW / 2 + (ev.clientX - canvasCenterX) / viewZoom;
         const cy = compH / 2 + (ev.clientY - canvasCenterY) / viewZoom;
-        const localCoords = getLocalCoords(cx, cy);
-        
+        return compToLayerLocal(layerTransform, cx, cy, compW, compH);
+    };
+
+    const writeMaskSize = (width, height) => {
+        const expansion = maskGeometry.expansion || 1;
+        store.updateActiveComposition(c => ({
+            ...c,
+            tracks: c.tracks.map(t => t.id !== track.id ? t : writeTrackPropsAtTime(t, {
+                [`mask_${originalShape.id}_width`]: width / expansion,
+                [`mask_${originalShape.id}_height`]: height / expansion,
+            }, time))
+        }));
+    };
+
+    const updateShape = (targetShape, layerCoords, ev) => {
+        const localCoords = { x: layerCoords.x - offsetX, y: layerCoords.y - offsetY };
+        if (ptType === 'roundness') {
+            const centerX = isMask ? maskGeometry.x : targetShape.x;
+            const halfW = isMask ? (maskGeometry.width * maskGeometry.expansion) / 2 : (targetShape.width || 0) / 2;
+            const distFromRight = halfW - (layerCoords.x - centerX);
+            return { ...targetShape, roundness: Math.max(0, Math.min(halfW, distFromRight)) };
+        }
+        if (ptType === 'rect-handle') {
+            let newW = Math.max(10, Math.abs(localCoords.x - targetShape.x) * 2);
+            let newH = Math.max(10, Math.abs(localCoords.y - targetShape.y) * 2);
+            if (ev.shiftKey) {
+                const size = Math.max(newW, newH);
+                newW = size;
+                newH = size;
+            }
+            return { ...targetShape, width: newW, height: newH };
+        }
+        if (ptType === 'ellipse-handle') {
+            let newRx = Math.max(5, Math.abs(localCoords.x - targetShape.x));
+            let newRy = Math.max(5, Math.abs(localCoords.y - targetShape.y));
+            if (ev.shiftKey) {
+                const size = Math.max(newRx, newRy);
+                newRx = size;
+                newRy = size;
+            }
+            return { ...targetShape, rx: newRx, ry: newRy };
+        }
+        const curPt = targetShape.points?.[ptIdx];
+        if (!curPt) return targetShape;
+        const newPts = [...targetShape.points];
+        if (ptType === 'handleIn' || ptType === 'handleOut') {
+            const handleCoords = ev.shiftKey ? snapToStraightAngle(curPt.x, curPt.y, localCoords.x, localCoords.y) : localCoords;
+            newPts[ptIdx] = { ...curPt, [ptType]: { x: handleCoords.x - curPt.x, y: handleCoords.y - curPt.y } };
+        } else {
+            const origPt = originalShape.points?.[ptIdx] || curPt;
+            const ptCoords = ev.shiftKey ? snapToStraightAngle(origPt.x, origPt.y, localCoords.x, localCoords.y) : localCoords;
+            newPts[ptIdx] = { ...curPt, x: ptCoords.x, y: ptCoords.y };
+        }
+        return { ...targetShape, points: newPts };
+    };
+
+    const onMove = (ev) => {
+        if (!gesture.begin(ev)) return;
+        const layerCoords = getLayerCoords(ev);
+
+        if (isMask && (ptType === 'rect-handle' || ptType === 'ellipse-handle')) {
+            let width = Math.max(10, Math.abs(layerCoords.x - maskGeometry.x) * 2);
+            let height = Math.max(10, Math.abs(layerCoords.y - maskGeometry.y) * 2);
+            if (ev.shiftKey) {
+                const size = Math.max(width, height);
+                width = size;
+                height = size;
+            }
+            writeMaskSize(width, height);
+            return;
+        }
+
+        const updateShapeInList = (shapeList) => {
+            if (!shapeList || !shapeList[shapeIdx]) return shapeList;
+            const newList = [...shapeList];
+            newList[shapeIdx] = updateShape(newList[shapeIdx], layerCoords, ev);
+            return newList;
+        };
+
         store.updateActiveComposition(c => ({
             ...c,
             tracks: c.tracks.map(t => {
-                if (t.id === track.id) {
-                    const newTrack = { ...t };
-
-                    const updateShapeInList = (shapeList) => {
-                        if (!shapeList || !shapeList[shapeIdx]) return shapeList;
-                        const newList = [...shapeList];
-                        const targetShape = { ...newList[shapeIdx] };
-
-                        if (ptType === 'roundness') {
-                            const halfW = (targetShape.width || 0) / 2;
-                            const distFromRight = halfW - (localCoords.x - targetShape.x);
-                            targetShape.roundness = Math.max(0, Math.min(halfW, distFromRight));
-                        } else if (ptType === 'rect-handle') {
-                            let newW = Math.max(10, Math.abs(localCoords.x - targetShape.x) * 2);
-                            let newH = Math.max(10, Math.abs(localCoords.y - targetShape.y) * 2);
-                            if (ev.shiftKey) {
-                                const size = Math.max(newW, newH);
-                                newW = size;
-                                newH = size;
-                            }
-                            targetShape.width = newW;
-                            targetShape.height = newH;
-                        } else if (ptType === 'ellipse-handle') {
-                            let newRx = Math.max(5, Math.abs(localCoords.x - targetShape.x));
-                            let newRy = Math.max(5, Math.abs(localCoords.y - targetShape.y));
-                            if (ev.shiftKey) {
-                                const size = Math.max(newRx, newRy);
-                                newRx = size;
-                                newRy = size;
-                            }
-                            targetShape.rx = newRx;
-                            targetShape.ry = newRy;
-                        } else if (ptType === 'handleIn' && targetShape.points && targetShape.points[ptIdx]) {
-                            const newPts = [...targetShape.points];
-                            const curPt = newPts[ptIdx];
-                            let handleCoords = localCoords;
-                            if (ev.shiftKey) {
-                                handleCoords = snapToStraightAngle(curPt.x, curPt.y, localCoords.x, localCoords.y);
-                            }
-                            newPts[ptIdx] = {
-                                ...curPt,
-                                handleIn: { x: handleCoords.x - curPt.x, y: handleCoords.y - curPt.y }
-                            };
-                            targetShape.points = newPts;
-                        } else if (ptType === 'handleOut' && targetShape.points && targetShape.points[ptIdx]) {
-                            const newPts = [...targetShape.points];
-                            const curPt = newPts[ptIdx];
-                            let handleCoords = localCoords;
-                            if (ev.shiftKey) {
-                                handleCoords = snapToStraightAngle(curPt.x, curPt.y, localCoords.x, localCoords.y);
-                            }
-                            newPts[ptIdx] = {
-                                ...curPt,
-                                handleOut: { x: handleCoords.x - curPt.x, y: handleCoords.y - curPt.y }
-                            };
-                            targetShape.points = newPts;
-                        } else if (targetShape.points && Array.isArray(targetShape.points) && targetShape.points[ptIdx]) {
-                            const newPts = [...targetShape.points];
-                            const oldPt = newPts[ptIdx];
-                            const origPt = shapes[shapeIdx]?.points?.[ptIdx] || oldPt;
-                            let ptCoords = localCoords;
-                            if (ev.shiftKey) {
-                                ptCoords = snapToStraightAngle(origPt.x, origPt.y, localCoords.x, localCoords.y);
-                            }
-                            newPts[ptIdx] = { ...oldPt, x: ptCoords.x, y: ptCoords.y };
-                            targetShape.points = newPts;
-                        }
-
-                        newList[shapeIdx] = targetShape;
-                        return newList;
-                    };
-
-                    if (isMask && t.masks) {
-                        newTrack.masks = updateShapeInList(t.masks);
-                    } else if (clip) {
-                        const newClip = { ...clip, paths: updateShapeInList(clip.paths || []) };
-                        newTrack.clips = t.clips.map(c => c.id === clip.id ? newClip : c);
-                    }
-                    return newTrack;
-                }
-                return t;
+                if (t.id !== track.id) return t;
+                if (isMask) return t.masks ? { ...t, masks: updateShapeInList(t.masks) } : t;
+                const liveClip = t.clips?.find(cl => cl.id === clip?.id);
+                if (!liveClip) return t;
+                const newClip = { ...liveClip, paths: updateShapeInList(liveClip.paths || []) };
+                return { ...t, clips: t.clips.map(cl => cl.id === liveClip.id ? newClip : cl) };
             })
         }));
     };
-    
+
     const onUp = () => {
         document.removeEventListener('mousemove', onMove);
         document.removeEventListener('mouseup', onUp);
     };
-    
+
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
   }, [activeComp, currentTime, compW, compH, viewZoom, viewPan]);
@@ -682,34 +708,77 @@ export default function Viewport() {
   const handleGizmoDrag = useCallback((e, mode, cursorClass = null, trackOverride = null, handleIndex = -1) => {
     e.stopPropagation()
     e.preventDefault()
-    
+
     const trackToUse = trackOverride || gizmoTrack;
     if (!trackToUse) return
 
-    commitHistory('Transform Layer');
     const startX = e.clientX
     const startY = e.clientY
-    const startTransform = getInterpolatedTransform(trackToUse.transform, currentTime)
+    const time = currentTime
+    const startTransform = getInterpolatedTransform(trackToUse.transform, time)
+    const worldTransform = resolveTrackTransform(activeComp, trackToUse.id, time)
     const startPos = [...(startTransform.position || [compW / 2, compH / 2])]
-    let startScale = startTransform.scale ?? [100, 100];
-    if (typeof startScale === 'number') startScale = [startScale, startScale];
-    
+    const startScale = toScaleArray(startTransform.scale)
     const startRot = startTransform.rotation ?? 0
+    const worldRot = worldTransform.rotation ?? 0
+    const worldPos = worldTransform.position || [compW / 2, compH / 2]
 
     const containerRect = containerRef.current?.getBoundingClientRect()
     const canvasLeft = containerRect ? containerRect.left + containerRect.width / 2 - (compW * viewZoom) / 2 + viewPan.x : 0
     const canvasTop = containerRect ? containerRect.top + containerRect.height / 2 - (compH * viewZoom) / 2 + viewPan.y : 0
-    const screenCX = canvasLeft + startPos[0] * viewZoom
-    const screenCY = canvasTop + startPos[1] * viewZoom
+    const screenCX = canvasLeft + worldPos[0] * viewZoom
+    const screenCY = canvasTop + worldPos[1] * viewZoom
 
-    const initialAngle = Math.atan2(startY - screenCY, startX - screenCX)
-    const initialDist = Math.hypot(startX - screenCX, startY - screenCY)
+    let lastAngle = Math.atan2(startY - screenCY, startX - screenCX)
+    let accumulatedAngle = 0
+    const gesture = createDragGesture(startX, startY, 'Transform Layer')
+
+    const computeScale = (evt, dx, dy) => {
+      const angleRad = -worldRot * Math.PI / 180;
+      const localDx = dx * Math.cos(angleRad) - dy * Math.sin(angleRad);
+      const localDy = dx * Math.sin(angleRad) + dy * Math.cos(angleRad);
+
+      const gw = Math.max(1, gizmoW);
+      const gh = Math.max(1, gizmoH);
+
+      let scaleDeltaX = 0;
+      let scaleDeltaY = 0;
+
+      if (handleIndex === 0 || handleIndex === 3 || handleIndex === 6) scaleDeltaX = -localDx * 200 / gw;
+      if (handleIndex === 1 || handleIndex === 2 || handleIndex === 7) scaleDeltaX = localDx * 200 / gw;
+
+      if (handleIndex === 0 || handleIndex === 1 || handleIndex === 4) scaleDeltaY = -localDy * 200 / gh;
+      if (handleIndex === 2 || handleIndex === 3 || handleIndex === 5) scaleDeltaY = localDy * 200 / gh;
+
+      scaleDeltaX *= Math.sign(startScale[0] || 1);
+      scaleDeltaY *= Math.sign(startScale[1] || 1);
+
+      let newScaleX = startScale[0] + scaleDeltaX;
+      let newScaleY = startScale[1] + scaleDeltaY;
+
+      if (evt.shiftKey && handleIndex < 4) {
+        const ratioX = newScaleX / (startScale[0] || 1);
+        const ratioY = newScaleY / (startScale[1] || 1);
+        const dominantRatio = Math.abs(ratioX - 1) > Math.abs(ratioY - 1) ? ratioX : ratioY;
+        newScaleX = startScale[0] * dominantRatio;
+        newScaleY = startScale[1] * dominantRatio;
+      }
+
+      const clampScale = (v) => Math.abs(v) < 0.1 ? Math.sign(v || 1) * 0.1 : v;
+      return [clampScale(newScaleX), clampScale(newScaleY)];
+    }
 
     const onMove = (evt) => {
+      if (mode === 'rotate') {
+        const currentAngle = Math.atan2(evt.clientY - screenCY, evt.clientX - screenCX);
+        accumulatedAngle += normalizeAngleDelta(currentAngle - lastAngle);
+        lastAngle = currentAngle;
+      }
+      if (!gesture.begin(evt)) return
+
       let rawDx = evt.clientX - startX;
       let rawDy = evt.clientY - startY;
 
-      // ORTHOGONAL SNAPPING: Shift key logic for locking movement axis
       if (evt.shiftKey && mode === 'move') {
         if (Math.abs(rawDx) > Math.abs(rawDy)) {
           rawDy = 0;
@@ -721,84 +790,21 @@ export default function Viewport() {
       const dx = rawDx / viewZoom;
       const dy = rawDy / viewZoom;
 
+      let values = null;
+      if (mode === 'move') {
+        values = { position: [startPos[0] + dx, startPos[1] + dy] };
+      } else if (mode === 'scale') {
+        values = { scale: computeScale(evt, dx, dy) };
+      } else if (mode === 'rotate') {
+        let finalAngle = startRot + accumulatedAngle * (180 / Math.PI);
+        if (evt.shiftKey) finalAngle = Math.round(finalAngle / 45) * 45;
+        values = { rotation: finalAngle };
+      }
+      if (!values) return;
+
       updateActiveComposition(comp => ({
         ...comp,
-        tracks: comp.tracks.map(t => {
-          if (t.id !== trackToUse.id) return t
-          const newTransform = { ...t.transform }
-
-          const setPropValue = (key, val) => {
-            const oldProp = newTransform[key];
-            const newProp = typeof oldProp === 'number' || Array.isArray(oldProp) ? { value: oldProp, keyframes: [] } : { ...oldProp };
-            newProp.keyframes = newProp.keyframes || [];
-
-            const existingIdx = newProp.keyframes.findIndex(k => Math.abs(k.time - currentTime) < 0.01);
-
-            if (existingIdx >= 0) {
-              const newKfs = [...newProp.keyframes];
-              newKfs[existingIdx] = { ...newKfs[existingIdx], value: val };
-              newProp.keyframes = newKfs;
-            } else if (newProp.keyframes.length > 0) {
-              const newKf = { id: 'k' + Date.now() + Math.random(), time: currentTime, value: val, easing: 'linear' };
-              newProp.keyframes = [...newProp.keyframes, newKf].sort((a, b) => a.time - b.time);
-            } else {
-              newProp.value = val;
-            }
-            newTransform[key] = newProp;
-          };
-
-          if (mode === 'move') {
-            setPropValue('position', [startPos[0] + dx, startPos[1] + dy]);
-          } else if (mode === 'scale') {
-            const angleRad = -startRot * Math.PI / 180;
-            const localDx = dx * Math.cos(angleRad) - dy * Math.sin(angleRad);
-            const localDy = dx * Math.sin(angleRad) + dy * Math.cos(angleRad);
-            
-            const gw = Math.max(1, gizmoW);
-            const gh = Math.max(1, gizmoH);
-            
-            let scaleDeltaX = 0;
-            let scaleDeltaY = 0;
-
-            if (handleIndex === 0 || handleIndex === 3 || handleIndex === 6) scaleDeltaX = -localDx * 200 / gw;
-            if (handleIndex === 1 || handleIndex === 2 || handleIndex === 7) scaleDeltaX = localDx * 200 / gw;
-            
-            if (handleIndex === 0 || handleIndex === 1 || handleIndex === 4) scaleDeltaY = -localDy * 200 / gh;
-            if (handleIndex === 2 || handleIndex === 3 || handleIndex === 5) scaleDeltaY = localDy * 200 / gh;
-
-            scaleDeltaX *= Math.sign(startScale[0] || 1);
-            scaleDeltaY *= Math.sign(startScale[1] || 1);
-
-            let newScaleX = startScale[0] + scaleDeltaX;
-            let newScaleY = startScale[1] + scaleDeltaY;
-
-            if (evt.shiftKey) {
-                // Constrain proportions: use the axis with the largest relative change
-                const ratioX = newScaleX / (startScale[0] || 1);
-                const ratioY = newScaleY / (startScale[1] || 1);
-                // If it's a corner handle, apply the dominant ratio
-                if (handleIndex < 4) {
-                    const dominantRatio = Math.abs(ratioX - 1) > Math.abs(ratioY - 1) ? ratioX : ratioY;
-                    newScaleX = startScale[0] * dominantRatio;
-                    newScaleY = startScale[1] * dominantRatio;
-                }
-            }
-
-            const clampScale = (v) => Math.abs(v) < 0.1 ? Math.sign(v || 1) * 0.1 : v;
-            setPropValue('scale', [clampScale(newScaleX), clampScale(newScaleY)]);
-          } else if (mode === 'rotate') {
-            const currentAngle = Math.atan2(evt.clientY - screenCY, evt.clientX - screenCX);
-            const deltaAngle = (currentAngle - initialAngle) * (180 / Math.PI);
-            let finalAngle = startRot + deltaAngle;
-
-            if (evt.shiftKey) {
-              finalAngle = Math.round(finalAngle / 45) * 45;
-            }
-
-            setPropValue('rotation', finalAngle);
-          }
-          return { ...t, transform: newTransform }
-        })
+        tracks: comp.tracks.map(t => t.id !== trackToUse.id ? t : writeTrackPropsAtTime(t, values, time))
       }))
     }
 
@@ -817,9 +823,21 @@ export default function Viewport() {
 
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
+  }, [gizmoTrack, activeComp, currentTime, viewZoom, viewPan, updateActiveComposition, compW, compH, gizmoW, gizmoH])
 
-    return () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp) }
-  }, [gizmoTrack, activeComp, currentTime, viewZoom, viewPan, updateActiveComposition, commitHistory, compW, compH])
+  const zoomViewAt = useCallback((clientX, clientY, factor) => {
+    if (!containerRef.current) return
+    const rect = containerRef.current.getBoundingClientRect()
+    const centerX = rect.left + rect.width / 2
+    const centerY = rect.top + rect.height / 2
+    const nextZoom = clampViewZoom(viewZoom * factor)
+    const ratio = nextZoom / viewZoom
+    setViewPan({
+      x: clientX - centerX - (clientX - centerX - viewPan.x) * ratio,
+      y: clientY - centerY - (clientY - centerY - viewPan.y) * ratio,
+    })
+    setViewZoom(nextZoom)
+  }, [viewZoom, viewPan])
 
   const handleMouseDown = useCallback((e) => {
     if (editingTextTrackId) {
@@ -832,287 +850,192 @@ export default function Viewport() {
       }
       setEditingTextTrackId(null);
     }
-    
+
     const activeTool = useStore.getState().activeTool;
-    
+
     if (e.button === 1 || e.button === 2 || activeTool === 'hand') {
       e.preventDefault()
       setIsPanning(true)
       panStartRef.current = { x: e.clientX - viewPan.x, y: e.clientY - viewPan.y }
-    } else if (e.button === 0) {
-        
-      const unprojectCoordinates = (clientX, clientY, trackId) => {
-          if (!trackId) return { x: clientX - compW / 2, y: clientY - compH / 2 };
-          const track = activeComp?.tracks?.find(t => t.id === trackId);
-          if (!track) return { x: clientX - compW / 2, y: clientY - compH / 2 };
-          
-          const transform = getInterpolatedTransform(track.transform, currentTime);
-          const px = transform.position?.[0] ?? compW / 2;
-          const py = transform.position?.[1] ?? compH / 2;
-          let sc = transform.scale ?? [100, 100];
-          if (typeof sc === 'number') sc = [sc, sc];
-          const scaleX = sc[0] / 100;
-          const scaleY = sc[1] / 100;
-          const rotation = ((transform.rotation ?? 0) * Math.PI) / 180;
-
-          const dx = clientX - px;
-          const dy = clientY - py;
-          const cos = Math.cos(-rotation);
-          const sin = Math.sin(-rotation);
-          const localX = (dx * cos - dy * sin) / (scaleX || 1);
-          const localY = (dx * sin + dy * cos) / (scaleY || 1);
-          return { x: localX, y: localY };
-      };
-
-      if (activeTool === 'rect' || activeTool === 'ellipse') {
-          e.preventDefault();
-          const rect = containerRef.current.getBoundingClientRect();
-          const canvasCenterX = rect.left + rect.width / 2 + viewPan.x;
-          const canvasCenterY = rect.top + rect.height / 2 + viewPan.y;
-          const cx = compW / 2 + (e.clientX - canvasCenterX) / viewZoom;
-          const cy = compH / 2 + (e.clientY - canvasCenterY) / viewZoom;
-          
-          setDrawingPreview({ type: activeTool, startX: cx, startY: cy, currentX: cx, currentY: cy, isShift: e.shiftKey, isAlt: e.altKey });
-          
-          const onMove = (ev) => {
-              const mCx = compW / 2 + (ev.clientX - canvasCenterX) / viewZoom;
-              const mCy = compH / 2 + (ev.clientY - canvasCenterY) / viewZoom;
-              setDrawingPreview(prev => prev ? ({ ...prev, currentX: mCx, currentY: mCy, isShift: ev.shiftKey, isAlt: ev.altKey }) : null);
-          };
-          
-          const onUp = (ev) => {
-              document.removeEventListener('mousemove', onMove);
-              document.removeEventListener('mouseup', onUp);
-              
-              const prev = drawingPreviewRef.current;
-              setDrawingPreview(null);
-              useStore.getState().setActiveTool('selection');
-
-              if (prev) {
-                  const mCx = compW / 2 + (ev.clientX - canvasCenterX) / viewZoom;
-                  const mCy = compH / 2 + (ev.clientY - canvasCenterY) / viewZoom;
-                  
-                  const store = useStore.getState();
-                  const trackId = store.selectedTrack;
-                  const track = activeComp?.tracks?.find(t => t.id === trackId);
-                  
-                  const toolMode = store.toolMode || 'auto';
-                  const isMask = track && (toolMode === 'mask' || (toolMode === 'auto' && track) || (toolMode !== 'shape' && track));
-                  const targetTrackId = isMask ? trackId : (track && track.type === 'shape' ? trackId : null);
-                  
-                  const startLocal = unprojectCoordinates(prev.startX, prev.startY, targetTrackId);
-                  const currentLocal = unprojectCoordinates(mCx, mCy, targetTrackId);
-                  
-                  let width = 0;
-                  let height = 0;
-                  let x = 0;
-                  let y = 0;
-
-                  if (ev.altKey) {
-                      width = Math.abs(currentLocal.x - startLocal.x) * 2;
-                      height = Math.abs(currentLocal.y - startLocal.y) * 2;
-                      if (ev.shiftKey) {
-                          const size = Math.max(width, height);
-                          width = size;
-                          height = size;
-                      }
-                      x = startLocal.x;
-                      y = startLocal.y;
-                  } else {
-                      width = Math.abs(currentLocal.x - startLocal.x);
-                      height = Math.abs(currentLocal.y - startLocal.y);
-                      if (ev.shiftKey) {
-                          const size = Math.max(width, height);
-                          const signX = currentLocal.x >= startLocal.x ? 1 : -1;
-                          const signY = currentLocal.y >= startLocal.y ? 1 : -1;
-                          width = size;
-                          height = size;
-                          x = startLocal.x + (signX * size) / 2;
-                          y = startLocal.y + (signY * size) / 2;
-                      } else {
-                          x = Math.min(currentLocal.x, startLocal.x) + width / 2;
-                          y = Math.min(currentLocal.y, startLocal.y) + height / 2;
-                      }
-                  }
-                  
-                  if (width > 5 && height > 5) {
-                      const shape = {
-                          id: (isMask ? 'mask_' : 'shape_') + Date.now() + Math.random().toString(36).slice(2, 5),
-                          color: isMask ? getRandomMaskColor() : undefined,
-                          type: prev.type, x, y,
-                          width: prev.type === 'rect' ? width : undefined,
-                          height: prev.type === 'rect' ? height : undefined,
-                          rx: prev.type === 'ellipse' ? width / 2 : undefined,
-                          ry: prev.type === 'ellipse' ? height / 2 : undefined,
-                          roundness: 0
-                      };
-                      
-                      if (isMask && track) {
-                          store.updateActiveComposition(c => ({
-                              ...c,
-                              tracks: c.tracks.map(t => {
-                                  if (t.id === track.id) {
-                                      const transform = { ...(t.transform || {}) };
-                                      transform[`mask_${shape.id}_x`] = { value: shape.x || 0, keyframes: [] };
-                                      transform[`mask_${shape.id}_y`] = { value: shape.y || 0, keyframes: [] };
-                                      transform[`mask_${shape.id}_width`] = { value: shape.width || (shape.rx ? shape.rx * 2 : 200), keyframes: [] };
-                                      transform[`mask_${shape.id}_height`] = { value: shape.height || (shape.ry ? shape.ry * 2 : 200), keyframes: [] };
-                                      transform[`mask_${shape.id}_expansion`] = { value: 100, keyframes: [] };
-                                      return { ...t, transform, masks: [...(t.masks || []), shape] };
-                                  }
-                                  return t;
-                              })
-                          }));
-                      } else if (track && track.type === 'shape' && toolMode === 'shape') {
-                          store.updateActiveComposition(c => ({
-                              ...c,
-                              tracks: c.tracks.map(t => {
-                                  if (t.id === track.id) {
-                                      const clip = t.clips?.find(cl => currentTime >= cl.start && currentTime <= cl.start + cl.duration) || t.clips[0];
-                                      if (clip) {
-                                          const newClip = { ...clip, paths: [...(clip.paths || []), shape] };
-                                          return { ...t, clips: t.clips.map(cl => cl.id === clip.id ? newClip : cl) };
-                                      }
-                                  }
-                                  return t;
-                              })
-                          }));
-                      } else {
-                          store.addSpecialLayer('shape', { paths: [shape], fill: store.accentColor || '#ffab40', stroke: null });
-                      }
-                  }
-              }
-          };
-          
-          document.addEventListener('mousemove', onMove);
-          document.addEventListener('mouseup', onUp);
-          return;
-      }
-
-      if (activeTool === 'pen') {
-          e.preventDefault();
-          const rect = containerRef.current.getBoundingClientRect();
-          const canvasCenterX = rect.left + rect.width / 2 + viewPan.x;
-          const canvasCenterY = rect.top + rect.height / 2 + viewPan.y;
-          let cx = compW / 2 + (e.clientX - canvasCenterX) / viewZoom;
-          let cy = compH / 2 + (e.clientY - canvasCenterY) / viewZoom;
-          
-          const prev = drawingPreviewRef.current;
-          if (e.shiftKey && prev && prev.type === 'path' && prev.rawPoints && prev.rawPoints.length > 0) {
-              const lastRaw = prev.rawPoints[prev.rawPoints.length - 1];
-              const snapped = snapToStraightAngle(lastRaw.x, lastRaw.y, cx, cy);
-              cx = snapped.x;
-              cy = snapped.y;
-          }
-
-          const store = useStore.getState();
-          const trackId = store.selectedTrack;
-          const track = activeComp?.tracks?.find(t => t.id === trackId);
-
-          const toolMode = store.toolMode || 'auto';
-          const isMask = track && (toolMode === 'mask' || (toolMode === 'auto' && track) || (toolMode !== 'shape' && track));
-          const targetTrackId = isMask ? trackId : (track && track.type === 'shape' ? trackId : null);
-          const localCoords = unprojectCoordinates(cx, cy, targetTrackId);
-
-          if (prev && prev.type === 'path') {
-              const dist = Math.hypot(cx - prev.rawPoints[0].x, cy - prev.rawPoints[0].y);
-              if (prev.points.length > 2 && dist < 10 / viewZoom) {
-                  // Close and commit path
-                  setDrawingPreview(null);
-                  const shape = { id: (isMask ? 'mask_' : 'shape_') + Date.now() + Math.random().toString(36).slice(2, 5), color: isMask ? getRandomMaskColor() : undefined, type: 'path', points: prev.points, closed: true };
-                  
-                  if (isMask && track) {
-                      store.updateActiveComposition(c => ({
-                          ...c,
-                          tracks: c.tracks.map(t => {
-                              if (t.id === trackId) {
-                                  const transform = { ...(t.transform || {}) };
-                                  transform[`mask_${shape.id}_x`] = { value: 0, keyframes: [] };
-                                  transform[`mask_${shape.id}_y`] = { value: 0, keyframes: [] };
-                                  transform[`mask_${shape.id}_width`] = { value: 200, keyframes: [] };
-                                  transform[`mask_${shape.id}_height`] = { value: 200, keyframes: [] };
-                                  transform[`mask_${shape.id}_expansion`] = { value: 100, keyframes: [] };
-                                  return { ...t, transform, masks: [...(t.masks || []), shape] };
-                              }
-                              return t;
-                          })
-                      }));
-                  } else if (track && track.type === 'shape' && toolMode === 'shape') {
-                      store.updateActiveComposition(c => ({
-                          ...c,
-                          tracks: c.tracks.map(t => {
-                              if (t.id === track.id) {
-                                  const clip = t.clips?.find(cl => currentTime >= cl.start && currentTime <= cl.start + cl.duration) || t.clips[0];
-                                  if (clip) {
-                                      const newClip = { ...clip, paths: [...(clip.paths || []), shape] };
-                                      return { ...t, clips: t.clips.map(cl => cl.id === clip.id ? newClip : cl) };
-                                  }
-                              }
-                              return t;
-                          })
-                      }));
-                  } else {
-                      store.addSpecialLayer('shape', { paths: [shape], fill: store.accentColor || '#ffab40', stroke: null });
-                  }
-                  setTimeout(() => store.setActiveTool('selection'), 10);
-                  return;
-              }
-          }
-
-          let currentPtIndex = -1;
-          const currentPointRaw = { x: cx, y: cy };
-          setDrawingPreview(p => {
-              if (p && p.type === 'path') {
-                  currentPtIndex = p.points.length;
-                  return { ...p, points: [...p.points, localCoords], rawPoints: [...p.rawPoints, currentPointRaw] };
-              }
-              currentPtIndex = 0;
-              return { type: 'path', points: [localCoords], rawPoints: [currentPointRaw] };
-          });
-
-          const onMoveDrag = (ev) => {
-              let mCx = compW / 2 + (ev.clientX - canvasCenterX) / viewZoom;
-              let mCy = compH / 2 + (ev.clientY - canvasCenterY) / viewZoom;
-              
-              setDrawingPreview(prev => {
-                  if (!prev || !prev.points || currentPtIndex < 0 || currentPtIndex >= prev.points.length) return prev;
-                  const pts = [...prev.points];
-                  const pt = pts[currentPtIndex];
-                  const ptRaw = prev.rawPoints?.[currentPtIndex] || currentPointRaw;
-
-                  let curLocal;
-                  if (ev.shiftKey && ptRaw) {
-                      const snapped = snapToStraightAngle(ptRaw.x, ptRaw.y, mCx, mCy);
-                      curLocal = unprojectCoordinates(snapped.x, snapped.y, targetTrackId);
-                  } else {
-                      curLocal = unprojectCoordinates(mCx, mCy, targetTrackId);
-                  }
-
-                  const handleOut = { x: curLocal.x - pt.x, y: curLocal.y - pt.y };
-                  const handleIn = { x: -(curLocal.x - pt.x), y: -(curLocal.y - pt.y) };
-                  pts[currentPtIndex] = { ...pt, handleOut, handleIn };
-                  return { ...prev, points: pts };
-              });
-          };
-
-          const onUpDrag = () => {
-              document.removeEventListener('mousemove', onMoveDrag);
-              document.removeEventListener('mouseup', onUpDrag);
-          };
-
-          document.addEventListener('mousemove', onMoveDrag);
-          document.addEventListener('mouseup', onUpDrag);
-          return;
-      }
-
-      const clickedTrackId = handleCanvasClick(e)
-      if (clickedTrackId) {
-          // Temporarily set the track as the gizmoTrack for dragging if it just got selected
-          const trackToDrag = activeComp.tracks.find(t => t.id === clickedTrackId);
-          handleGizmoDrag(e, 'move', null, trackToDrag);
-      }
+      return
     }
-  }, [viewPan, handleCanvasClick, editingTextTrackId, handleGizmoDrag, activeComp, compW, compH, viewZoom])
+    if (e.button !== 0) return
+
+    if (activeTool === 'zoom') {
+      e.preventDefault()
+      zoomViewAt(e.clientX, e.clientY, e.altKey ? 0.8 : 1.25)
+      return
+    }
+
+    const unprojectCoordinates = (compX, compY, trackId) => {
+        if (!trackId || !activeComp?.tracks?.some(t => t.id === trackId)) return { x: compX - compW / 2, y: compY - compH / 2 };
+        return compToLayerLocal(resolveTrackTransform(activeComp, trackId, currentTime), compX, compY, compW, compH);
+    };
+
+    if (activeTool === 'rect' || activeTool === 'ellipse') {
+        e.preventDefault();
+        const rect = containerRef.current.getBoundingClientRect();
+        const canvasCenterX = rect.left + rect.width / 2 + viewPan.x;
+        const canvasCenterY = rect.top + rect.height / 2 + viewPan.y;
+        const cx = compW / 2 + (e.clientX - canvasCenterX) / viewZoom;
+        const cy = compH / 2 + (e.clientY - canvasCenterY) / viewZoom;
+
+        setDrawingPreview({ type: activeTool, startX: cx, startY: cy, currentX: cx, currentY: cy, isShift: e.shiftKey, isAlt: e.altKey });
+
+        const onMove = (ev) => {
+            const mCx = compW / 2 + (ev.clientX - canvasCenterX) / viewZoom;
+            const mCy = compH / 2 + (ev.clientY - canvasCenterY) / viewZoom;
+            setDrawingPreview(prev => prev ? ({ ...prev, currentX: mCx, currentY: mCy, isShift: ev.shiftKey, isAlt: ev.altKey }) : null);
+        };
+
+        const onUp = (ev) => {
+            document.removeEventListener('mousemove', onMove);
+            document.removeEventListener('mouseup', onUp);
+
+            const prev = drawingPreviewRef.current;
+            setDrawingPreview(null);
+            useStore.getState().setActiveTool('selection');
+            if (!prev) return;
+
+            const mCx = compW / 2 + (ev.clientX - canvasCenterX) / viewZoom;
+            const mCy = compH / 2 + (ev.clientY - canvasCenterY) / viewZoom;
+            const target = resolveDrawTarget(useStore.getState(), activeComp);
+            const startLocal = unprojectCoordinates(prev.startX, prev.startY, target.targetTrackId);
+            const currentLocal = unprojectCoordinates(mCx, mCy, target.targetTrackId);
+
+            let width = 0;
+            let height = 0;
+            let x = 0;
+            let y = 0;
+
+            if (ev.altKey) {
+                width = Math.abs(currentLocal.x - startLocal.x) * 2;
+                height = Math.abs(currentLocal.y - startLocal.y) * 2;
+                if (ev.shiftKey) {
+                    const size = Math.max(width, height);
+                    width = size;
+                    height = size;
+                }
+                x = startLocal.x;
+                y = startLocal.y;
+            } else {
+                width = Math.abs(currentLocal.x - startLocal.x);
+                height = Math.abs(currentLocal.y - startLocal.y);
+                if (ev.shiftKey) {
+                    const size = Math.max(width, height);
+                    const signX = currentLocal.x >= startLocal.x ? 1 : -1;
+                    const signY = currentLocal.y >= startLocal.y ? 1 : -1;
+                    width = size;
+                    height = size;
+                    x = startLocal.x + (signX * size) / 2;
+                    y = startLocal.y + (signY * size) / 2;
+                } else {
+                    x = Math.min(currentLocal.x, startLocal.x) + width / 2;
+                    y = Math.min(currentLocal.y, startLocal.y) + height / 2;
+                }
+            }
+
+            if (width <= 5 || height <= 5) return;
+            const shape = {
+                id: createDrawnShapeId(target.isMask),
+                color: target.isMask ? getRandomMaskColor() : undefined,
+                type: prev.type, x, y,
+                width: prev.type === 'rect' ? width : undefined,
+                height: prev.type === 'rect' ? height : undefined,
+                rx: prev.type === 'ellipse' ? width / 2 : undefined,
+                ry: prev.type === 'ellipse' ? height / 2 : undefined,
+                roundness: 0
+            };
+            commitDrawnShape(shape, target);
+        };
+
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+        return;
+    }
+
+    if (activeTool === 'pen') {
+        e.preventDefault();
+        const rect = containerRef.current.getBoundingClientRect();
+        const canvasCenterX = rect.left + rect.width / 2 + viewPan.x;
+        const canvasCenterY = rect.top + rect.height / 2 + viewPan.y;
+        let cx = compW / 2 + (e.clientX - canvasCenterX) / viewZoom;
+        let cy = compH / 2 + (e.clientY - canvasCenterY) / viewZoom;
+
+        const prev = drawingPreviewRef.current;
+        if (e.shiftKey && prev && prev.type === 'path' && prev.rawPoints && prev.rawPoints.length > 0) {
+            const lastRaw = prev.rawPoints[prev.rawPoints.length - 1];
+            const snapped = snapToStraightAngle(lastRaw.x, lastRaw.y, cx, cy);
+            cx = snapped.x;
+            cy = snapped.y;
+        }
+
+        const target = resolveDrawTarget(useStore.getState(), activeComp);
+        const localCoords = unprojectCoordinates(cx, cy, target.targetTrackId);
+
+        if (prev && prev.type === 'path' && prev.rawPoints?.length > 0) {
+            const dist = Math.hypot(cx - prev.rawPoints[0].x, cy - prev.rawPoints[0].y);
+            if (prev.points.length > 2 && dist < 10 / viewZoom) {
+                setDrawingPreview(null);
+                const shape = { id: createDrawnShapeId(target.isMask), color: target.isMask ? getRandomMaskColor() : undefined, type: 'path', points: prev.points, closed: true };
+                commitDrawnShape(shape, target);
+                setTimeout(() => useStore.getState().setActiveTool('selection'), 10);
+                return;
+            }
+        }
+
+        let currentPtIndex = -1;
+        const currentPointRaw = { x: cx, y: cy };
+        setDrawingPreview(p => {
+            if (p && p.type === 'path') {
+                currentPtIndex = p.points.length;
+                return { ...p, points: [...p.points, localCoords], rawPoints: [...p.rawPoints, currentPointRaw] };
+            }
+            currentPtIndex = 0;
+            return { type: 'path', points: [localCoords], rawPoints: [currentPointRaw] };
+        });
+
+        const onMoveDrag = (ev) => {
+            const mCx = compW / 2 + (ev.clientX - canvasCenterX) / viewZoom;
+            const mCy = compH / 2 + (ev.clientY - canvasCenterY) / viewZoom;
+
+            setDrawingPreview(prevPreview => {
+                if (!prevPreview || !prevPreview.points || currentPtIndex < 0 || currentPtIndex >= prevPreview.points.length) return prevPreview;
+                const pts = [...prevPreview.points];
+                const pt = pts[currentPtIndex];
+                const ptRaw = prevPreview.rawPoints?.[currentPtIndex] || currentPointRaw;
+
+                let curLocal;
+                if (ev.shiftKey && ptRaw) {
+                    const snapped = snapToStraightAngle(ptRaw.x, ptRaw.y, mCx, mCy);
+                    curLocal = unprojectCoordinates(snapped.x, snapped.y, target.targetTrackId);
+                } else {
+                    curLocal = unprojectCoordinates(mCx, mCy, target.targetTrackId);
+                }
+
+                const handleOut = { x: curLocal.x - pt.x, y: curLocal.y - pt.y };
+                const handleIn = { x: -(curLocal.x - pt.x), y: -(curLocal.y - pt.y) };
+                pts[currentPtIndex] = { ...pt, handleOut, handleIn };
+                return { ...prevPreview, points: pts };
+            });
+        };
+
+        const onUpDrag = () => {
+            document.removeEventListener('mousemove', onMoveDrag);
+            document.removeEventListener('mouseup', onUpDrag);
+        };
+
+        document.addEventListener('mousemove', onMoveDrag);
+        document.addEventListener('mouseup', onUpDrag);
+        return;
+    }
+
+    const clickedTrackId = handleCanvasClick(e)
+    if (clickedTrackId) {
+        const trackToDrag = activeComp.tracks.find(t => t.id === clickedTrackId);
+        handleGizmoDrag(e, 'move', null, trackToDrag);
+    }
+  }, [viewPan, handleCanvasClick, editingTextTrackId, handleGizmoDrag, activeComp, compW, compH, viewZoom, currentTime, zoomViewAt])
 
   const zoomPct = Math.round(viewZoom * 100)
 
@@ -1125,9 +1048,9 @@ export default function Viewport() {
           title="Fit to Screen (double-click canvas)"
         >Fit</button>
         <div className="flex items-center gap-1">
-          <button onClick={() => setViewZoom(z => Math.max(0.05, z / 1.25))} className="w-5 h-5 flex items-center justify-center rounded text-ae-muted hover:text-white hover:bg-ae-hover text-sm font-bold">-</button>
+          <button onClick={() => setViewZoom(z => clampViewZoom(z / 1.25))} className="w-5 h-5 flex items-center justify-center rounded text-ae-muted hover:text-white hover:bg-ae-hover text-sm font-bold">-</button>
           <span className="text-[10px] font-mono text-ae-muted w-10 text-center tabular-nums">{zoomPct}%</span>
-          <button onClick={() => setViewZoom(z => Math.min(8, z * 1.25))} className="w-5 h-5 flex items-center justify-center rounded text-ae-muted hover:text-white hover:bg-ae-hover text-sm font-bold">+</button>
+          <button onClick={() => setViewZoom(z => clampViewZoom(z * 1.25))} className="w-5 h-5 flex items-center justify-center rounded text-ae-muted hover:text-white hover:bg-ae-hover text-sm font-bold">+</button>
         </div>
         <button onClick={() => setViewZoom(1)} className="text-[10px] px-1.5 py-0.5 border border-ae-border/50 rounded text-ae-muted hover:text-white hover:bg-ae-hover">100%</button>
 
@@ -1175,7 +1098,7 @@ export default function Viewport() {
         onDoubleClick={handleDoubleClick}
         onDrop={handleDrop}
         onDragOver={e => e.preventDefault()}
-        style={{ cursor: isPanning ? 'grabbing' : (['pen', 'rect', 'ellipse'].includes(activeTool) ? 'crosshair' : (activeTool === 'text' ? 'text' : 'default')) }}
+        style={{ cursor: isPanning ? 'grabbing' : (['pen', 'rect', 'ellipse'].includes(activeTool) ? 'crosshair' : (activeTool === 'text' ? 'text' : (activeTool === 'zoom' ? 'zoom-in' : 'default'))) }}
       >
         {!activeComp ? (
           <div className="absolute inset-0 flex items-center justify-center">
@@ -1387,59 +1310,70 @@ export default function Viewport() {
                       )
                     })}
                     
-                    {/* Shape / Mask Vertices */}
                     {(() => {
                         const clip = gizmoTrack.clips?.find(c => currentTime >= c.start && currentTime <= c.start + c.duration);
                         const elementsToRender = [];
-                        
+                        const vertexScale = viewZoom * ((Math.abs(scX) + Math.abs(scY)) / 2 || 1);
+                        const px2 = (n) => n / vertexScale;
+
+                        const toDisplayShape = (shape, isMask) => {
+                            if (!isMask) return { shape, offX: 0, offY: 0 };
+                            const g = getMaskGeometry(shape, gizmoTransform);
+                            const finalW = g.width * g.expansion;
+                            const finalH = g.height * g.expansion;
+                            return {
+                                shape: { ...shape, x: g.x, y: g.y, width: finalW, height: finalH, rx: finalW / 2, ry: finalH / 2 },
+                                offX: g.offsetX,
+                                offY: g.offsetY,
+                            };
+                        };
+
                         const renderShapes = (shapes, isMask) => {
                             if (!shapes) return;
-                            shapes.forEach((shape, shapeIdx) => {
+                            shapes.forEach((rawShape, shapeIdx) => {
+                                const { shape, offX, offY } = toDisplayShape(rawShape, isMask);
                                 const mColor = shape.color || (isMask ? '#ffab40' : pColor);
+                                const keyBase = `shape-${isMask ? 'mask' : 'shape'}-${shapeIdx}`;
                                 if (shape.type === 'path' && shape.points) {
-                                    shape.points.forEach((pt, ptIdx) => {
+                                    shape.points.forEach((rawPt, ptIdx) => {
+                                        const pt = { ...rawPt, x: rawPt.x + offX, y: rawPt.y + offY };
                                         elementsToRender.push(
-                                            <g key={`shape-${isMask ? 'mask' : 'shape'}-${shapeIdx}-${ptIdx}`}>
-                                                {/* Handle In Control Line & Circle */}
+                                            <g key={`${keyBase}-${ptIdx}`}>
                                                 {pt.handleIn && (
                                                     <g>
-                                                        <line 
-                                                            x1={pt.x} y1={pt.y} 
-                                                            x2={pt.x + pt.handleIn.x} y2={pt.y + pt.handleIn.y} 
-                                                            stroke={mColor} strokeWidth={1/viewZoom} 
+                                                        <line
+                                                            x1={pt.x} y1={pt.y}
+                                                            x2={pt.x + pt.handleIn.x} y2={pt.y + pt.handleIn.y}
+                                                            stroke={mColor} strokeWidth={px2(1)}
                                                         />
-                                                        <circle 
-                                                            cx={pt.x + pt.handleIn.x} cy={pt.y + pt.handleIn.y} r={3/viewZoom} 
-                                                            fill={mColor} stroke="#ffffff" strokeWidth={1/viewZoom}
+                                                        <circle
+                                                            cx={pt.x + pt.handleIn.x} cy={pt.y + pt.handleIn.y} r={px2(3)}
+                                                            fill={mColor} stroke="#ffffff" strokeWidth={px2(1)}
                                                             className="cursor-pointer"
                                                             style={{ pointerEvents: 'all' }}
                                                             onMouseDown={(e) => handleVertexDrag(e, isMask, shapeIdx, ptIdx, 'handleIn')}
                                                         />
                                                     </g>
                                                 )}
-
-                                                {/* Handle Out Control Line & Circle */}
                                                 {pt.handleOut && (
                                                     <g>
-                                                        <line 
-                                                            x1={pt.x} y1={pt.y} 
-                                                            x2={pt.x + pt.handleOut.x} y2={pt.y + pt.handleOut.y} 
-                                                            stroke={mColor} strokeWidth={1/viewZoom} 
+                                                        <line
+                                                            x1={pt.x} y1={pt.y}
+                                                            x2={pt.x + pt.handleOut.x} y2={pt.y + pt.handleOut.y}
+                                                            stroke={mColor} strokeWidth={px2(1)}
                                                         />
-                                                        <circle 
-                                                            cx={pt.x + pt.handleOut.x} cy={pt.y + pt.handleOut.y} r={3/viewZoom} 
-                                                            fill={mColor} stroke="#ffffff" strokeWidth={1/viewZoom}
+                                                        <circle
+                                                            cx={pt.x + pt.handleOut.x} cy={pt.y + pt.handleOut.y} r={px2(3)}
+                                                            fill={mColor} stroke="#ffffff" strokeWidth={px2(1)}
                                                             className="cursor-pointer"
                                                             style={{ pointerEvents: 'all' }}
                                                             onMouseDown={(e) => handleVertexDrag(e, isMask, shapeIdx, ptIdx, 'handleOut')}
                                                         />
                                                     </g>
                                                 )}
-
-                                                {/* Main Vertex Square */}
-                                                <rect 
-                                                    x={pt.x - 3/viewZoom} y={pt.y - 3/viewZoom} width={6/viewZoom} height={6/viewZoom} 
-                                                    fill="white" stroke={mColor} strokeWidth={1/viewZoom}
+                                                <rect
+                                                    x={pt.x - px2(3)} y={pt.y - px2(3)} width={px2(6)} height={px2(6)}
+                                                    fill="white" stroke={mColor} strokeWidth={px2(1)}
                                                     className="cursor-move"
                                                     style={{ pointerEvents: 'all' }}
                                                     onMouseDown={(e) => handleVertexDrag(e, isMask, shapeIdx, ptIdx)}
@@ -1448,7 +1382,6 @@ export default function Viewport() {
                                         );
                                     });
                                 } else if (shape.type === 'rect') {
-                                    // Render corner handles for rectangle resizing
                                     const hw = (shape.width || 0) / 2;
                                     const hh = (shape.height || 0) / 2;
                                     const corners = [
@@ -1460,9 +1393,9 @@ export default function Viewport() {
                                     corners.forEach(([cx, cy], cIdx) => {
                                         elementsToRender.push(
                                             <rect
-                                                key={`shape-${isMask ? 'mask' : 'shape'}-${shapeIdx}-corner-${cIdx}`}
-                                                x={cx - 3/viewZoom} y={cy - 3/viewZoom} width={6/viewZoom} height={6/viewZoom}
-                                                fill="white" stroke={mColor} strokeWidth={1/viewZoom}
+                                                key={`${keyBase}-corner-${cIdx}`}
+                                                x={cx - px2(3)} y={cy - px2(3)} width={px2(6)} height={px2(6)}
+                                                fill="white" stroke={mColor} strokeWidth={px2(1)}
                                                 className="cursor-nwse-resize"
                                                 style={{ pointerEvents: 'all' }}
                                                 onMouseDown={(e) => handleVertexDrag(e, isMask, shapeIdx, -1, 'rect-handle')}
@@ -1470,14 +1403,11 @@ export default function Viewport() {
                                         );
                                     });
 
-                                    // Render a roundness handle inside the top right corner
-                                    const rx = (shape.x + hw) - (shape.roundness || 0);
-                                    const ry = (shape.y - hh) + (shape.roundness || 0);
                                     elementsToRender.push(
-                                        <g key={`shape-${isMask ? 'mask' : 'shape'}-${shapeIdx}-roundness`}>
-                                            <circle 
-                                                cx={rx} cy={ry} r={4/viewZoom} 
-                                                fill="white" stroke={mColor} strokeWidth={1/viewZoom}
+                                        <g key={`${keyBase}-roundness`}>
+                                            <circle
+                                                cx={(shape.x + hw) - (shape.roundness || 0)} cy={(shape.y - hh) + (shape.roundness || 0)} r={px2(4)}
+                                                fill="white" stroke={mColor} strokeWidth={px2(1)}
                                                 className="cursor-nwse-resize"
                                                 style={{ pointerEvents: 'all' }}
                                                 onMouseDown={(e) => handleVertexDrag(e, isMask, shapeIdx, -1, 'roundness')}
@@ -1485,7 +1415,6 @@ export default function Viewport() {
                                         </g>
                                     );
                                 } else if (shape.type === 'ellipse') {
-                                    // Render 4 radius handles for ellipse resizing
                                     const rx = shape.rx || 20;
                                     const ry = shape.ry || 20;
                                     const pts = [
@@ -1497,9 +1426,9 @@ export default function Viewport() {
                                     pts.forEach(([cx, cy], eIdx) => {
                                         elementsToRender.push(
                                             <rect
-                                                key={`shape-${isMask ? 'mask' : 'shape'}-${shapeIdx}-ellipse-${eIdx}`}
-                                                x={cx - 3/viewZoom} y={cy - 3/viewZoom} width={6/viewZoom} height={6/viewZoom}
-                                                fill="white" stroke={mColor} strokeWidth={1/viewZoom}
+                                                key={`${keyBase}-ellipse-${eIdx}`}
+                                                x={cx - px2(3)} y={cy - px2(3)} width={px2(6)} height={px2(6)}
+                                                fill="white" stroke={mColor} strokeWidth={px2(1)}
                                                 className="cursor-nwse-resize"
                                                 style={{ pointerEvents: 'all' }}
                                                 onMouseDown={(e) => handleVertexDrag(e, isMask, shapeIdx, -1, 'ellipse-handle')}
@@ -1509,11 +1438,11 @@ export default function Viewport() {
                                 }
                             });
                         };
-                        
+
                         renderShapes(gizmoTrack.masks, true);
                         if (clip && clip.isShape) renderShapes(clip.paths, false);
-                        
-                        return elementsToRender;
+
+                        return <g transform={`scale(${scX},${scY})`}>{elementsToRender}</g>;
                     })()}
 
                     <circle cx={cxOff} cy={cyOff} r={hs * 0.5} fill="none" stroke={pColor} strokeWidth={strokeW * 1.5} className="cursor-move" style={{ filter: 'drop-shadow(0px 1px 2px rgba(0,0,0,0.5))', pointerEvents: 'all' }} onMouseDown={(e) => handleGizmoDrag(e, 'move')} />

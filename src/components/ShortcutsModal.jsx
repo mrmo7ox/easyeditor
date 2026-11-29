@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react'
 import useStore from '../store/useStore'
 import { pipeline, env } from '@xenova/transformers'
-import { Palette, Cpu, ZoomIn, Keyboard, Settings, X, Check } from 'lucide-react'
+import { Palette, Cpu, ZoomIn, Keyboard, Settings, X, Check, AlertTriangle } from 'lucide-react'
 import { WHISPER_MODELS } from '../constants/captionStudio'
 
 env.allowLocalModels = false
@@ -21,6 +21,44 @@ const PRESETS = [
     { name: 'Lime',       color: '#8bc34a' },
     { name: 'White',      color: '#d4d4d4' },
 ]
+
+const SHORTCUT_LABELS = {
+    playPause:       'Play / Pause',
+    nextKeyframe:    'Jump to Next Keyframe',
+    prevKeyframe:    'Jump to Previous Keyframe',
+    easyEase:        'Easy Ease (Bezier)',
+    deleteKeyframes: 'Delete Selection',
+    splitLayer:      'Blade / Cut Layer',
+    workAreaStart:   'Set Work Area Start',
+    workAreaEnd:     'Set Work Area End',
+    revealPosition:  'Reveal Position',
+    revealScale:     'Reveal Scale',
+    revealRotation:  'Reveal Rotation',
+    revealOpacity:   'Reveal Opacity',
+    revealAnimated:  'Reveal Animated Properties',
+}
+
+const formatKeyCode = (code) => {
+    if (!code) return 'Unbound'
+    if (code.startsWith('Key')) return code.slice(3)
+    if (code.startsWith('Digit')) return code.slice(5)
+    if (code.startsWith('Arrow')) return code.slice(5)
+    if (code.startsWith('Numpad')) return `Num ${code.slice(6)}`
+    return code
+}
+
+const findDuplicateBindings = (shortcuts) => {
+    const actionsByCode = {}
+    Object.entries(shortcuts).forEach(([action, code]) => {
+        if (!code) return
+        actionsByCode[code] = [...(actionsByCode[code] || []), action]
+    })
+    return Object.values(actionsByCode).filter(actions => actions.length > 1)
+}
+
+function KeyBadge({ children }) {
+    return <span className="font-mono text-2xs bg-ae-surface px-2 py-0.5 rounded border border-ae-border text-ae-text">{children}</span>
+}
 
 export default function ShortcutsModal() {
     const showShortcutsModal   = useStore(state => state.showShortcutsModal)
@@ -83,7 +121,7 @@ export default function ShortcutsModal() {
         const handleKeyDown = (e) => {
             e.preventDefault()
             e.stopPropagation()
-            updateShortcut(listeningTo, e.code)
+            if (e.code !== 'Escape') updateShortcut(listeningTo, e.code)
             setListeningTo(null)
         }
         window.addEventListener('keydown', handleKeyDown, { capture: true })
@@ -133,21 +171,8 @@ export default function ShortcutsModal() {
 
     if (!showShortcutsModal) return null
 
-    const shortcutLabels = {
-        playPause:       'Play / Pause',
-        nextKeyframe:    'Jump to Next Keyframe',
-        prevKeyframe:    'Jump to Previous Keyframe',
-        easyEase:        'Easy Ease (Bezier)',
-        deleteKeyframes: 'Delete Selected Keyframes',
-        splitLayer:      'Blade / Cut Layer (C)',
-        workAreaStart:   'Set Work Area Start (B)',
-        workAreaEnd:     'Set Work Area End (N)',
-        revealPosition:  'Reveal Position (P)',
-        revealScale:     'Reveal Scale (S)',
-        revealRotation:  'Reveal Rotation (R)',
-        revealOpacity:   'Reveal Opacity (T)',
-        revealAnimated:  'Reveal Animated Properties (U)',
-    }
+    const duplicateGroups = findDuplicateBindings(shortcuts)
+    const duplicateActions = new Set(duplicateGroups.flat())
 
     return (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[100] flex items-center justify-center">
@@ -349,12 +374,24 @@ export default function ShortcutsModal() {
                         </div>
                         <div className="flex flex-col gap-2 bg-black/20 p-3 rounded-lg border border-ae-border/40 text-xs">
                             <div className="flex justify-between items-center">
-                                <span className="text-ae-muted">Set Work Area Start</span>
-                                <span className="font-mono text-2xs bg-ae-surface px-2 py-0.5 rounded border border-ae-border text-ae-text">{shortcuts.workAreaStart?.replace('Key', '') || 'B'}</span>
+                                <span className="text-ae-muted">Play from Start (restarts if playing)</span>
+                                <KeyBadge>0 / Numpad 0</KeyBadge>
                             </div>
                             <div className="flex justify-between items-center">
-                                <span className="text-ae-muted">Set Work Area End</span>
-                                <span className="font-mono text-2xs bg-ae-surface px-2 py-0.5 rounded border border-ae-border text-ae-text">{shortcuts.workAreaEnd?.replace('Key', '') || 'N'}</span>
+                                <span className="text-ae-muted">Go to Work Area Start / End</span>
+                                <KeyBadge>Home / End</KeyBadge>
+                            </div>
+                            <div className="flex justify-between items-center">
+                                <span className="text-ae-muted">Previous / Next Frame</span>
+                                <KeyBadge>Page Up / Page Down</KeyBadge>
+                            </div>
+                            <div className="flex justify-between items-center">
+                                <span className="text-ae-muted">Split Layer at Playhead</span>
+                                <KeyBadge>{formatKeyCode(shortcuts.splitLayer)} / Ctrl + K / Ctrl + Shift + D</KeyBadge>
+                            </div>
+                            <div className="flex justify-between items-center">
+                                <span className="text-ae-muted">Selection / Hand / Zoom / Pen Tools</span>
+                                <KeyBadge>V / H / Z / G</KeyBadge>
                             </div>
                             <div className="flex justify-between items-center">
                                 <span className="text-ae-muted">Zoom Viewport Canvas In / Out</span>
@@ -391,21 +428,41 @@ export default function ShortcutsModal() {
                             <Keyboard size={14} />
                             <span>Keyboard Shortcuts</span>
                         </div>
-                        <p className="text-2xs text-ae-muted mb-3">Click a shortcut to rebind it, then press the desired key.</p>
+                        <p className="text-2xs text-ae-muted mb-3">Click a shortcut to rebind it, then press the desired key. Press Escape to cancel.</p>
+
+                        {duplicateGroups.length > 0 && (
+                            <div className="mb-3 flex items-start gap-2 text-2xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded px-2.5 py-2">
+                                <AlertTriangle size={12} className="shrink-0 mt-px" />
+                                <div className="flex flex-col gap-0.5">
+                                    {duplicateGroups.map(actions => (
+                                        <span key={actions.join('|')}>
+                                            {formatKeyCode(shortcuts[actions[0]])} is bound to {actions.map(a => SHORTCUT_LABELS[a] || a).join(', ')}. Only one of these actions will run.
+                                        </span>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
 
                         <div className="flex flex-col gap-2.5">
                             {Object.keys(shortcuts).map(action => (
                                 <div key={action} className="flex justify-between items-center text-xs">
-                                    <span className="text-ae-text">{shortcutLabels[action]}</span>
+                                    <span className="text-ae-text">{SHORTCUT_LABELS[action] || action}</span>
                                     <button
                                         onClick={() => setListeningTo(action)}
-                                        className={`px-3 py-1.5 rounded border transition-colors w-36 text-center font-mono text-2xs
+                                        className={`px-3 py-1.5 rounded border transition-colors w-36 text-center font-mono text-2xs flex items-center justify-center gap-1
                                             ${listeningTo === action
                                                 ? 'border-ae-accent text-white'
+                                                : duplicateActions.has(action)
+                                                ? 'bg-ae-surface border-amber-500/60 text-amber-300 hover:text-white'
                                                 : 'bg-ae-surface border-ae-border text-ae-muted hover:text-white hover:border-ae-muted'}`}
                                         style={listeningTo === action ? { backgroundColor: accentColor } : {}}
                                     >
-                                        {listeningTo === action ? 'Listening...' : shortcuts[action]}
+                                        {listeningTo === action ? 'Listening...' : (
+                                            <>
+                                                {duplicateActions.has(action) && <AlertTriangle size={10} />}
+                                                {formatKeyCode(shortcuts[action])}
+                                            </>
+                                        )}
                                     </button>
                                 </div>
                             ))}

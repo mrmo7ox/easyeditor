@@ -84,12 +84,12 @@ function MasterWaveformStrip({ activeComp, zoom }) {
     )
 }
 
-const formatRulerLabel = (t, showFrames) => {
+const formatRulerLabel = (t, showFrames, fps) => {
     const EPSILON = 0.001
     if (Math.abs(t) < EPSILON) return '0s'
     if (showFrames && Math.abs(t % 1) > EPSILON) {
         const s = Math.floor(t)
-        const f = Math.round((t % 1) * 30).toString().padStart(2, '0')
+        const f = Math.round((t % 1) * fps).toString().padStart(2, "0")
         if (s > 0) return `${s}s ${f}f`
         return `${f}f`
     }
@@ -98,6 +98,23 @@ const formatRulerLabel = (t, showFrames) => {
     const s = Math.floor(t % 60).toString().padStart(2, '0')
     if (m > 0) return s === '00' ? `${m.toString().padStart(2, '0')}m` : `${m.toString().padStart(2, '0')}m ${s}s`
     return `${s}s`
+}
+
+const MIN_LABEL_SPACING_PX = 70
+const SECOND_INTERVALS = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600]
+
+const pickRulerIntervals = (zoom, fps) => {
+    const frameDuration = 1 / fps
+    const frameSteps = [1, 2, 5, 10].filter(n => n < fps / 2)
+    for (const frames of frameSteps) {
+        if (frames * frameDuration * zoom >= MIN_LABEL_SPACING_PX) {
+            return { majorInterval: frames * frameDuration, minorInterval: frameDuration, showFrames: true }
+        }
+    }
+    const majorInterval = SECOND_INTERVALS.find(s => s * zoom >= MIN_LABEL_SPACING_PX) || SECOND_INTERVALS[SECOND_INTERVALS.length - 1]
+    const subdivisions = majorInterval === 0.5 ? 5 : majorInterval <= 2 ? 4 : 5
+    const minorInterval = Math.max(frameDuration, majorInterval / subdivisions)
+    return { majorInterval, minorInterval, showFrames: majorInterval < 1 }
 }
 
 export default function TimelineRuler({
@@ -109,35 +126,31 @@ export default function TimelineRuler({
 
     const renderTicks = () => {
         if (!activeComp) return null
-        let majorInterval = 1, minorInterval = 0.5, showFrames = false
-        if (zoom < 10) { majorInterval = 60; minorInterval = 10 }
-        else if (zoom < 25) { majorInterval = 30; minorInterval = 5 }
-        else if (zoom < 150) { majorInterval = 5; minorInterval = 1 }
-        else if (zoom < 300) { majorInterval = 1; minorInterval = 0.5 }
-        else if (zoom < 500) { majorInterval = 1; minorInterval = 1 / 30; showFrames = true }
-        else { majorInterval = 0.5; minorInterval = 1 / 30; showFrames = true }
+        const fps = activeComp.fps || 30
+        const { majorInterval, minorInterval, showFrames } = pickRulerIntervals(zoom, fps)
 
         const ticks = []
         const visibleStart = scrollLeft / zoom
         const visibleEnd   = visibleStart + (trackAreaWidth / zoom)
-        const startT       = Math.max(0, Math.floor(visibleStart / majorInterval) * majorInterval)
-        const endT         = Math.min(activeComp.duration, Math.ceil(visibleEnd / majorInterval) * majorInterval)
+        const firstMinor   = Math.max(0, Math.floor(visibleStart / minorInterval))
+        const lastMinor    = Math.floor(Math.min(activeComp.duration, visibleEnd + majorInterval) / minorInterval + 1e-6)
+        const minorsPerMajor = Math.round(majorInterval / minorInterval)
 
-        for (let t = startT; t <= endT + 0.001; t += minorInterval) {
-            const isMajor = (t % majorInterval) < 0.001 || (majorInterval - (t % majorInterval)) < 0.001
-            const leftPct = (t / activeComp.duration) * 100
-            if (isMajor) {
+        for (let i = firstMinor; i <= lastMinor; i++) {
+            const t = i * minorInterval
+            const leftPx = t * zoom
+            if (i % minorsPerMajor === 0) {
                 ticks.push(
-                    <React.Fragment key={t}>
-                        <span className="absolute -translate-x-1/2 bottom-2" style={{ left: `${leftPct}%`, color: accentColor + '99' }}>
-                            {formatRulerLabel(t, showFrames)}
+                    <React.Fragment key={i}>
+                        <span className="absolute top-0 pl-1 leading-none whitespace-nowrap select-none font-mono text-ae-text/80" style={{ left: `${leftPx}px` }}>
+                            {formatRulerLabel(t, showFrames, fps)}
                         </span>
-                        <div className="absolute bottom-0 w-px bg-ae-muted" style={{ left: `${leftPct}%`, height: '8px' }} />
+                        <div className="absolute bottom-0 w-px bg-ae-muted" style={{ left: `${leftPx}px`, height: '6px' }} />
                     </React.Fragment>
                 )
             } else {
                 ticks.push(
-                    <div key={t} className="absolute bottom-0 w-px bg-ae-muted/50" style={{ left: `${leftPct}%`, height: '4px' }} />
+                    <div key={i} className="absolute bottom-0 w-px bg-ae-muted/50" style={{ left: `${leftPx}px`, height: '3px' }} />
                 )
             }
         }

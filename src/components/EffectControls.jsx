@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import useStore from '../store/useStore'
 import ScrubbableInput from './ScrubbableInput'
-import { getInterpolatedTransform } from '../utils/interpolation'
+import { getInterpolatedTransform, findKeyframeIndexAtTime } from '../utils/interpolation'
 import { Sliders, Trash2, Sparkles, Volume2, VolumeX, ChevronDown, ChevronRight, Gauge, Rewind } from 'lucide-react'
 
 export default function EffectControls() {
@@ -74,7 +74,7 @@ export default function EffectControls() {
                         ? t.transform[key]
                         : { value: val, keyframes: [] };
                     const kfs = [...(existingProp.keyframes || [])];
-                    const existingIdx = kfs.findIndex(k => Math.abs(k.time - currentTime) < 0.01);
+                    const existingIdx = findKeyframeIndexAtTime(kfs, currentTime);
 
                     if (existingIdx >= 0) {
                         kfs.splice(existingIdx, 1);
@@ -182,7 +182,7 @@ export default function EffectControls() {
 
         const transformValues = getInterpolatedTransform(track.transform, currentTime);
         const volumeProp = track.transform?.volume;
-        const hasVolumeKf = volumeProp?.keyframes?.some(k => Math.abs(k.time - currentTime) < 0.01);
+        const hasVolumeKf = findKeyframeIndexAtTime(volumeProp?.keyframes, currentTime) >= 0;
         const isVolumeAnimated = (volumeProp?.keyframes?.length || 0) > 0;
         const currentVolume = transformValues.volume ?? 100;
         const isMuted = track.audioEnabled === false;
@@ -250,7 +250,7 @@ export default function EffectControls() {
 
         const transformValues = getInterpolatedTransform(track.transform, currentTime);
         const speedProp = track.transform?.speed;
-        const hasSpeedKf = speedProp?.keyframes?.some(k => Math.abs(k.time - currentTime) < 0.01);
+        const hasSpeedKf = findKeyframeIndexAtTime(speedProp?.keyframes, currentTime) >= 0;
         const isSpeedAnimated = (speedProp?.keyframes?.length || 0) > 0;
         const currentSpeed = transformValues.speed ?? 100;
         const isReversed = track.reverse === true;
@@ -361,7 +361,7 @@ export default function EffectControls() {
                                     {(effect.controls || []).map(ctrl => {
                                         const paramKey = `effect_${effect.instanceId}_${ctrl.id}`;
                                         const prop = track.transform?.[paramKey];
-                                        const hasKf = prop?.keyframes?.some(k => Math.abs(k.time - currentTime) < 0.01);
+                                        const hasKf = findKeyframeIndexAtTime(prop?.keyframes, currentTime) >= 0;
                                         const isAnimated = (prop?.keyframes?.length || 0) > 0;
 
                                         return (
@@ -374,7 +374,7 @@ export default function EffectControls() {
                                                             hasKf ? 'text-ae-accent font-bold scale-110' : isAnimated ? 'text-blue-400 hover:text-white' : 'text-ae-muted/30 group-hover/ctrl:text-ae-muted'
                                                         }`}
                                                     >
-                                                        {hasKf || isAnimated ? '◆' : '◇'}
+                                                        {hasKf ? '◆' : '◇'}
                                                     </button>
                                                     <span className="text-ae-muted">{ctrl.label}</span>
                                                 </div>

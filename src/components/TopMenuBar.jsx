@@ -1,10 +1,18 @@
 import React, { useState, useRef } from 'react'
 import useStore from '../store/useStore'
-import { generateProjectId } from '../store/storage'
-import { History, Undo2, Redo2, Sparkles, Check, Settings } from 'lucide-react'
+import { generateProjectId, isDesktopStorage, openProjectsFolder } from '../store/storage'
+import { History, Undo2, Redo2, Sparkles, Check, Settings, Rows3, FolderOpen } from 'lucide-react'
 import { WHISPER_MODELS } from '../constants/captionStudio'
 
+const TRACK_ROW_HEIGHT_PRESETS = [
+    { label: 'Small', height: 24 },
+    { label: 'Medium', height: 40 },
+    { label: 'Large', height: 64 }
+]
+
 export default function TopMenuBar() {
+    const trackRowHeight = useStore(state => state.trackRowHeight || 40)
+    const setTrackRowHeight = useStore(state => state.setTrackRowHeight)
     const setShowShortcutsModal = useStore(state => state.setShowShortcutsModal)
     const projectName = useStore(state => state.projectName)
     const projectId = useStore(state => state.projectId)
@@ -84,6 +92,13 @@ export default function TopMenuBar() {
         setStatusMessage('Project exported successfully.')
     }
 
+    const handleOpenProjectsFolder = () => {
+        setFileMenuOpen(false)
+        openProjectsFolder().catch(() => {
+            addToast('Could not open the projects folder.', 'error', 'Open Folder Failed')
+        })
+    }
+
     const handleImport = (e) => {
         setFileMenuOpen(false)
         const file = e.target.files?.[0]
@@ -96,7 +111,7 @@ export default function TopMenuBar() {
                     const applyImport = () => {
                         if (projectData.data.assets?.length > 0)
                             addToast('Note: Imported JSON projects do not contain media files. You may need to re-import media assets.', 'info', 'Media Re-import Needed')
-                        loadProjectState(projectData)
+                        loadProjectState({ ...projectData, id: generateProjectId() })
                         addToast(`Successfully imported ${projectData.name}`, 'success', 'Project Imported')
                         setStatusMessage(`Imported: ${projectData.name}`)
                     }
@@ -114,7 +129,7 @@ export default function TopMenuBar() {
                         applyImport()
                     }
                 }
-            } catch (err) {
+            } catch {
                 addToast('Failed to parse project file. Ensure it is a valid JSON file.', 'error', 'Import Error')
             }
         }
@@ -123,7 +138,7 @@ export default function TopMenuBar() {
     }
 
     return (
-        <header className="h-7 bg-ae-surface border-b border-ae-border flex items-center px-2 text-2xs shrink-0 relative">
+        <header className="h-7 bg-ae-surface border-b border-ae-border flex items-center px-2 text-2xs shrink-0 relative z-[90]">
             <input type="file" accept=".json" ref={fileInputRef} className="hidden" onChange={handleImport} />
 
             {/* FILE MENU */}
@@ -144,6 +159,12 @@ export default function TopMenuBar() {
                             <div className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer" onClick={handleExport}>
                                 Save Project Backup
                             </div>
+                            {isDesktopStorage && (
+                                <div className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer flex items-center justify-between" onClick={handleOpenProjectsFolder}>
+                                    <span>Open Projects Folder</span>
+                                    <FolderOpen size={13} className="text-ae-accent" />
+                                </div>
+                            )}
                             <div className="h-px bg-ae-border my-1" />
                             <div className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer" onClick={handleExportVideo}>
                                 Add to Render Queue
@@ -184,12 +205,7 @@ export default function TopMenuBar() {
                                         confirmText: 'Delete Project',
                                         cancelText: 'Cancel',
                                         variant: 'danger',
-                                        onConfirm: async () => {
-                                            const { deleteProject } = await import('../store/storage');
-                                            await deleteProject(state.projectId);
-                                            state.resetProjectState(null, 'Untitled Project');
-                                            state.addToast(`Project "${state.projectName}" deleted successfully.`, 'info', 'Project Deleted');
-                                        }
+                                        onConfirm: () => state.deleteOpenProject()
                                     });
                                 }}
                             >
@@ -298,6 +314,18 @@ export default function TopMenuBar() {
                                 onClick={() => { setShowTabCustomizerModal(true); setWindowMenuOpen(false) }}>
                                 Customize Tab Styles & Layout...
                             </div>
+                            <div className="h-px bg-ae-border my-1" />
+                            <div className="px-3 pt-1 pb-0.5 text-[9px] uppercase tracking-wider text-ae-muted flex items-center gap-1.5">
+                                <Rows3 size={10} /> Timeline Row Height
+                            </div>
+                            {TRACK_ROW_HEIGHT_PRESETS.map(preset => (
+                                <div key={preset.height}
+                                    className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer flex items-center justify-between"
+                                    onClick={() => { setTrackRowHeight(preset.height); setWindowMenuOpen(false) }}>
+                                    <span>{preset.label}</span>
+                                    {trackRowHeight === preset.height && <Check size={12} />}
+                                </div>
+                            ))}
                             <div className="h-px bg-ae-border my-1" />
                             <div className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer"
                                 onClick={() => { resetWorkspaceLayout(); setWindowMenuOpen(false); setStatusMessage('Workspace layout reset.') }}>

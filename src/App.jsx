@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from "react"
+import React, { useEffect, useCallback, useRef } from "react"
 import useStore from "./store/useStore"
 import TopMenuBar from "./components/TopMenuBar"
 import ToolBar from "./components/ToolBar"
@@ -15,6 +15,29 @@ import CaptionStudioModal from "./components/CaptionStudioModal"
 import PrecomposeModal from "./components/PrecomposeModal"
 import GlobalContextMenu from "./components/GlobalContextMenu"
 import ProjectManager from "./components/ProjectManager"
+import { isKeyframeSelected } from "./hooks/keyframeSelection"
+import { splitSelectedLayers } from "./hooks/layerCommands"
+
+const BUTTON_ACTIVATION_CODES = ['Space', 'Enter', 'NumpadEnter']
+
+const isNumericValue = (value) =>
+  (typeof value === 'number' && Number.isFinite(value)) ||
+  (Array.isArray(value) && value.length > 0 && value.every(v => typeof v === 'number' && Number.isFinite(v)))
+
+const isAnyModalOpen = (state) =>
+  !state.projectId ||
+  state.showCompModal || state.showShortcutsModal || state.showCaptionStudio ||
+  state.showSubtitlesModal || state.showPrecomposeModal || state.showSolidModal ||
+  state.showTabCustomizerModal || state.showImportModal || !!state.confirmDialog ||
+  !!document.querySelector('[role="dialog"]')
+
+const shouldIgnoreGlobalShortcut = (e) => {
+  const target = e.target;
+  const tag = target?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return true;
+  if (tag === 'BUTTON' && BUTTON_ACTIVATION_CODES.includes(e.code)) return true;
+  return isAnyModalOpen(useStore.getState());
+}
 
 class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -53,12 +76,9 @@ function Divider({ direction = "horizontal", onDragStart }) {
 }
 
 function App() {
-  const isPlaying = useStore(state => state.isPlaying)
-  const setIsPlaying = useStore(state => state.setIsPlaying)
   const shortcuts = useStore(state => state.shortcuts)
   const jumpToNextKeyframe = useStore(state => state.jumpToNextKeyframe)
   const jumpToPrevKeyframe = useStore(state => state.jumpToPrevKeyframe)
-  const showShortcutsModal = useStore(state => state.showShortcutsModal)
   const setKeyframeEasing = useStore(state => state.setKeyframeEasing)
   const deleteSelection = useStore(state => state.deleteSelection)
   const revealTrackProperty = useStore(state => state.revealTrackProperty)
@@ -176,208 +196,152 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (showShortcutsModal) return;
+    const dispatchZoom = (delta) => {
+      const target = document.querySelector('.timeline-container-custom:hover') ? 'timeline-zoom' : 'viewport-zoom';
+      window.dispatchEvent(new CustomEvent(target, { detail: { delta } }));
+    };
+
+    const handleCommandShortcut = (e) => {
+      if (e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd') { dispatchZoom(1.25); return true; }
+      if (e.key === '-' || e.code === 'Minus' || e.code === 'NumpadSubtract') { dispatchZoom(0.8); return true; }
+      if (e.code === 'Digit0' || e.code === 'Numpad0') { window.dispatchEvent(new CustomEvent('viewport-zoom-fit')); return true; }
+      if (e.code === 'KeyA') { useStore.getState().selectAllTracks(); return true; }
+      if (e.code === 'KeyZ') { if (e.shiftKey) redo(); else undo(); return true; }
+      if (e.code === 'KeyY') { redo(); return true; }
+      if (e.code === 'KeyK' || (e.shiftKey && e.code === 'KeyD')) { splitSelectedLayers(); return true; }
+      return false;
+    };
+
+    const handleBareShortcut = (e) => {
+      const state = useStore.getState();
+      const activeComp = state.getActiveComposition();
+      const fps = activeComp?.fps || 30;
+
+      if (e.code === shortcuts.playPause) { state.setIsPlaying(!state.isPlaying); return true; }
+      if (e.code === shortcuts.splitLayer) { splitSelectedLayers(); return true; }
+      if (e.code === shortcuts.nextKeyframe) { jumpToNextKeyframe(); return true; }
+      if (e.code === shortcuts.prevKeyframe) { jumpToPrevKeyframe(); return true; }
+      if (e.code === shortcuts.easyEase) { setKeyframeEasing("bezier"); return true; }
+      if (e.code === shortcuts.deleteKeyframes) { deleteSelection(); return true; }
+      if (e.code === (shortcuts.workAreaStart || 'KeyB')) {
+        state.setWorkAreaStart();
+        state.addToast(`Work Area Start set to ${state.currentTime.toFixed(2)}s`, 'info', 'Work Area');
+        return true;
+      }
+      if (e.code === (shortcuts.workAreaEnd || 'KeyN')) {
+        state.setWorkAreaEnd();
+        state.addToast(`Work Area End set to ${state.currentTime.toFixed(2)}s`, 'info', 'Work Area');
+        return true;
+      }
+      if (e.code === shortcuts.revealPosition) { revealTrackProperty("position"); return true; }
+      if (e.code === shortcuts.revealScale) { revealTrackProperty("scale"); return true; }
+      if (e.code === shortcuts.revealRotation) { revealTrackProperty("rotation"); return true; }
+      if (e.code === shortcuts.revealOpacity) { revealTrackProperty("opacity"); return true; }
+      if (e.code === shortcuts.revealAnimated) { revealTrackProperty("animated"); return true; }
+      if (e.code === 'KeyV') { state.setActiveTool('selection'); return true; }
+      if (e.code === 'KeyH') { state.setActiveTool('hand'); return true; }
+      if (e.code === 'KeyZ') { state.setActiveTool('zoom'); return true; }
+      if (e.code === 'KeyG') { state.setActiveTool('pen'); return true; }
+      if (e.code === 'KeyQ') { state.setActiveTool(state.activeTool === 'rect' ? 'ellipse' : 'rect'); return true; }
+      if (!activeComp) return false;
+      if (e.code === 'Digit0' || e.code === 'Numpad0') { state.playFromStart(); return true; }
+      if (e.code === 'Home') { state.setCurrentTime(state.workArea?.[0] ?? 0); return true; }
+      if (e.code === 'End') { state.setCurrentTime(Math.min(activeComp.duration, state.workArea?.[1] ?? activeComp.duration)); return true; }
+      if (e.code === 'PageUp') { state.setCurrentTime(Math.max(0, state.currentTime - 1 / fps)); return true; }
+      if (e.code === 'PageDown') { state.setCurrentTime(Math.min(activeComp.duration, state.currentTime + 1 / fps)); return true; }
+      return false;
+    };
+
+    const handleArrowNudge = (e) => {
+      const isLeft = e.code === 'ArrowLeft';
+      const isRight = e.code === 'ArrowRight';
+      const isUp = e.code === 'ArrowUp';
+      const isDown = e.code === 'ArrowDown';
+      if (!isLeft && !isRight && !isUp && !isDown) return false;
+
+      const state = useStore.getState();
+      const activeComp = state.getActiveComposition();
+      if (!activeComp) return false;
+      const selectedKeyframes = state.selectedKeyframes || [];
+      const selectedClip = state.selectedClip;
+      const fps = activeComp.fps || 30;
+      const timeStep = e.shiftKey ? 1.0 : (1 / fps);
+      const valueStep = e.shiftKey ? 10.0 : 1.0;
+      const isValueNudge = isUp || isDown;
+
+      if (selectedKeyframes.length > 0) {
+        const delta = isUp ? valueStep : -valueStep;
+        const isSelectedKf = (trackId, propKey, kfId) => isKeyframeSelected(selectedKeyframes, trackId, propKey, kfId);
+        const canNudge = activeComp.tracks.some(t => Object.entries(t.transform || {}).some(([pKey, prop]) =>
+          prop?.keyframes?.some(k => isSelectedKf(t.id, pKey, k.id) && (!isValueNudge || isNumericValue(k.value)))
+        ));
+        if (!canNudge) return true;
+        if (!e.repeat) state.commitHistory(isValueNudge ? 'Nudge Keyframe Value' : 'Nudge Keyframe Time');
+
+        state.updateActiveComposition(comp => ({
+          ...comp,
+          tracks: comp.tracks.map(t => {
+            let trackModified = false;
+            const newTransform = { ...t.transform };
+            Object.keys(newTransform).forEach(pKey => {
+              const prop = newTransform[pKey];
+              if (!prop?.keyframes) return;
+              let propModified = false;
+              const newKeyframes = prop.keyframes.map(k => {
+                if (!isSelectedKf(t.id, pKey, k.id)) return k;
+                if (isValueNudge) {
+                  if (!isNumericValue(k.value)) return k;
+                  propModified = true;
+                  return { ...k, value: Array.isArray(k.value) ? k.value.map(v => v + delta) : k.value + delta };
+                }
+                propModified = true;
+                const newTime = isLeft ? Math.max(0, k.time - timeStep) : Math.min(activeComp.duration, k.time + timeStep);
+                return { ...k, time: newTime };
+              });
+              if (propModified) {
+                trackModified = true;
+                newTransform[pKey] = { ...prop, keyframes: newKeyframes.sort((a, b) => a.time - b.time) };
+              }
+            });
+            return trackModified ? { ...t, transform: newTransform } : t;
+          })
+        }));
+        return true;
+      }
+
+      if (selectedClip && (isLeft || isRight)) {
+        if (!e.repeat) state.commitHistory('Nudge Clip');
+        const delta = isLeft ? -timeStep : timeStep;
+        state.updateActiveComposition(comp => ({
+          ...comp,
+          tracks: comp.tracks.map(t => {
+            if (t.id !== selectedClip.trackId) return t;
+            return {
+              ...t,
+              clips: t.clips.map(c => c.id !== selectedClip.clipId ? c : { ...c, start: Math.max(0, c.start + delta) })
+            };
+          })
+        }));
+        return true;
+      }
+      return false;
+    };
+
     const handleKeyDown = (e) => {
-      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return
+      if (shouldIgnoreGlobalShortcut(e)) return;
 
-      // --- VIEWPORT ZOOM SHORTCUTS (Ctrl + +, Ctrl + -, Ctrl + 0) ---
       if (e.ctrlKey || e.metaKey) {
-        if (e.key === '+' || e.key === '=' || e.code === 'Equal' || e.code === 'NumpadAdd') {
-          e.preventDefault();
-          if (document.querySelector('.timeline-container-custom:hover')) {
-             window.dispatchEvent(new CustomEvent('timeline-zoom', { detail: { delta: 1.25 } }));
-          } else {
-             window.dispatchEvent(new CustomEvent('viewport-zoom', { detail: { delta: 1.25 } }));
-          }
-          return;
-        }
-        if (e.key === '-' || e.code === 'Minus' || e.code === 'NumpadSubtract') {
-          e.preventDefault();
-          if (document.querySelector('.timeline-container-custom:hover')) {
-             window.dispatchEvent(new CustomEvent('timeline-zoom', { detail: { delta: 0.8 } }));
-          } else {
-             window.dispatchEvent(new CustomEvent('viewport-zoom', { detail: { delta: 0.8 } }));
-          }
-          return;
-        }
-        if (e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0') {
-          e.preventDefault();
-          window.dispatchEvent(new CustomEvent('viewport-zoom-fit'));
-          return;
-        }
-      }
-
-      // --- SELECT ALL TRACKS (Ctrl + A) ---
-      if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyA' || e.key === 'a' || e.key === 'A')) {
-        e.preventDefault();
-        useStore.getState().selectAllTracks();
+        if (handleCommandShortcut(e)) e.preventDefault();
         return;
       }
+      if (e.altKey) return;
 
-      // --- UNDO / REDO ---
-      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
-        e.preventDefault();
-        if (e.shiftKey) redo(); else undo();
-        return;
-      }
-      if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') {
-        e.preventDefault();
-        redo();
-        return;
-      }
+      if (handleBareShortcut(e) || handleArrowNudge(e)) e.preventDefault();
+    };
 
-      if (e.code === shortcuts.playPause) { e.preventDefault(); useStore.getState().setIsPlaying(!useStore.getState().isPlaying) }
-      else if (e.code === shortcuts.nextKeyframe) { e.preventDefault(); jumpToNextKeyframe() }
-      else if (e.code === shortcuts.prevKeyframe) { e.preventDefault(); jumpToPrevKeyframe() }
-      else if (e.code === shortcuts.easyEase) { e.preventDefault(); setKeyframeEasing("bezier") }
-      else if (e.code === shortcuts.deleteKeyframes) { e.preventDefault(); deleteSelection() }
-      else if (e.code === (shortcuts.workAreaStart || 'KeyB')) {
-        e.preventDefault();
-        useStore.getState().setWorkAreaStart();
-        useStore.getState().addToast(`Work Area Start set to ${useStore.getState().currentTime.toFixed(2)}s (Key B)`, 'info', 'Work Area');
-      }
-      else if (e.code === (shortcuts.workAreaEnd || 'KeyN')) {
-        e.preventDefault();
-        useStore.getState().setWorkAreaEnd();
-        useStore.getState().addToast(`Work Area End set to ${useStore.getState().currentTime.toFixed(2)}s (Key N)`, 'info', 'Work Area');
-      }
-      else if (e.code === 'KeyV') { e.preventDefault(); useStore.getState().setActiveTool('selection') }
-      else if (e.code === 'KeyH') { e.preventDefault(); useStore.getState().setActiveTool('hand') }
-      else if (e.code === 'KeyG') { e.preventDefault(); useStore.getState().setActiveTool('pen') }
-      else if (e.code === 'KeyQ') {
-        e.preventDefault();
-        const currentTool = useStore.getState().activeTool;
-        useStore.getState().setActiveTool(currentTool === 'rect' ? 'ellipse' : 'rect');
-      }
-      else if (e.code === shortcuts.revealPosition) { e.preventDefault(); revealTrackProperty("position") }
-      else if (e.code === shortcuts.revealScale) { e.preventDefault(); revealTrackProperty("scale") }
-      else if (e.code === shortcuts.revealRotation) { e.preventDefault(); revealTrackProperty("rotation") }
-      else if (e.code === shortcuts.revealOpacity) { e.preventDefault(); revealTrackProperty("opacity") }
-      else if (e.code === shortcuts.revealAnimated) { e.preventDefault(); revealTrackProperty("animated") }
-      else if (
-        (e.code === 'KeyC' && !e.ctrlKey && !e.metaKey && !e.altKey) ||
-        e.code === shortcuts.splitLayer ||
-        ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'KeyD') ||
-        ((e.ctrlKey || e.metaKey) && e.code === 'KeyK')
-      ) {
-        e.preventDefault();
-        const state = useStore.getState();
-        const targets = (state.selectedTrackIds && state.selectedTrackIds.length > 0)
-          ? state.selectedTrackIds
-          : (state.selectedTrack ? [state.selectedTrack] : []);
-        if (targets.length > 0) {
-          state.splitTrack(targets);
-          state.addToast?.(`Split ${targets.length} layer(s) at playhead`, 'info', 'Blade Cut');
-        } else {
-          state.addToast?.('Select a layer to cut at playhead', 'warning', 'Blade Cut');
-        }
-      }
-
-      // --- ARROW KEY NUDGING (Clips & Keyframes) ---
-      if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.code) || ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
-        const state = useStore.getState();
-        const selectedKeyframes = state.selectedKeyframes || [];
-        const selectedClip = state.selectedClip;
-        const activeComp = state.getActiveComposition();
-
-        if (activeComp) {
-          const isLeft = e.code === 'ArrowLeft' || e.key === 'ArrowLeft';
-          const isRight = e.code === 'ArrowRight' || e.key === 'ArrowRight';
-          const isUp = e.code === 'ArrowUp' || e.key === 'ArrowUp';
-          const isDown = e.code === 'ArrowDown' || e.key === 'ArrowDown';
-
-          const fps = activeComp.fps || 30;
-          const timeStep = e.shiftKey ? 1.0 : (1 / fps);
-          const valueStep = e.shiftKey ? 10.0 : 1.0;
-
-          if (selectedKeyframes.length > 0) {
-            e.preventDefault();
-            if (!e.repeat) {
-              state.commitHistory(isUp || isDown ? 'Nudge Keyframe Value' : 'Nudge Keyframe Time');
-            }
-
-            state.updateActiveComposition(comp => ({
-              ...comp,
-              tracks: comp.tracks.map(t => {
-                let trackModified = false;
-                const newTransform = { ...t.transform };
-
-                Object.keys(newTransform).forEach(pKey => {
-                  const prop = newTransform[pKey];
-                  if (prop && prop.keyframes) {
-                    let propModified = false;
-                    const newKeyframes = prop.keyframes.map(k => {
-                      const isSelected = selectedKeyframes.some(
-                        sk => sk.trackId === t.id && sk.propKey === pKey && sk.keyframeId === k.id
-                      );
-                      if (isSelected) {
-                        propModified = true;
-                        trackModified = true;
-
-                        let newTime = k.time;
-                        if (isLeft) newTime = Math.max(0, k.time - timeStep);
-                        if (isRight) newTime = Math.min(activeComp.duration, k.time + timeStep);
-
-                        let newVal = k.value;
-                        if (isUp || isDown) {
-                          const delta = isUp ? valueStep : -valueStep;
-                          if (Array.isArray(k.value)) {
-                            newVal = k.value.map(v => v + delta);
-                          } else {
-                            newVal = k.value + delta;
-                          }
-                        }
-
-                        return { ...k, time: newTime, value: newVal };
-                      }
-                      return k;
-                    });
-
-                    if (propModified) {
-                      newTransform[pKey] = {
-                        ...prop,
-                        keyframes: newKeyframes.sort((a, b) => a.time - b.time)
-                      };
-                    }
-                  }
-                });
-
-                return trackModified ? { ...t, transform: newTransform } : t;
-              })
-            }));
-            return;
-          }
-
-          if (selectedClip && (isLeft || isRight)) {
-            e.preventDefault();
-            if (!e.repeat) {
-              state.commitHistory('Nudge Clip');
-            }
-
-            const delta = isLeft ? -timeStep : timeStep;
-
-            state.updateActiveComposition(comp => ({
-              ...comp,
-              tracks: comp.tracks.map(t => {
-                if (t.id !== selectedClip.trackId) return t;
-                return {
-                  ...t,
-                  clips: t.clips.map(c => {
-                    if (c.id !== selectedClip.clipId) return c;
-                    const newStart = Math.max(0, c.start + delta);
-                    return { ...c, start: newStart };
-                  })
-                };
-              })
-            }));
-            return;
-          }
-        }
-      }
-    }
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [shortcuts, jumpToNextKeyframe, jumpToPrevKeyframe, showShortcutsModal, setKeyframeEasing, deleteSelection, revealTrackProperty, undo, redo])
+  }, [shortcuts, jumpToNextKeyframe, jumpToPrevKeyframe, setKeyframeEasing, deleteSelection, revealTrackProperty, undo, redo])
 
   useEffect(() => {
     const handleContextMenu = (e) => {

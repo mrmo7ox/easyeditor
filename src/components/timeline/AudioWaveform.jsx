@@ -1,4 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import { createElement, useEffect, useRef, useState } from 'react';
+
+const MAX_TILE_BACKING_WIDTH = 8192;
+const MAX_TOTAL_BACKING_WIDTH = 262144;
 
 // Cache decoded audio buffers to prevent fetching and decoding the same file repeatedly
 export const audioBufferCache = new Map();
@@ -12,8 +15,64 @@ const getAudioContext = () => {
     return sharedAudioContext;
 };
 
-export default function AudioWaveform({ url, duration, sourceOffset, zoom, color = '#2D8CFF' }) {
+function WaveformTile({ peaks, sourceOffset, zoom, color, left, width, renderScale }) {
     const canvasRef = useRef(null);
+
+    useEffect(() => {
+        const canvas = canvasRef.current;
+        if (!canvas || width <= 0) return;
+        const ctx = canvas.getContext('2d');
+        const height = canvas.clientHeight || 22;
+
+        canvas.width = Math.max(1, Math.round(width * renderScale));
+        canvas.height = Math.max(1, Math.round(height * renderScale));
+        ctx.setTransform(renderScale, 0, 0, renderScale, 0, 0);
+        ctx.clearRect(0, 0, width, height);
+
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.2;
+        ctx.fillRect(0, height / 2, width, 1);
+
+        ctx.globalAlpha = 0.6;
+        ctx.beginPath();
+
+        const { data, samplesPerSecond } = peaks;
+        const startSampleIndex = Math.floor(sourceOffset * samplesPerSecond);
+        const samplesPerPixel = samplesPerSecond / zoom;
+
+        for (let x = 0; x < width; x++) {
+            const globalX = left + x;
+            const startIdx = Math.floor(startSampleIndex + globalX * samplesPerPixel);
+            const endIdx = Math.max(startIdx + 1, Math.floor(startSampleIndex + (globalX + 1) * samplesPerPixel));
+
+            let peak = 0;
+            for (let j = Math.max(0, startIdx); j < endIdx && j < data.length; j++) {
+                if (data[j] > peak) peak = data[j];
+            }
+
+            if (peak > 0) {
+                const y = Math.max(1, (peak * height) / 2);
+                const px = x + 0.5;
+                ctx.moveTo(px, height / 2 - y);
+                ctx.lineTo(px, height / 2 + y);
+            }
+        }
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.stroke();
+    }, [peaks, sourceOffset, zoom, color, left, width, renderScale]);
+
+    return (
+        <canvas
+            ref={canvasRef}
+            className="absolute top-0 h-full"
+            style={{ left: left + 'px', width: width + 'px' }}
+        />
+    );
+}
+
+export default function AudioWaveform({ url, duration, sourceOffset, zoom, color = '#2D8CFF' }) {
     const [peaks, setPeaks] = useState(null);
 
     // 1. Fetch and decode audio
@@ -68,68 +127,30 @@ export default function AudioWaveform({ url, duration, sourceOffset, zoom, color
         return () => { isMounted = false; };
     }, [url]);
 
-    // 2. Draw waveform on canvas
-    useEffect(() => {
-        if (!peaks || !canvasRef.current) return;
-
-        const canvas = canvasRef.current;
-        const ctx = canvas.getContext('2d');
-        const width = duration * zoom;
-        const height = canvas.clientHeight || 22; // Use clientHeight to avoid infinite scaling on re-renders
-        
-        // Match CSS display width exactly for high DPI
-        canvas.width = width * (window.devicePixelRatio || 1);
-        canvas.height = height * (window.devicePixelRatio || 1);
-        ctx.scale(window.devicePixelRatio || 1, window.devicePixelRatio || 1);
-
-        ctx.clearRect(0, 0, width, height);
-        
-        // Draw center line
-        ctx.fillStyle = color;
-        ctx.globalAlpha = 0.2;
-        ctx.fillRect(0, height / 2, width, 1);
-        
-        ctx.globalAlpha = 0.6;
-        ctx.beginPath();
-
-        const { data, samplesPerSecond } = peaks;
-        const startSampleIndex = Math.floor(sourceOffset * samplesPerSecond);
-        
-        const secondsPerPixel = 1 / zoom;
-        const samplesPerPixel = secondsPerPixel * samplesPerSecond;
-
-        // Draw at most 1 line per pixel to prevent performance issues
-        for (let x = 0; x < width; x++) {
-            const startIdx = Math.floor(startSampleIndex + x * samplesPerPixel);
-            let endIdx = Math.floor(startSampleIndex + (x + 1) * samplesPerPixel);
-            if (endIdx === startIdx) endIdx = startIdx + 1; // Always check at least one sample
-
-            let peak = 0;
-            for (let j = startIdx; j < endIdx; j++) {
-                if (j >= 0 && j < data.length && data[j] > peak) {
-                    peak = data[j];
-                }
-            }
-
-            if (peak > 0) {
-                const y = Math.max(1, (peak * height) / 2);
-                const px = Math.floor(x) + 0.5; // Snap to pixel grid for sharper lines
-                ctx.moveTo(px, height / 2 - y);
-                ctx.lineTo(px, height / 2 + y);
-            }
-        }
-        
-        ctx.strokeStyle = color;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-
-    }, [peaks, duration, sourceOffset, zoom, color]);
+    const totalWidth = Math.max(0, duration * zoom);
+    const pixelRatio = window.devicePixelRatio || 1;
+    const renderScale = totalWidth > 0 ? Math.min(pixelRatio, MAX_TOTAL_BACKING_WIDTH / totalWidth) : pixelRatio;
+    const tileWidth = Math.max(1, Math.floor(MAX_TILE_BACKING_WIDTH / renderScale));
+    const tiles = [];
+    for (let left = 0; left < totalWidth; left += tileWidth) {
+        tiles.push({ left, width: Math.min(tileWidth, totalWidth - left) });
+    }
 
     return (
-        <canvas 
-            ref={canvasRef} 
-            className="absolute top-0 left-0 w-full h-full pointer-events-none opacity-80 mix-blend-screen"
-            style={{ width: duration * zoom + 'px', height: '100%' }}
-        />
+        <div
+            className="absolute top-0 left-0 h-full pointer-events-none opacity-80 mix-blend-screen"
+            style={{ width: totalWidth + 'px' }}
+        >
+            {peaks && tiles.map(tile => createElement(WaveformTile, {
+                key: tile.left,
+                peaks,
+                sourceOffset,
+                zoom,
+                color,
+                left: tile.left,
+                width: tile.width,
+                renderScale,
+            }))}
+        </div>
     );
 }

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react'
 import useStore from '../store/useStore'
 import { getMediaMetadata, revokeMediaUrl } from '../utils'
-import { Film, Music, Image as ImageIcon, Layers, FileText, Plus, Trash2, Edit3 } from 'lucide-react'
+import { Film, Music, Image as ImageIcon, Layers, FileText, Plus, Trash2, Edit3, Settings } from 'lucide-react'
 
 export default function AssetsPanel() {
     const assets = useStore(state => state.assets)
@@ -14,6 +14,7 @@ export default function AssetsPanel() {
     const deleteAsset = useStore(state => state.deleteAsset)
     const addAsset = useStore(state => state.addAsset)
     const updateAsset = useStore(state => state.updateAsset)
+    const commitHistory = useStore(state => state.commitHistory)
     const setStatusMessage = useStore(state => state.setStatusMessage)
     const addToast = useStore(state => state.addToast)
 
@@ -44,6 +45,7 @@ export default function AssetsPanel() {
                 continue;
             }
 
+            if (successCount === 0) commitHistory(files.length > 1 ? 'Import Assets' : 'Add Asset');
             addAsset({
                 id: 'a_' + Date.now() + Math.random().toString(36).slice(2, 6),
                 name: file.name,
@@ -54,7 +56,7 @@ export default function AssetsPanel() {
                 url: metadata.url,
                 thumbnailUrl: metadata.thumbnailUrl || (type === 'image' ? metadata.url : null),
                 file: metadata.file
-            });
+            }, { skipHistory: true });
             successCount++;
         }
         if (successCount > 0) setStatusMessage(`Imported ${successCount} file(s)`);
@@ -242,6 +244,20 @@ export default function AssetsPanel() {
                 >
                     {contextMenu.targetAssetId ? (
                         <>
+                            {assets.find(a => a.id === contextMenu.targetAssetId)?.type === 'composition' && (
+                                <>
+                                    <button
+                                        className="w-full text-left px-3 py-1.5 hover:bg-ae-active transition-colors flex items-center gap-2"
+                                        onClick={() => {
+                                            useStore.getState().setEditingCompId(contextMenu.targetAssetId)
+                                            setContextMenu(null)
+                                        }}
+                                    >
+                                        <Settings size={12} className="opacity-70" /> Composition Settings...
+                                    </button>
+                                    <div className="h-px bg-ae-border my-1" />
+                                </>
+                            )}
                             <button
                                 className="w-full text-left px-3 py-1.5 hover:bg-ae-active transition-colors"
                                 onClick={() => {

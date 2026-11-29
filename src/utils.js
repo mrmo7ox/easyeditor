@@ -2,6 +2,14 @@
  * Generates a short, URL-safe unique ID.
  * @param {string} prefix - Optional prefix character (e.g. 'k', 'c', 't')
  */
+export function formatTimecode(t, fps) {
+    const h = Math.floor(t / 3600).toString().padStart(2, '0')
+    const m = Math.floor((t % 3600) / 60).toString().padStart(2, '0')
+    const s = Math.floor(t % 60).toString().padStart(2, '0')
+    const f = Math.min(fps - 1, Math.floor((t % 1) * fps + 1e-6)).toString().padStart(2, '0')
+    return `${h}:${m}:${s}:${f}`
+}
+
 export function generateId(prefix = '') {
     return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }

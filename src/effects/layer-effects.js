@@ -105,7 +105,9 @@ export const LAYER_EFFECTS = [
       { id: "keyColor", label: "Key Color", type: "color", default: "#00ff00" },
       { id: "tolerance", label: "Similarity / Tolerance", type: "number", min: 0, max: 100, default: 35 },
       { id: "smoothness", label: "Edge Smoothness", type: "number", min: 0, max: 50, default: 15 },
-      { id: "spill", label: "Spill Suppression (%)", type: "number", min: 0, max: 100, default: 60 }
+      { id: "spill", label: "Spill Suppression (%)", type: "number", min: 0, max: 100, default: 60 },
+      { id: "choke", label: "Matte Choke (px)", type: "number", min: -20, max: 20, default: 0 },
+      { id: "viewMatte", label: "View Matte", type: "checkbox", default: 0 }
     ]
   },
 

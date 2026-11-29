@@ -6,7 +6,23 @@
 import { useCallback } from 'react'
 import useStore from '../../store/useStore'
 import { LAYER_TYPES } from '../../layers/LayerTypes'
+import { createDragGesture } from '../../hooks/dragGesture'
+import { isSameKeyframe } from '../../hooks/keyframeSelection'
 import { Scissors, Trash2, Type, SlidersHorizontal, BoxSelect, Camera, Square, Sparkles, Copy, Clipboard, Minimize2, Layers } from 'lucide-react'
+
+const deleteTracksById = (trackIds) => {
+    const state = useStore.getState()
+    const comp = state.getActiveComposition()
+    if (!comp || !comp.tracks?.some(t => trackIds.includes(t.id))) return
+    state.commitHistory(trackIds.length > 1 ? 'Delete Layers' : 'Delete Layer')
+    state.updateActiveComposition(c => ({
+        ...c,
+        tracks: c.tracks
+            .filter(t => !trackIds.includes(t.id))
+            .map(t => (trackIds.includes(t.parentId) ? { ...t, parentId: null } : t))
+    }))
+    state.setSelectedTrackIds([])
+}
 
 export function useTimelineHandlers({
     activeComp,
@@ -25,7 +41,6 @@ export function useTimelineHandlers({
     const setContextMenu        = useStore(s => s.setContextMenu)
     const updateActiveComposition = useStore(s => s.updateActiveComposition)
     const commitHistory         = useStore(s => s.commitHistory)
-    const deleteSelection       = useStore(s => s.deleteSelection)
     const splitTrack            = useStore(s => s.splitTrack)
     const addSpecialLayer       = useStore(s => s.addSpecialLayer)
     const assets                = useStore(s => s.assets)
@@ -65,7 +80,7 @@ export function useTimelineHandlers({
         const onUp   = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp) }
         document.addEventListener('mousemove', onMove)
         document.addEventListener('mouseup', onUp)
-    }, [activeComp, zoom, setCurrentTime, rulerRef])
+    }, [activeComp, zoom, setCurrentTime, rulerRef, stopPlayback])
 
     // ── Work-area drag ──────────────────────────────────────────────────────
     const handleWorkAreaInteraction = useCallback((e, side) => {
@@ -92,37 +107,57 @@ export function useTimelineHandlers({
         const onUp = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp) }
         document.addEventListener('mousemove', onMove)
         document.addEventListener('mouseup', onUp)
-    }, [activeComp, zoom, workArea, setWorkArea])
+    }, [activeComp, zoom, workArea, setWorkArea, stopPlayback])
 
     // ── Clip interaction (move / resize) ────────────────────────────────────
     const handleClipInteraction = useCallback((e, track, clip, type) => {
         stopPlayback()
         e.stopPropagation()
         if (track.locked) return
-        commitHistory(type === 'move' ? 'Move Clip' : 'Resize Clip')
         setSelectedClip({ trackId: track.id, clipId: clip.id })
         setSelectedTrack(track.id)
 
-        const startX     = e.clientX
-        const iStart     = clip.start
-        const iDuration  = clip.duration
+        const startX        = e.clientX
+        const gesture       = createDragGesture(startX, e.clientY, type === 'move' ? 'Move Clip' : 'Resize Clip')
+        const iStart        = clip.start
+        const iDuration     = clip.duration
         const iSourceOffset = clip.sourceOffset || 0
-        const spx        = 1 / zoom
-        const snapThr    = 10 / zoom
-        let   curTrackId = track.id
-        let   spawnedNew = false
-        const iTx        = JSON.parse(JSON.stringify(track.transform))
+        const initialClipEnd = iStart + iDuration
+        const spx           = 1 / zoom
+        const snapThr       = 10 / zoom
+        let   curTrackId    = track.id
+        let   baseTx        = JSON.parse(JSON.stringify(track.transform || {}))
+        let   baseStart     = iStart
+        const downstreamStarts = new Map(
+            (track.clips || [])
+                .filter(c => c.id !== clip.id && c.start >= initialClipEnd - 0.001)
+                .map(c => [c.id, c.start])
+        )
+
+        const getOrderedTrackRows = (comp) => (comp.tracks || [])
+            .map(t => [t.id, trackRefs.current[t.id]])
+            .filter(([, el]) => el)
+
+        const shiftTransformKeyframes = (nextStart) => {
+            const shifted = JSON.parse(JSON.stringify(baseTx))
+            Object.keys(shifted).forEach(k => {
+                shifted[k]?.keyframes?.forEach(kf => { kf.time += nextStart - baseStart })
+            })
+            return shifted
+        }
 
         const onMove = (evt) => {
-            const dx = evt.clientX - startX
-            const dy = evt.clientY - startY   // eslint-disable-line no-use-before-define
-            const ds = dx * spx
-            const currentTime = useStore.getState().currentTime
+            if (!gesture.begin(evt)) return
+            const state = useStore.getState()
+            const liveComp = state.getActiveComposition()
+            if (!liveComp) return
+
+            const ds = (evt.clientX - startX) * spx
             let ns = iStart, nd = iDuration, nso = iSourceOffset
-            const snaps = [0, currentTime]
-            if (workArea) { snaps.push(workArea[0]); snaps.push(workArea[1]) }
-            if (activeComp.markers) { activeComp.markers.forEach(m => snaps.push(m.time)) }
-            activeComp.tracks.forEach(t => t.clips?.forEach(c => {
+            const snaps = [0, state.currentTime]
+            if (state.workArea) { snaps.push(state.workArea[0]); snaps.push(state.workArea[1]) }
+            if (liveComp.markers) { liveComp.markers.forEach(m => snaps.push(m.time)) }
+            liveComp.tracks.forEach(t => t.clips?.forEach(c => {
                 if (c.id !== clip.id) { snaps.push(c.start); snaps.push(c.start + c.duration) }
             }))
 
@@ -143,52 +178,38 @@ export function useTimelineHandlers({
             } else {
                 ns = Math.max(0, snap(iStart + ds))
 
-                // Vertical track change
-                const trackEls = Object.entries(trackRefs.current).filter(([, el]) => el)
+                const trackRows = getOrderedTrackRows(liveComp)
                 let hoverId = curTrackId, minDist = Infinity
-                trackEls.forEach(([id, el]) => {
+                trackRows.forEach(([id, el]) => {
                     const r = el.getBoundingClientRect()
                     const d = Math.abs(evt.clientY - (r.top + r.height / 2))
                     if (d < minDist) { minDist = d; hoverId = id }
                 })
-                const lastEl = trackEls[trackEls.length - 1]?.[1]
-                if (!spawnedNew && lastEl && evt.clientY > lastEl.getBoundingClientRect().bottom + 20) {
-                    spawnedNew = true
-                    useStore.getState().moveClipToNewTrack(curTrackId, clip.id, ns, iTx)
+                const lastEl = trackRows[trackRows.length - 1]?.[1]
+                if (lastEl && evt.clientY > lastEl.getBoundingClientRect().bottom + 20) {
+                    const newTrackTransform = shiftTransformKeyframes(ns)
+                    state.moveClipToNewTrack(curTrackId, clip.id, ns, newTrackTransform)
                     document.removeEventListener('mousemove', onMove)
-                    document.removeEventListener('mouseup', onUp)  // eslint-disable-line no-use-before-define
+                    document.removeEventListener('mouseup', onUp)
                     return
                 }
-                const hoverTrack = activeComp.tracks.find(t => t.id === hoverId)
+                const hoverTrack = liveComp.tracks.find(t => t.id === hoverId)
                 if (hoverId !== curTrackId && minDist < 40 && !hoverTrack?.locked) {
-                    useStore.getState().moveClip(curTrackId, clip.id, hoverId, ns, iTx)
+                    state.moveClip(curTrackId, clip.id, hoverId, ns)
                     curTrackId = hoverId
+                    baseTx = JSON.parse(JSON.stringify(hoverTrack?.transform || {}))
+                    baseStart = ns
                     setSelectedClip({ trackId: hoverId, clipId: clip.id })
                     setSelectedTrack(hoverId)
                     return
                 }
             }
 
-            // Shift keyframes along
-            const dt = ns - iStart
-            const shiftedTx = JSON.parse(JSON.stringify(iTx))
-            if (type === 'move' && dt !== 0) {
-                Object.keys(shiftedTx).forEach(k => {
-                    shiftedTx[k]?.keyframes?.forEach(kf => { kf.time += dt })
-                })
-            }
+            const isOnSourceTrack = curTrackId === track.id
+            const shiftedTx = type === 'move' ? shiftTransformKeyframes(ns) : null
 
-            const rippleTrimEnabled = useStore.getState().rippleTrimEnabled;
-            const initialClipEnd = iStart + iDuration;
-            let rippleDelta = 0;
-
-            if (rippleTrimEnabled) {
-                if (type === 'resizeRight') {
-                    rippleDelta = nd - iDuration;
-                } else if (type === 'resizeLeft') {
-                    rippleDelta = (iStart - ns);
-                }
-            }
+            const rippleActive = state.rippleTrimEnabled && type !== 'move' && isOnSourceTrack
+            const rippleDelta = type === 'resizeRight' ? nd - iDuration : iStart - ns
 
             updateActiveComposition(comp => ({
                 ...comp,
@@ -198,42 +219,41 @@ export function useTimelineHandlers({
                         if (c.id === clip.id) {
                             return { ...c, start: ns, duration: nd, sourceOffset: nso };
                         }
-                        if (rippleTrimEnabled && rippleDelta !== 0 && c.start >= initialClipEnd - 0.001) {
-                            return { ...c, start: Math.max(0, c.start + rippleDelta) };
+                        if (rippleActive && downstreamStarts.has(c.id)) {
+                            return { ...c, start: Math.max(0, downstreamStarts.get(c.id) + rippleDelta) };
                         }
                         return c;
                     });
                     return {
                         ...t,
-                        transform: type === 'move' ? shiftedTx : t.transform,
+                        transform: shiftedTx || t.transform,
                         clips: updatedClips
                     };
                 })
             }))
         }
-        const startY = e.clientY
-        const onUp   = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp) }
+        const onUp = () => { document.removeEventListener('mousemove', onMove); document.removeEventListener('mouseup', onUp) }
         document.addEventListener('mousemove', onMove)
         document.addEventListener('mouseup', onUp)
-    }, [activeComp, zoom, commitHistory, setSelectedClip, setSelectedTrack, updateActiveComposition, trackRefs, stopPlayback])
+    }, [zoom, setSelectedClip, setSelectedTrack, updateActiveComposition, trackRefs, stopPlayback])
 
     // ── Keyframe drag ───────────────────────────────────────────────────────
     const handleKeyframeInteraction = useCallback((e, track, propKey, kf) => {
         stopPlayback()
         e.stopPropagation()
         if (track.locked) return
-        commitHistory('Move Keyframe')
 
+        const isClicked = (sk) => isSameKeyframe(sk, track.id, propKey, kf.id)
         let activeSelection;
         if (e.shiftKey) {
-            if (selectedKeyframes.some(sk => sk.keyframeId === kf.id)) {
-                activeSelection = selectedKeyframes.filter(sk => sk.keyframeId !== kf.id);
+            if (selectedKeyframes.some(isClicked)) {
+                activeSelection = selectedKeyframes.filter(sk => !isClicked(sk));
             } else {
                 activeSelection = [...selectedKeyframes, { trackId: track.id, propKey, keyframeId: kf.id }];
             }
             setSelectedKeyframes(activeSelection);
         } else {
-            if (!selectedKeyframes.some(sk => sk.keyframeId === kf.id)) {
+            if (!selectedKeyframes.some(isClicked)) {
                 activeSelection = [{ trackId: track.id, propKey, keyframeId: kf.id }];
                 setSelectedKeyframes(activeSelection);
             } else {
@@ -242,7 +262,8 @@ export function useTimelineHandlers({
         }
 
         const startX = e.clientX;
-        const comp = useStore.getState().assets.find(a => a.id === useStore.getState().activeCompositionId);
+        const gesture = createDragGesture(startX, e.clientY, 'Move Keyframe');
+        const comp = useStore.getState().getActiveComposition();
 
         const initialKeyframeTimes = activeSelection.map(sk => {
             const tTrack = comp?.tracks?.find(t => t.id === sk.trackId);
@@ -263,9 +284,9 @@ export function useTimelineHandlers({
         if (comp?.markers) { comp.markers.forEach(m => snaps.push(m.time)); }
         comp?.tracks?.forEach(t => {
             t.clips?.forEach(c => { snaps.push(c.start); snaps.push(c.start + c.duration); });
-            Object.values(t.transform || {}).forEach(prop => {
+            Object.entries(t.transform || {}).forEach(([pKey, prop]) => {
                 prop?.keyframes?.forEach(k => {
-                    if (!activeSelection.some(sk => sk.keyframeId === k.id)) {
+                    if (!activeSelection.some(sk => isSameKeyframe(sk, t.id, pKey, k.id))) {
                         snaps.push(k.time);
                     }
                 });
@@ -282,11 +303,13 @@ export function useTimelineHandlers({
             return best;
         };
 
+        const primaryInit = initialKeyframeTimes.find(isClicked) || initialKeyframeTimes[0];
+
         const onMove = (evt) => {
+            if (!gesture.begin(evt)) return;
             const rawDeltaTime = (evt.clientX - startX) / zoom;
             let effectiveDeltaTime = rawDeltaTime;
 
-            const primaryInit = initialKeyframeTimes.find(ikf => ikf.keyframeId === kf.id) || initialKeyframeTimes[0];
             if (primaryInit) {
                 const rawTargetTime = Math.max(0, primaryInit.initialTime + rawDeltaTime);
                 const snappedTargetTime = snapTime(rawTargetTime, evt);
@@ -304,9 +327,7 @@ export function useTimelineHandlers({
                         if (prop && prop.keyframes) {
                             let propModified = false;
                             const newKeyframes = prop.keyframes.map(k => {
-                                const initKf = initialKeyframeTimes.find(
-                                    ikf => ikf.trackId === t.id && ikf.propKey === pKey && ikf.keyframeId === k.id
-                                );
+                                const initKf = initialKeyframeTimes.find(ikf => isSameKeyframe(ikf, t.id, pKey, k.id));
                                 if (initKf) {
                                     propModified = true;
                                     trackModified = true;
@@ -337,7 +358,7 @@ export function useTimelineHandlers({
 
         document.addEventListener('mousemove', onMove);
         document.addEventListener('mouseup', onUp);
-    }, [zoom, commitHistory, selectedKeyframes, setSelectedKeyframes, updateActiveComposition, stopPlayback]);
+    }, [zoom, selectedKeyframes, setSelectedKeyframes, updateActiveComposition, stopPlayback]);
 
     // ── Marquee selection ───────────────────────────────────────────────────
     const handleMarqueeStart = useCallback((e, setMarquee) => {
@@ -366,7 +387,7 @@ export function useTimelineHandlers({
                 })
                 if (evt.shiftKey) {
                     const ex = [...selectedKeyframes]
-                    sel.forEach(ns => { if (!ex.some(e => e.keyframeId === ns.keyframeId)) ex.push(ns) })
+                    sel.forEach(ns => { if (!ex.some(sk => isSameKeyframe(sk, ns.trackId, ns.propKey, ns.keyframeId))) ex.push(ns) })
                     setSelectedKeyframes(ex)
                 } else setSelectedKeyframes(sel)
             } else if (!evt.shiftKey) {
@@ -378,7 +399,7 @@ export function useTimelineHandlers({
         }
         document.addEventListener('mousemove', onMove)
         document.addEventListener('mouseup', onUp)
-    }, [trackAreaRef, selectedKeyframes, setSelectedKeyframes, setSelectedTrack, setSelectedClip, stopPlayback])
+    }, [selectedKeyframes, setSelectedKeyframes, setSelectedTrack, setSelectedClip, stopPlayback])
 
     // ── Asset drop ──────────────────────────────────────────────────────────
     const handleAssetDrop = useCallback((e, targetTrackId = null) => {
@@ -401,9 +422,7 @@ export function useTimelineHandlers({
             const rect = trackAreaRef.current.getBoundingClientRect()
             const x    = e.clientX - rect.left + trackAreaRef.current.scrollLeft
             const startTime = Math.max(0, x / zoom)
-            let dur = asset.duration || 5
-            if (asset.type === 'composition' && asset.workArea) dur = asset.workArea[1] - asset.workArea[0]
-            else if (asset.type === 'image') dur = 5
+            const dur = asset.type === 'image' ? 5 : (asset.duration || 5)
 
             if (targetTrackId) {
                 updateActiveComposition(comp => ({
@@ -433,8 +452,10 @@ export function useTimelineHandlers({
             }
             useStore.getState().setCurrentTime(startTime)
             useStore.getState().setStatusMessage(`Added: ${asset.name}`)
-        } catch (_) {}
-    }, [activeComp, assets, zoom, commitHistory, updateActiveComposition, trackAreaRef])
+        } catch {
+            return
+        }
+    }, [activeComp, assets, zoom, commitHistory, updateActiveComposition, trackAreaRef, stopPlayback])
 
     // ── Track context menu ──────────────────────────────────────────────────
     const handleTrackContextMenu = useCallback((e, track) => {
@@ -462,7 +483,7 @@ export function useTimelineHandlers({
                         onClick: () => useStore.getState().openCaptionStudio(track.id)
                     }
                 ] : []),
-                { label: 'Cut Layer (Split at Playhead)', icon: <Scissors size={14} />, onClick: () => splitTrack(track.id) },
+                { label: 'Cut Layer (Split at Playhead)', icon: <Scissors size={14} />, onClick: () => splitTrack(idsToUse) },
                 {
                     label: 'Precompose...',
                     icon: <Layers size={14} className="text-purple-400" />,
@@ -473,10 +494,10 @@ export function useTimelineHandlers({
                 { label: 'Remove Gaps', icon: <Minimize2 size={14} className="text-amber-400" />, onClick: () => useStore.getState().removeGapsOnTrack(track.id) },
                 { label: 'Copy Effects', icon: <Copy size={14} />, onClick: () => useStore.getState().copyTrackEffects(track.id) },
                 { label: 'Paste Effects', icon: <Clipboard size={14} />, onClick: () => useStore.getState().pasteTrackEffects(track.id) },
-                { label: 'Delete Layer', icon: <Trash2 size={14} />, onClick: () => deleteSelection() },
+                { label: idsToUse.length > 1 ? `Delete ${idsToUse.length} Layers` : 'Delete Layer', icon: <Trash2 size={14} />, onClick: () => deleteTracksById(idsToUse) },
             ]
         })
-    }, [setSelectedTrack, setContextMenu, splitTrack, deleteSelection, stopPlayback])
+    }, [setSelectedTrack, setContextMenu, splitTrack, stopPlayback])
 
     // ── Empty area right-click — "New Layer" menu ───────────────────────────
     const handleEmptyAreaContextMenu = useCallback((e) => {
@@ -513,7 +534,7 @@ export function useTimelineHandlers({
                 },
             ]
         })
-    }, [activeComp, setContextMenu, addSpecialLayer])
+    }, [activeComp, setContextMenu, addSpecialLayer, stopPlayback])
 
     return {
         handleRulerMouseDown,

@@ -23,6 +23,30 @@ export default [
     }
   },
   {
+    files: ["electron/**/*.{js,cjs}", "server/**/*.js"],
+    languageOptions: {
+      ecmaVersion: "latest",
+      sourceType: "module",
+      globals: {
+        process: "readonly",
+        URL: "readonly",
+        Response: "readonly",
+        Buffer: "readonly",
+        console: "readonly",
+        setTimeout: "readonly"
+      }
+    }
+  },
+  {
+    files: ["electron/**/*.cjs"],
+    languageOptions: {
+      sourceType: "commonjs",
+      globals: {
+        require: "readonly"
+      }
+    }
+  },
+  {
     files: ["src/**/*.{js,jsx}"],
     plugins: {
       "react-hooks": reactHooks,

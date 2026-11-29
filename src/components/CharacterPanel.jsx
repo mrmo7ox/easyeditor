@@ -43,6 +43,8 @@ export default function CharacterPanel() {
     const assets = useStore(state => state.assets)
     const activeComp = assets.find(a => a.id === activeCompositionId)
     const selectedClip = useStore(state => state.selectedClip)
+    const selectedTrackId = useStore(state => state.selectedTrack)
+    const selectedTrackIds = useStore(state => state.selectedTrackIds)
     const currentTime = useStore(state => state.currentTime)
     const updateTextProperty = useStore(state => state.updateTextProperty)
     const commitHistory = useStore(state => state.commitHistory)
@@ -50,10 +52,11 @@ export default function CharacterPanel() {
     const [advancedOpen, setAdvancedOpen] = useState(true)
     const [selectedCharIndex, setSelectedCharIndex] = useState(0)
 
-    let selectedTrack = null
-    if (activeComp && selectedClip) {
-        selectedTrack = activeComp.tracks?.find(t => t.id === selectedClip.trackId)
-    }
+    const candidateTrackIds = [selectedClip?.trackId, selectedTrackId, ...[...(selectedTrackIds || [])].reverse()].filter(Boolean)
+    const candidateTracks = candidateTrackIds
+        .map(id => activeComp?.tracks?.find(t => t.id === id))
+        .filter(Boolean)
+    const selectedTrack = candidateTracks.find(t => t.type === 'text') || candidateTracks[0] || null
 
     const isTextLayer = selectedTrack && selectedTrack.type === 'text'
     const opts = selectedTrack?.textOptions || {}

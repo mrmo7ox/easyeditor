@@ -2,6 +2,8 @@ import { UnitBezier } from './bezier'
 
 // Linear interpolation between two numbers
 const lerp = (v0, v1, t) => v0 * (1 - t) + v1 * t;
+const isNumeric = (v) => (typeof v === 'number' && Number.isFinite(v))
+    || (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)));
 
 const easeKeyframeBounce = (p, params = {}) => {
     params = params || {};
@@ -101,6 +103,13 @@ const extractBounceParamsFromTransform = (trackTransform, currentTime, propertyN
     };
 };
 
+const KEYFRAME_TIME_TOLERANCE = 0.01;
+
+export function findKeyframeIndexAtTime(keyframes, time) {
+    if (!Array.isArray(keyframes)) return -1;
+    return keyframes.findIndex(k => Math.abs(k.time - time) < KEYFRAME_TIME_TOLERANCE);
+}
+
 export function getInterpolatedValue(property, currentTime, parentTransform = null, propertyName = null) {
     // Legacy support: if property is just a number or array
     if (typeof property === 'number' || Array.isArray(property)) {
@@ -139,9 +148,14 @@ export function getInterpolatedValue(property, currentTime, parentTransform = nu
         ? (extractBounceParamsFromTransform(parentTransform, currentTime, propertyName) || k2.bounceParams || k1.bounceParams)
         : null;
 
+    if (Array.isArray(k1.value) !== Array.isArray(k2.value)) {
+        return k1.value;
+    }
+
     // Interpolate value
     if (Array.isArray(k1.value)) {
         return k1.value.map((v, idx) => {
+            if (!isNumeric(v) || !isNumeric(k2.value[idx])) return v;
             let dimProgress = (currentTime - k1.time) / (k2.time - k1.time);
             if (k1.easing === 'hold') {
                 dimProgress = 0;
@@ -163,6 +177,10 @@ export function getInterpolatedValue(property, currentTime, parentTransform = nu
             }
             return lerp(v, k2.value[idx], dimProgress);
         });
+    }
+
+    if (!isNumeric(k1.value) || !isNumeric(k2.value)) {
+        return k1.value;
     }
 
     let progress = (currentTime - k1.time) / (k2.time - k1.time);

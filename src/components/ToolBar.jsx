@@ -1,6 +1,6 @@
 import React from 'react'
 import useStore from '../store/useStore'
-import { LAYER_TYPES } from '../layers/LayerTypes'
+import { splitSelectedLayers } from '../hooks/layerCommands'
 import { MousePointer2, Hand, Search, Type, PenTool, Square, Circle, Scissors } from 'lucide-react'
 
 export default function ToolBar() {
@@ -27,7 +27,7 @@ export default function ToolBar() {
             </button>
             <button 
                 className={`tool-btn w-7 h-7 rounded flex items-center justify-center text-sm ${activeTool === 'zoom' ? 'bg-ae-active text-white' : 'text-ae-muted hover:text-white hover:bg-ae-hover'}`}
-                title="Zoom"
+                title="Zoom (Z) - click to zoom in, Alt+click to zoom out"
                 onClick={() => setActiveTool('zoom')}
             >
                 <Search size={14} />
@@ -36,18 +36,7 @@ export default function ToolBar() {
             <button 
                 className="tool-btn w-7 h-7 rounded flex items-center justify-center text-sm text-ae-muted hover:text-white hover:bg-ae-hover transition-colors"
                 title="Blade / Cut Layer at Playhead (C)"
-                onClick={() => {
-                    const state = useStore.getState();
-                    const targets = (state.selectedTrackIds && state.selectedTrackIds.length > 0)
-                        ? state.selectedTrackIds
-                        : (state.selectedTrack ? [state.selectedTrack] : []);
-                    if (targets.length > 0) {
-                        state.splitTrack(targets);
-                        state.addToast?.(`Split ${targets.length} layer(s) at playhead`, 'info', 'Blade Cut');
-                    } else {
-                        state.addToast?.('Select a layer to cut at playhead', 'warning', 'Blade Cut');
-                    }
-                }}
+                onClick={splitSelectedLayers}
             >
                 <Scissors size={14} className="text-amber-400" />
             </button>
@@ -109,19 +98,6 @@ export default function ToolBar() {
                     </button>
                 </>
             )}
-            <div className="flex-1"></div>
-            <button className="tool-btn px-2 h-7 rounded flex items-center gap-1 text-2xs hover:bg-ae-hover">
-                <span>Snapping</span>
-                <svg width="8" height="5" viewBox="0 0 8 5">
-                    <path d="M0 0l4 5 4-5z" fill="currentColor" />
-                </svg>
-            </button>
-            <button className="tool-btn px-2 h-7 rounded flex items-center gap-1 text-2xs text-ae-accent hover:bg-ae-hover">
-                <span>Standard</span>
-                <svg width="8" height="5" viewBox="0 0 8 5">
-                    <path d="M0 0l4 5 4-5z" fill="currentColor" />
-                </svg>
-            </button>
         </nav>
     )
 }
