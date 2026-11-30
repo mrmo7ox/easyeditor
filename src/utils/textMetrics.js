@@ -1,8 +1,3 @@
-/**
- * textMetrics.js
- * Shared utility for measuring precise rendered bounding box dimensions of text layers.
- * Uses 2D Canvas measureText to account for font family, weight, tracking, and multi-line height.
- */
 import { isRTL, processBiDiText } from './arabicShaper';
 
 let tempCanvas = null;
@@ -34,7 +29,6 @@ export function getTextMetrics(textOptions = {}, transform = {}) {
         lines.forEach(line => {
             const hasRTL = isRTL(line);
             if (hasRTL) {
-                // For RTL / Arabic text, measure shaped line width accurately
                 const displayLine = processBiDiText(line);
                 const chars = Array.from(displayLine);
                 let lineWidth = 0;

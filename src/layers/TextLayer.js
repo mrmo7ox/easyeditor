@@ -1,8 +1,9 @@
-import { LAYER_TYPES, LAYER_META, makeDefaultTransform } from './LayerTypes';
+import { LAYER_TYPES, LAYER_META, makeDefaultTransform } from './LayerTypes.js';
+import { generateId } from '../utils.js';
 
 export const createTextLayer = (comp, text = 'New Text', options = {}) => {
     return {
-        id: 't' + Date.now(),
+        id: generateId('t'),
         name: text.substring(0, 15) || 'Text Layer',
         type: LAYER_TYPES.TEXT,
         color: LAYER_META[LAYER_TYPES.TEXT].color,
@@ -22,13 +23,11 @@ export const createTextLayer = (comp, text = 'New Text', options = {}) => {
             textSkewAxis: { value: 0, keyframes: [] },
             textBlur: { value: 0, keyframes: [] },
 
-            // After Effects Range Selector (Range Line Sweeper)
             rangeStart: { value: 0, keyframes: [] },
             rangeEnd: { value: 100, keyframes: [] },
             rangeOffset: { value: 0, keyframes: [] },
             rangeSmoothness: { value: 100, keyframes: [] },
 
-            // Character Animators
             charOffsetX: { value: 0, keyframes: [] },
             charOffsetY: { value: 0, keyframes: [] },
             charScale: { value: 1, keyframes: [] },
@@ -47,7 +46,7 @@ export const createTextLayer = (comp, text = 'New Text', options = {}) => {
         },
         effects: [],
         clips: [{
-            id: 'c' + Date.now(),
+            id: generateId('c'),
             assetId: null,
             start: 0,
             duration: Math.min(10, comp.duration),

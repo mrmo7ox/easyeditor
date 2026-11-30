@@ -5,15 +5,12 @@ export default function PositionDragPad({
     compHeight = 1080,
     position = [960, 950],
     isMixed = false,
-    onChange, // (pos, shouldCommit) => void
+    onChange,
 }) {
     const padRef = useRef(null)
     const isDraggingRef = useRef(false)
     const activeListenersRef = useRef(null)
 
-    // Guard against a drag that's still in progress when this pad unmounts
-    // (e.g. the user closes the modal or switches tabs mid-drag) — without this,
-    // the window-level listeners keep firing with stale onChange/props.
     useEffect(() => {
         return () => {
             if (activeListenersRef.current) {
@@ -30,7 +27,6 @@ export default function PositionDragPad({
     const posX = position?.[0] ?? compWidth / 2
     const posY = position?.[1] ?? compHeight / 2
 
-    // Compute normalized coordinates (0..1)
     const normX = Math.max(0, Math.min(1, posX / compWidth))
     const normY = Math.max(0, Math.min(1, posY / compHeight))
 
@@ -94,15 +90,12 @@ export default function PositionDragPad({
                     aspectRatio: `${compWidth} / ${compHeight}`
                 }}
             >
-                {/* Center crosshairs */}
                 <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/5 pointer-events-none" />
                 <div className="absolute top-1/2 left-0 right-0 h-px bg-white/5 pointer-events-none" />
 
-                {/* Safe title zone outline (80% and 90%) */}
                 <div className="absolute inset-[5%] border border-dashed border-white/5 pointer-events-none rounded-sm" />
                 <div className="absolute inset-[10%] border border-white/10 pointer-events-none rounded-sm" />
 
-                {/* Draggable position indicator dot */}
                 <div
                     className={`absolute w-3.5 h-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 transition-transform pointer-events-none flex items-center justify-center shadow-lg ${
                         isMixed

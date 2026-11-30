@@ -7,9 +7,9 @@ export const MAX_INFLUENCE = 1
 export const COMBINED_CURVE_COLOR = '#ffffff'
 export const DIM_CURVE_COLORS = ['#ff5a5a', '#4ade80', '#60a5fa']
 
-const PIXEL_UNIT_KEYS = ['position', 'anchorPoint', 'anchor', 'fontSize', 'tracking', 'strokeWidth']
+const PIXEL_UNIT_KEYS = ['position', 'positionZ', 'anchorPoint', 'anchor', 'fontSize', 'tracking', 'strokeWidth']
 const PERCENT_UNIT_KEYS = ['scale', 'opacity', 'volume', 'speed']
-const DEGREE_UNIT_KEYS = ['rotation', 'textSkew', 'textSkewAxis']
+const DEGREE_UNIT_KEYS = ['rotation', 'rotationX', 'rotationY', 'textSkew', 'textSkewAxis', 'modelRotationX', 'modelRotationY', 'modelRotationZ', 'lightAzimuth', 'lightElevation']
 const TIME_GRID_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600]
 const MIN_TIME_GRID_SPACING_PX = 24
 const MAX_GRID_INTERVALS = 7

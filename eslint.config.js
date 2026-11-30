@@ -4,7 +4,7 @@ import reactRefresh from "eslint-plugin-react-refresh";
 
 export default [
   {
-    ignores: ["dist/**", "node_modules/**", "combined_output/**"]
+    ignores: ["dist/**", "node_modules/**", "release/**", "release-*/**"]
   },
   js.configs.recommended,
   {
@@ -23,7 +23,7 @@ export default [
     }
   },
   {
-    files: ["electron/**/*.{js,cjs}", "server/**/*.js"],
+    files: ["electron/**/*.{js,cjs}", "server/**/*.js", "api/**/*.{js,mjs}"],
     languageOptions: {
       ecmaVersion: "latest",
       sourceType: "module",
@@ -33,7 +33,10 @@ export default [
         Response: "readonly",
         Buffer: "readonly",
         console: "readonly",
-        setTimeout: "readonly"
+        setTimeout: "readonly",
+        clearTimeout: "readonly",
+        structuredClone: "readonly",
+        AbortController: "readonly"
       }
     }
   },
@@ -57,7 +60,7 @@ export default [
       "react-hooks/exhaustive-deps": "warn",
       "no-unused-vars": "warn",
       "no-undef": "error",
-      "no-empty": "warn"
+      "no-empty": ["warn", { "allowEmptyCatch": true }]
     },
     languageOptions: {
       ecmaVersion: "latest",
@@ -68,6 +71,8 @@ export default [
         }
       },
       globals: {
+        __APP_VERSION__: "readonly",
+        URLSearchParams: "readonly",
         document: "readonly",
         window: "readonly",
         navigator: "readonly",

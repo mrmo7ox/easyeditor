@@ -42,7 +42,6 @@ function resolveCurlBinary() {
 
 const CURL_BINARY = resolveCurlBinary()
 
-// Node's fetch() is blocked by Cloudflare TLS fingerprinting on some of these sites; curl is not.
 function curlFetch(url) {
   return new Promise((resolve, reject) => {
     execFile(

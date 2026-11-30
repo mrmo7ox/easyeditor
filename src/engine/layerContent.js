@@ -236,9 +236,12 @@ export function drawTextContent(ctx, track, clip, transform, localTime, pxScale)
 
       if (textSkew !== 0) ctx.transform(1, 0, Math.tan((textSkew * Math.PI) / 180), 1, 0, 0);
 
+      let glyph = char;
       charEffects.forEach(({ effect, plugin }) => {
         const res = plugin.applyEffect({
           charIndex: globalCharIndex,
+          char,
+          fillColor: opts.fillColor,
           totalChars,
           time: localTime,
           clipDuration: clip.duration,
@@ -251,6 +254,8 @@ export function drawTextContent(ctx, track, clip, transform, localTime, pxScale)
         if (res.scaleX !== undefined) cscaleX *= res.scaleX;
         if (res.scaleY !== undefined) cscaleY *= res.scaleY;
         if (res.rotation !== undefined) crotation += (res.rotation * Math.PI) / 180;
+        if (res.char) glyph = res.char;
+        if (res.fillColor) ctx.fillStyle = res.fillColor;
       });
 
       const override = opts.charOverrides?.[globalCharIndex];
@@ -271,9 +276,9 @@ export function drawTextContent(ctx, track, clip, transform, localTime, pxScale)
       if (opts.strokeEnabled && currentStrokeWidth > 0) {
         ctx.strokeStyle = opts.strokeColor || '#000000';
         ctx.lineWidth = currentStrokeWidth;
-        ctx.strokeText(char, 0, 0);
+        ctx.strokeText(glyph, 0, 0);
       }
-      ctx.fillText(char, 0, 0);
+      ctx.fillText(glyph, 0, 0);
       ctx.restore();
 
       startX += lineCharWidths[i] + currentTracking;

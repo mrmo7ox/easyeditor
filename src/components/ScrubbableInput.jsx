@@ -33,12 +33,10 @@ export default function ScrubbableInput({
         const startY = e.clientY;
         const startValue = Number(value) || 0;
 
-        // Scale drag sensitivity by step: fine-grained steps drag slowly, coarse steps drag faster
         const baseSensitivity = Math.max(0.01, Math.min(step, 1));
         const multiplier = e.shiftKey ? baseSensitivity * 10 : baseSensitivity;
         let hasDragged = false;
 
-        // Force body cursor while dragging
         document.body.classList.add('cursor-scrub-custom');
 
         const onMouseMove = (evt) => {
@@ -50,9 +48,7 @@ export default function ScrubbableInput({
             }
             if (hasDragged) {
                 let newValue = startValue + (deltaX * multiplier);
-                // Round to the nearest step increment
                 newValue = Math.round(newValue / step) * step;
-                // Clamp to [min, max]
                 newValue = Math.min(max, Math.max(min, newValue));
                 onChange(newValue);
             }
@@ -77,7 +73,6 @@ export default function ScrubbableInput({
         setIsEditing(false);
         const parsed = parseFloat(tempValue);
         if (!isNaN(parsed)) {
-            // Clamp to [min, max] on manual input commit
             const clamped = Math.min(max, Math.max(min, parsed));
             if (clamped !== value) {
                 onDragStart?.();

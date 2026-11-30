@@ -1,19 +1,21 @@
-import Typewriter from './Typewriter';
-import FadeInChar from './FadeInChar';
-import SlideInChar from './SlideInChar';
-import ScalePopIn from './ScalePopIn';
-import ScaleBounceEffect from './ScaleBounceEffect';
-import WholeTextBounce from './WholeTextBounce';
+import Typewriter from './Typewriter.js';
+import FadeInChar from './FadeInChar.js';
+import SlideInChar from './SlideInChar.js';
+import ScalePopIn from './ScalePopIn.js';
+import ScaleBounceEffect from './ScaleBounceEffect.js';
+import WholeTextBounce from './WholeTextBounce.js';
 
-import FadeOutChar from './FadeOutChar';
-import SlideOutChar from './SlideOutChar';
-import ShrinkOut from './ShrinkOut';
-import WavyText from './WavyText';
-import GlitchOut from './GlitchOut';
-import BounceEffect from './BounceEffect';
-import KeyframeBounceController from './KeyframeBounceController';
+import FadeOutChar from './FadeOutChar.js';
+import SlideOutChar from './SlideOutChar.js';
+import ShrinkOut from './ShrinkOut.js';
+import WavyText from './WavyText.js';
+import GlitchOut from './GlitchOut.js';
+import ScrambleText from './ScrambleText.js';
+import ColorSweep from './ColorSweep.js';
+import BounceEffect from './BounceEffect.js';
+import KeyframeBounceController from './KeyframeBounceController.js';
 
-import LAYER_EFFECTS from '../effects/layer-effects';
+import LAYER_EFFECTS from '../effects/layer-effects.js';
 
 export const TEXT_EFFECTS = {
     [Typewriter.id]: Typewriter,
@@ -30,9 +32,10 @@ export const TEXT_EFFECTS = {
     [ShrinkOut.id]: ShrinkOut,
     [WavyText.id]: WavyText,
     [GlitchOut.id]: GlitchOut,
+    [ScrambleText.id]: ScrambleText,
+    [ColorSweep.id]: ColorSweep,
 };
 
-// Add all 25 Layer Video Effects
 LAYER_EFFECTS.forEach(fx => {
     TEXT_EFFECTS[fx.id] = fx;
 });

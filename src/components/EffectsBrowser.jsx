@@ -29,7 +29,6 @@ export default function EffectsBrowser() {
         ? allEffects.filter(fx => fx.name.toLowerCase().includes(searchQuery.toLowerCase()) || fx.category.toLowerCase().includes(searchQuery.toLowerCase()))
         : allEffects;
 
-    // Group into Parent -> Subcategory hierarchy
     const tree = {};
     effects.forEach(fx => {
         const parts = (fx.category || 'Other').split(' > ');
@@ -75,7 +74,6 @@ export default function EffectsBrowser() {
             </div>
 
             <div className="flex-1 overflow-y-auto p-2 text-2xs space-y-1 custom-scrollbar">
-                {/* Recently Used Section */}
                 {recentEffects.length > 0 && !searchQuery.trim() && (
                     <div className="space-y-0.5 mb-2 pb-2 border-b border-ae-border/60">
                         <div
@@ -118,7 +116,6 @@ export default function EffectsBrowser() {
 
                     return (
                         <div key={parentCat} className="space-y-0.5">
-                            {/* Parent Category Header (Text Effects) */}
                             <div
                                 className="flex items-center gap-1.5 py-1 px-1.5 rounded hover:bg-ae-hover cursor-pointer font-semibold text-ae-text transition-colors"
                                 onClick={() => toggle(parentCat)}
@@ -132,7 +129,6 @@ export default function EffectsBrowser() {
                                 <span className="uppercase tracking-wider">{parentCat}</span>
                             </div>
 
-                            {/* Subcategories (Text [In] / Text [Out]) */}
                             {isParentOpen && (
                                 <div className="pl-4 space-y-1 border-l border-ae-border/40 ml-2.5 my-1">
                                     {Object.keys(subCats).map(subCat => {
@@ -155,7 +151,6 @@ export default function EffectsBrowser() {
                                                     <span>{subCat}</span>
                                                 </div>
 
-                                                {/* Individual Effects */}
                                                 {isSubOpen && (
                                                     <div className="pl-4 space-y-0.5 my-0.5">
                                                         {items.map(fx => (

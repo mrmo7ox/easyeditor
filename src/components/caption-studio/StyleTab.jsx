@@ -24,7 +24,6 @@ export default function StyleTab() {
     const firstTrack = selectedTracks[0]
     const firstOpts = firstTrack?.textOptions || {}
 
-    // Check mixed state for a given property
     const getPropValue = (prop, defaultValue) => {
         if (!firstTrack) return defaultValue
         return firstOpts[prop] !== undefined ? firstOpts[prop] : defaultValue
@@ -73,7 +72,6 @@ export default function StyleTab() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {/* 1. Font Family & Weight */}
                 <div className="bg-black/30 border border-ae-border rounded-lg p-4 space-y-4">
                     <span className="text-2xs font-semibold text-ae-muted uppercase tracking-wider block">
                         Font & Weight
@@ -114,7 +112,6 @@ export default function StyleTab() {
                     </div>
                 </div>
 
-                {/* 2. Size, Fill & Alignment */}
                 <div className="bg-black/30 border border-ae-border rounded-lg p-4 space-y-4">
                     <span className="text-2xs font-semibold text-ae-muted uppercase tracking-wider block">
                         Appearance & Alignment
@@ -181,7 +178,6 @@ export default function StyleTab() {
                     </div>
                 </div>
 
-                {/* 3. Text Stroke */}
                 <div className="bg-black/30 border border-ae-border rounded-lg p-4 space-y-4">
                     <div className="flex items-center justify-between">
                         <span className="text-2xs font-semibold text-ae-muted uppercase tracking-wider">
@@ -229,7 +225,6 @@ export default function StyleTab() {
                     )}
                 </div>
 
-                {/* 4. Drop Shadow */}
                 <div className="bg-black/30 border border-ae-border rounded-lg p-4 space-y-4">
                     <div className="flex items-center justify-between">
                         <span className="text-2xs font-semibold text-ae-muted uppercase tracking-wider">

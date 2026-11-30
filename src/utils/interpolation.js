@@ -1,6 +1,5 @@
-import { UnitBezier } from './bezier'
+import { UnitBezier } from './bezier.js'
 
-// Linear interpolation between two numbers
 const lerp = (v0, v1, t) => v0 * (1 - t) + v1 * t;
 const isNumeric = (v) => (typeof v === 'number' && Number.isFinite(v))
     || (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)));
@@ -53,14 +52,12 @@ const easeElasticOut = (p, params = {}) => {
 const extractBounceParamsFromTransform = (trackTransform, currentTime, propertyName = null) => {
     if (!trackTransform) return null;
     
-    // Find all bounce effects (keys ending with _amplitude)
     const ampKeys = Object.keys(trackTransform).filter(k => k.endsWith('_amplitude'));
     if (ampKeys.length === 0) return null;
 
     let bestPrefix = null;
 
     if (propertyName) {
-        // Try to find one that exactly targets this property
         for (const ampKey of ampKeys) {
             const prefix = ampKey.substring(0, ampKey.lastIndexOf('_amplitude'));
             const targetPropVal = getInterpolatedValue(trackTransform[`${prefix}_targetProperty`], currentTime);
@@ -71,7 +68,6 @@ const extractBounceParamsFromTransform = (trackTransform, currentTime, propertyN
         }
     }
     
-    // Fallback to "All" or undefined
     if (!bestPrefix) {
         for (const ampKey of ampKeys) {
             const prefix = ampKey.substring(0, ampKey.lastIndexOf('_amplitude'));
@@ -84,7 +80,6 @@ const extractBounceParamsFromTransform = (trackTransform, currentTime, propertyN
     }
 
     if (!bestPrefix) {
-        // Just grab the first one if no targeting matches
         bestPrefix = ampKeys[0].substring(0, ampKeys[0].lastIndexOf('_amplitude'));
     }
 
@@ -111,29 +106,24 @@ export function findKeyframeIndexAtTime(keyframes, time) {
 }
 
 export function getInterpolatedValue(property, currentTime, parentTransform = null, propertyName = null) {
-    // Legacy support: if property is just a number or array
     if (typeof property === 'number' || Array.isArray(property)) {
         return property;
     }
     
-    // If no keyframes or property missing, return static value
     if (!property || !property.keyframes || property.keyframes.length === 0) {
         return property?.value;
     }
 
     const { keyframes } = property;
     
-    // Before first keyframe
     if (currentTime <= keyframes[0].time) {
         return keyframes[0].value;
     }
 
-    // After last keyframe
     if (currentTime >= keyframes[keyframes.length - 1].time) {
         return keyframes[keyframes.length - 1].value;
     }
 
-    // Find the two keyframes we are between
     let k1 = keyframes[0];
     let k2 = keyframes[1];
     for (let i = 0; i < keyframes.length - 1; i++) {
@@ -152,7 +142,6 @@ export function getInterpolatedValue(property, currentTime, parentTransform = nu
         return k1.value;
     }
 
-    // Interpolate value
     if (Array.isArray(k1.value)) {
         return k1.value.map((v, idx) => {
             if (!isNumeric(v) || !isNumeric(k2.value[idx])) return v;
@@ -221,7 +210,6 @@ export function getInterpolatedTransform(trackTransform, currentTime) {
         speed: trackTransform.speed ? getInterpolatedValue(trackTransform.speed, currentTime, trackTransform, 'speed') : 100
     };
 
-    // Interpolate all custom properties (effect controls, text parameters, custom animators)
     Object.keys(trackTransform).forEach(key => {
         if (!['position', 'scale', 'rotation', 'opacity', 'volume', 'speed'].includes(key)) {
             result[key] = getInterpolatedValue(trackTransform[key], currentTime, trackTransform, key);

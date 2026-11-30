@@ -19,6 +19,12 @@ import {
   layerNeedsIsolation,
 } from './effectRenderers';
 import { applyMaskClip, drawShapeContent, drawTextContent } from './layerContent';
+import { applyProceduralMotion } from './proceduralMotion';
+import { recordFrameTime } from './renderStats';
+import { VideoFrameReader } from './videoFrameReader';
+import { drawModel, getReadyModel, preloadModel } from './modelRenderer';
+import { isModelAnimated } from '../models/modelOptions';
+import { createProjector, drawWarpedImage, estimateProjectedScale, getFocalLength, isThreeDLayer } from './layer3d';
 
 export { resolveClipSourceTime };
 
@@ -58,8 +64,18 @@ function disconnectNode(node) {
   }
 }
 
-function isVideoFrameReady(mediaEl) {
-  return !!mediaEl && (mediaEl.readyState >= 2 || (mediaEl.readyState >= 1 && mediaEl.videoWidth > 0));
+function isVideoFrameReady(source) {
+  if (!source) return false;
+  if (source.tagName !== 'VIDEO') return source.width > 0;
+  return source.readyState >= 2 || (source.readyState >= 1 && source.videoWidth > 0);
+}
+
+function withTimeout(promise, timeoutMs, label) {
+  let timer;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`Timed out decoding "${label}"`)), Math.max(0, timeoutMs));
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
 function isImageReady(mediaEl) {
@@ -112,8 +128,8 @@ function getLayerSize(track, clip, asset, comp, mediaEl) {
   const fallbackH = track.height || comp.height || 300;
   if (!asset) return [fallbackW, fallbackH];
   return [
-    mediaEl?.naturalWidth || mediaEl?.videoWidth || asset.width || fallbackW,
-    mediaEl?.naturalHeight || mediaEl?.videoHeight || asset.height || fallbackH,
+    mediaEl?.naturalWidth || mediaEl?.videoWidth || mediaEl?.width || asset.width || fallbackW,
+    mediaEl?.naturalHeight || mediaEl?.videoHeight || mediaEl?.height || asset.height || fallbackH,
   ];
 }
 
@@ -121,17 +137,21 @@ function createTransformResolver(comp, tracks) {
   const resolve = (trackId, time, visited = new Set()) => {
     const track = tracks.find((t) => t.id === trackId);
     if (!track) return getInterpolatedTransform({}, time);
-    const local = getInterpolatedTransform(track.transform, time);
+    const local = applyProceduralMotion(track, getInterpolatedTransform(track.transform, time), time);
     if (!track.parentId || visited.has(track.parentId)) return local;
     visited.add(track.id);
     const parent = resolve(track.parentId, time, visited);
+    const sum = (key) => (Number(parent[key]) || 0) + (Number(local[key]) || 0);
     return {
       ...local,
       position: [
         (parent.position?.[0] ?? 0) + (local.position?.[0] ?? 0) - (comp.width / 2 || 960),
         (parent.position?.[1] ?? 0) + (local.position?.[1] ?? 0) - (comp.height / 2 || 540),
       ],
-      rotation: (parent.rotation ?? 0) + (local.rotation ?? 0),
+      rotation: sum('rotation'),
+      positionZ: sum('positionZ'),
+      rotationX: sum('rotationX'),
+      rotationY: sum('rotationY'),
     };
   };
   return resolve;
@@ -149,8 +169,15 @@ function isLayerMoving(resolveTransform, trackId, time, blurDuration) {
     Math.abs((tA.position?.[1] ?? 0) - (tB.position?.[1] ?? 0)) > 0.1 ||
     Math.abs(sA[0] - sB[0]) > 0.1 ||
     Math.abs(sA[1] - sB[1]) > 0.1 ||
-    Math.abs((tA.rotation ?? 0) - (tB.rotation ?? 0)) > 0.1
+    Math.abs((tA.rotation ?? 0) - (tB.rotation ?? 0)) > 0.1 ||
+    Math.abs((Number(tA.positionZ) || 0) - (Number(tB.positionZ) || 0)) > 0.1 ||
+    Math.abs((Number(tA.rotationX) || 0) - (Number(tB.rotationX) || 0)) > 0.1 ||
+    Math.abs((Number(tA.rotationY) || 0) - (Number(tB.rotationY) || 0)) > 0.1
   );
+}
+
+function hasTimeDrivenContent(track) {
+  return isModelAnimated(track) || (track.effects || []).some((effect) => effect.id === 'particles');
 }
 
 function waitForMediaEvent(mediaEl, events, timeoutMs, label) {
@@ -202,12 +229,18 @@ export default class RenderEngine {
     this.publishedMedia = new Map();
     this.mediaAudioNodes = new Map();
     this.activeMediaInstances = [];
+    this.frameReaders = new Map();
+    this.decodedFrames = new Map();
+    this.undecodableAssetIds = new Set();
     this.canvasCache = new Map();
     this.denoiseFrames = new Map();
     this.frameCounter = 0;
     this.audioContext = null;
     this.exportSeekBias = 0;
     this.pausedForExport = false;
+    this.handleAsyncContentReady = () => {
+      if (!this.disposed && !this.getState().isPlaying) this.forceRender();
+    };
 
     this.prevTime = null;
     this.prevAssets = null;
@@ -219,6 +252,7 @@ export default class RenderEngine {
 
     this.render = this.render.bind(this);
     this.getScratchCanvas = (slot, width, height) => this.getCachedCanvas(`scratch:${slot}`, width, height);
+    this.getReadbackCanvas = (width, height) => this.getCachedCanvas('scratch:readback', width, height, true);
   }
 
   start() {
@@ -255,6 +289,8 @@ export default class RenderEngine {
       if (typeof mediaEl.load === 'function') mediaEl.load();
     });
     this.mediaElements.clear();
+    this.disposeFrameReaders(() => true);
+    this.decodedFrames.clear();
     this.publishedMedia.clear();
     this.activeMediaInstances = [];
     if (window.__mediaElements === this.publishedMedia) delete window.__mediaElements;
@@ -270,6 +306,14 @@ export default class RenderEngine {
     });
     this.canvasCache.clear();
     this.denoiseFrames.clear();
+  }
+
+  disposeFrameReaders(shouldDispose) {
+    this.frameReaders.forEach((reader, key) => {
+      if (!shouldDispose(key)) return;
+      reader.dispose();
+      this.frameReaders.delete(key);
+    });
   }
 
   pauseAllMedia() {
@@ -323,7 +367,9 @@ export default class RenderEngine {
       curCanvasH !== this.prevCanvasH;
 
     if (isDirty) {
+      const started = performance.now();
       this.drawFrame(state);
+      recordFrameTime(performance.now() - started);
       this.prevTime = state.currentTime;
       this.prevAssets = state.assets;
       this.prevCompId = state.activeCompositionId;
@@ -337,10 +383,11 @@ export default class RenderEngine {
     this.animationFrameId = requestAnimationFrame(this.render);
   }
 
-  getCachedCanvas(key, width, height) {
+  getCachedCanvas(key, width, height, willReadFrequently = false) {
     let entry = this.canvasCache.get(key);
     if (!entry) {
       entry = { canvas: document.createElement('canvas'), lastUsed: 0 };
+      if (willReadFrequently) entry.canvas.getContext('2d', { willReadFrequently: true });
       this.canvasCache.set(key, entry);
     }
     const w = Math.max(1, Math.round(width));
@@ -560,6 +607,11 @@ export default class RenderEngine {
     const activeKeys = new Set();
 
     instances.forEach((instance) => {
+      if (exportMode && instance.asset.type === 'video' && !this.undecodableAssetIds.has(instance.asset.id)) {
+        instance.decoded = true;
+        activeKeys.add(instance.key);
+        return;
+      }
       const mediaEl = this.getOrCreateMediaElement(instance.key, instance.asset);
       if (!mediaEl) return;
       activeKeys.add(instance.key);
@@ -572,6 +624,7 @@ export default class RenderEngine {
     this.mediaElements.forEach((mediaEl, key) => {
       if (!activeKeys.has(key) && typeof mediaEl.pause === 'function' && !mediaEl.paused) mediaEl.pause();
     });
+    if (exportMode) this.disposeFrameReaders((key) => !activeKeys.has(key));
     this.activeMediaInstances = instances;
   }
 
@@ -592,9 +645,38 @@ export default class RenderEngine {
     if (mediaEl.error) throw new Error(`Failed to load video "${label}"`);
   }
 
+  getFrameReader(instance) {
+    const { key, asset } = instance;
+    const existing = this.frameReaders.get(key);
+    if (existing && existing.assetUrl === asset.url) return existing;
+    existing?.dispose();
+    const reader = new VideoFrameReader(asset);
+    this.frameReaders.set(key, reader);
+    return reader;
+  }
+
+  async loadDecodedFrame(instance, deadline) {
+    const { key, asset } = instance;
+    const label = asset.name || asset.id;
+    try {
+      const frame = await withTimeout(this.getFrameReader(instance).frameAt(instance.sourceTime + this.exportSeekBias), deadline - Date.now(), label);
+      if (frame) this.decodedFrames.set(key, frame);
+    } catch (err) {
+      console.warn(`[RenderEngine] Decoding "${label}" with WebCodecs failed; using the video element instead:`, err);
+      this.undecodableAssetIds.add(asset.id);
+      this.disposeFrameReaders((readerKey) => readerKey === key);
+      const mediaEl = this.getOrCreateMediaElement(key, asset);
+      if (!mediaEl) return;
+      mediaEl.muted = true;
+      this.syncInstanceTime(instance, mediaEl, false, true);
+      await this.waitForMediaElement(mediaEl, asset, deadline);
+    }
+  }
+
   async waitForMediaReady(timeoutMs = DEFAULT_MEDIA_TIMEOUT_MS) {
     const deadline = Date.now() + timeoutMs;
     await Promise.all(this.activeMediaInstances.map((instance) => {
+      if (instance.decoded) return this.loadDecodedFrame(instance, deadline);
       const mediaEl = this.mediaElements.get(instance.key);
       return mediaEl ? this.waitForMediaElement(mediaEl, instance.asset, deadline) : null;
     }));
@@ -605,6 +687,12 @@ export default class RenderEngine {
     const deadline = Date.now() + timeoutMs;
     const pending = [];
     forEachMediaClip(assets, rootCompId, ({ asset, key }) => {
+      if (asset?.type === 'model' && asset.url) {
+        pending.push(withTimeout(preloadModel(asset, assets), deadline - Date.now(), asset.name || asset.id).catch((err) => {
+          console.warn('[RenderEngine] 3D model preload failed:', err);
+        }));
+        return;
+      }
       if (!asset?.url || (asset.type !== 'video' && asset.type !== 'image')) return;
       const mediaEl = this.getOrCreateMediaElement(key, asset);
       if (!mediaEl) return;
@@ -632,6 +720,7 @@ export default class RenderEngine {
   async renderFrameForExport(time, fps) {
     const state = { ...this.getState(), currentTime: time, isPlaying: false };
     this.exportSeekBias = Math.min(0.5 / (fps || 30), 0.005);
+    this.decodedFrames.clear();
     this.syncMedia(state, this.isExportState(state));
     await this.waitForMediaReady();
     this.drawFrame(state, { skipMediaSync: true });
@@ -694,6 +783,7 @@ export default class RenderEngine {
     const soloActive = hasSoloTrack(tracks);
     const resolveTransform = createTransformResolver(comp, tracks);
     const cameraIndex = tracks.findIndex((t) => isCameraTrack(t) && t.visible !== false);
+    const focal = getFocalLength(comp, cameraIndex !== -1 ? resolveTransform(tracks[cameraIndex].id, time) : null);
     let cameraApplied = false;
 
     for (let i = tracks.length - 1; i >= 0; i--) {
@@ -717,9 +807,9 @@ export default class RenderEngine {
       if (asset?.type === 'audio') continue;
 
       const key = getMediaInstanceKey(path, track, clip);
-      const mediaEl = this.mediaElements.get(key) || null;
+      const mediaEl = this.decodedFrames.get(key) || this.mediaElements.get(key) || null;
       const [width, height] = getLayerSize(track, clip, asset, comp, mediaEl);
-      const layer = { track, clip, asset, comp, key, mediaEl, width, height };
+      const layer = { track, clip, asset, comp, key, mediaEl, width, height, focal };
       const transform = resolveTransform(track.id, time);
 
       try {
@@ -741,15 +831,53 @@ export default class RenderEngine {
     try {
       ctx.globalCompositeOperation = layer.track.blendMode || 'source-over';
       ctx.globalAlpha = layerOpacity(transform);
-      applyLayerMatrix(ctx, layer.comp, transform);
-      this.paintLayer(frame, ctx, layer, transform, time, depth);
+      this.paintPlacedLayer(frame, ctx, layer, transform, time, depth);
     } finally {
       ctx.restore();
     }
   }
 
-  paintLayer(frame, ctx, layer, transform, time, depth) {
-    const { track, clip, asset, width: w, height: h } = layer;
+  paintPlacedLayer(frame, ctx, layer, transform, time, depth, sharedRender = null) {
+    if (isThreeDLayer(layer.track)) {
+      this.paintThreeDLayer(frame, ctx, layer, transform, time, depth, sharedRender);
+      return;
+    }
+    applyLayerMatrix(ctx, layer.comp, transform);
+    this.paintLayer(frame, ctx, layer, transform, time, depth, sharedRender);
+  }
+
+  getIsolatedRender(frame, layer, transform, time, depth, deviceScale, sharedRender) {
+    if (!sharedRender) return this.renderIsolatedLayer(frame, layer, transform, time, depth, deviceScale);
+    if (!sharedRender.done) {
+      sharedRender.rendered = this.renderIsolatedLayer(frame, layer, sharedRender.transform, sharedRender.time, depth, deviceScale);
+      sharedRender.done = true;
+    }
+    return sharedRender.rendered;
+  }
+
+  paintThreeDLayer(frame, ctx, layer, transform, time, depth, sharedRender) {
+    const { track, comp, focal } = layer;
+    const baseMatrix = ctx.getTransform();
+    const baseScale = getDevicePixelScale(ctx);
+    const deviceScale = baseScale * estimateProjectedScale(transform, focal);
+    if (!(deviceScale > 1e-6)) return;
+    const rendered = this.getIsolatedRender(frame, layer, transform, time, depth, deviceScale, sharedRender);
+    if (!rendered) return;
+    const project = createProjector(transform, comp, focal);
+    const halfW = rendered.fullW / 2;
+    const halfH = rendered.fullH / 2;
+    const corners = [[-halfW, -halfH], [halfW, -halfH], [halfW, halfH], [-halfW, halfH]].map(([x, y]) => project(x, y));
+    if (corners.some((point) => !point)) return;
+    const quad = corners.map(([x, y]) => [
+      baseMatrix.a * x + baseMatrix.c * y + baseMatrix.e,
+      baseMatrix.b * x + baseMatrix.d * y + baseMatrix.f,
+    ]);
+    applyDropShadow(ctx, track, transform, baseScale);
+    drawWarpedImage(ctx, rendered.canvas, quad);
+  }
+
+  paintLayer(frame, ctx, layer, transform, time, depth, sharedRender) {
+    const { track, clip, asset } = layer;
     const localTime = time - (clip.start || 0);
     const deviceScale = getDevicePixelScale(ctx);
     if (!(deviceScale > 1e-6)) return;
@@ -766,6 +894,18 @@ export default class RenderEngine {
       return;
     }
 
+    const rendered = this.getIsolatedRender(frame, layer, transform, time, depth, deviceScale, sharedRender);
+    if (!rendered) {
+      this.drawPlaceholder(frame, ctx, layer);
+      return;
+    }
+    applyDropShadow(ctx, track, transform, deviceScale);
+    ctx.drawImage(rendered.canvas, -rendered.fullW / 2, -rendered.fullH / 2, rendered.fullW, rendered.fullH);
+  }
+
+  renderIsolatedLayer(frame, layer, transform, time, depth, deviceScale) {
+    const { track, clip, width: w, height: h } = layer;
+    const localTime = time - (clip.start || 0);
     const pad = getLayerPadding(track, transform);
     const fullW = w + pad * 2;
     const fullH = h + pad * 2;
@@ -785,10 +925,7 @@ export default class RenderEngine {
     applyMaskCutout(layerCtx, track, transform);
     const drawn = this.drawLayerContent(frame, layerCtx, layer, transform, time, localTime, k, depth);
     layerCtx.restore();
-    if (!drawn) {
-      this.drawPlaceholder(frame, ctx, layer);
-      return;
-    }
+    if (!drawn) return null;
 
     const filter = buildLayerFilter(track, transform, k);
     if (filter !== 'none') {
@@ -813,10 +950,10 @@ export default class RenderEngine {
       cacheKey: layer.key,
       denoiseFrames: this.denoiseFrames,
       getScratchCanvas: this.getScratchCanvas,
+      getReadbackCanvas: this.getReadbackCanvas,
     });
 
-    applyDropShadow(ctx, track, transform, deviceScale);
-    ctx.drawImage(layerCanvas, -fullW / 2, -fullH / 2, fullW, fullH);
+    return { canvas: layerCanvas, fullW, fullH };
   }
 
   drawLayerContent(frame, ctx, layer, transform, time, localTime, pxScale, depth) {
@@ -830,6 +967,12 @@ export default class RenderEngine {
     if (asset?.type === 'image') {
       if (!isImageReady(mediaEl)) return false;
       ctx.drawImage(mediaEl, -w / 2, -h / 2, w, h);
+      return true;
+    }
+    if (asset?.type === 'model') {
+      const model = getReadyModel(asset, frame.assets, this.handleAsyncContentReady);
+      if (!model) return false;
+      drawModel(ctx, { model, asset, track, transform, localTime, width: w, height: h, pxScale });
       return true;
     }
     if (asset?.type === 'composition') {
@@ -909,6 +1052,7 @@ export default class RenderEngine {
       cacheKey: layer.key,
       denoiseFrames: this.denoiseFrames,
       getScratchCanvas: this.getScratchCanvas,
+      getReadbackCanvas: this.getReadbackCanvas,
     });
 
     ctx.save();
@@ -929,7 +1073,7 @@ export default class RenderEngine {
     const shutterAngle = comp.shutterAngle !== undefined ? comp.shutterAngle : 180;
     const blurDuration = (shutterAngle / 360) * (1 / (comp.fps || 30));
     if (!(blurDuration > 0) || time <= 0) return false;
-    if (!isLayerMoving(resolveTransform, track.id, time, blurDuration)) return false;
+    if (!hasTimeDrivenContent(track) && !isLayerMoving(resolveTransform, track.id, time, blurDuration)) return false;
 
     const samples = Math.max(2, Math.round(frame.exportMode
       ? (frame.exportShutterSamples || comp.exportShutterSamples || 24)
@@ -942,6 +1086,7 @@ export default class RenderEngine {
     const accumCtx = resetContext(accumCanvas);
     accumCtx.globalCompositeOperation = 'lighter';
     accumCtx.globalAlpha = 1 / samples;
+    const sharedRender = hasTimeDrivenContent(track) ? null : { transform, time, done: false, rendered: null };
 
     for (let s = 0; s < samples; s++) {
       const sampleTime = Math.max(0, time + ((s + 0.5) / samples - 0.5) * blurDuration);
@@ -949,8 +1094,7 @@ export default class RenderEngine {
       const sampleCtx = resetContext(sampleCanvas);
       sampleCtx.setTransform(baseMatrix);
       sampleCtx.save();
-      applyLayerMatrix(sampleCtx, comp, sampleTransform);
-      this.paintLayer(frame, sampleCtx, layer, sampleTransform, sampleTime, depth);
+      this.paintPlacedLayer(frame, sampleCtx, layer, sampleTransform, sampleTime, depth, sharedRender);
       sampleCtx.restore();
       accumCtx.drawImage(sampleCanvas, 0, 0);
     }

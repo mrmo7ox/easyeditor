@@ -269,7 +269,6 @@ export default function AlignPanel() {
             return;
         }
 
-        // Sort layers based on distribute direction
         switch (type) {
             case 'distributeLeft':
                 layerData.sort((a, b) => a.left - b.left);
@@ -297,7 +296,7 @@ export default function AlignPanel() {
         const first = layerData[0];
         const last = layerData[count - 1];
 
-        const newPositions = new Map(); // trackId -> [newX, newY]
+        const newPositions = new Map();
 
         if (['distributeLeft', 'distributeCenterH', 'distributeRight'].includes(type)) {
             let minVal, maxVal;
@@ -408,10 +407,8 @@ export default function AlignPanel() {
             }
         });
 
-        // Set bounce easing on selected keyframes (or all keyframes on the track)
         setKeyframeEasing('bounce', { skipHistory: true });
 
-        // Switch to Effect Controls panel so user can tweak the parameters
         focusTab('effectControls');
         addToast(`Applied Bounce easing to "${selectedTrackObj.name}" — adjust controls in Effect Controls panel`, 'success', 'Bounce Applied');
     };
@@ -443,10 +440,8 @@ export default function AlignPanel() {
             }
         });
 
-        // Set elastic easing on selected keyframes (or all keyframes on the track)
         setKeyframeEasing('elastic', { skipHistory: true });
 
-        // Switch to Effect Controls panel so user can tweak the parameters
         focusTab('effectControls');
         addToast(`Applied Elastic spring to "${selectedTrackObj.name}" — adjust controls in Effect Controls panel`, 'success', 'Elastic Applied');
     };
@@ -462,14 +457,12 @@ export default function AlignPanel() {
             </div>
 
             <div className="p-3 space-y-4 text-2xs flex-1">
-                {/* Align To Section */}
                 <div className="space-y-2">
                     <div className="flex items-center justify-between">
                         <span className="text-[10px] text-ae-muted">Align Layers To:</span>
                         <span className="text-[10px] text-ae-accent font-medium">Composition</span>
                     </div>
 
-                    {/* Align Buttons Grid */}
                     <div className="flex items-center gap-0.5">
                         <AlignBtn title="Align Left" onClick={() => alignSelected('left')}>
                             <IconAlignLeft />
@@ -495,7 +488,6 @@ export default function AlignPanel() {
                     </div>
                 </div>
 
-                {/* Distribute */}
                 <div>
                     <span className="text-[10px] text-ae-muted block mb-1">Distribute Layers:</span>
                     <div className="flex items-center gap-0.5">
@@ -523,7 +515,6 @@ export default function AlignPanel() {
                     </div>
                 </div>
 
-                {/* Keyframe Motion & Bounce Expressions */}
                 <div className="pt-3 border-t border-ae-border space-y-2">
                     <span className="text-[10px] font-semibold text-ae-text block uppercase tracking-wider">
                         Keyframe Motion &amp; Bounce

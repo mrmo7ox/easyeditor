@@ -22,10 +22,10 @@ const sanitizeForStorage = (obj) => {
 const restoreAssetUrls = (assets) => assets.map(asset => {
     if (asset.file instanceof File || asset.file instanceof Blob) {
         if (asset.url && asset.url.startsWith('blob:')) {
-            try { URL.revokeObjectURL(asset.url); } catch { /* ignore */ }
+            try { URL.revokeObjectURL(asset.url); } catch {  }
         }
         asset.url = URL.createObjectURL(asset.file);
-        if (asset.type === 'image' && asset.thumbnailUrl && asset.thumbnailUrl.startsWith('blob:')) {
+        if (asset.type === 'image' && (!asset.thumbnailUrl || asset.thumbnailUrl.startsWith('blob:'))) {
             asset.thumbnailUrl = asset.url;
         }
     }
@@ -180,6 +180,7 @@ const saveProjectToDisk = (projectId, projectName, stateData) => enqueueDesktopT
         key: projectId,
         name: projectName,
         lastModified: Date.now(),
+        lastWriter: 'app',
         data
     };
     await desktopBridge.saveProject(projectId, JSON.stringify(payload));
@@ -221,3 +222,15 @@ export const deleteProject = desktopBridge ? deleteProjectFromDisk : deleteProje
 export const getProjectSaveLocation = async (projectId) => desktopBridge && projectId ? desktopBridge.getProjectLocation(projectId) : null;
 
 export const openProjectsFolder = () => desktopBridge ? desktopBridge.openProjectsFolder() : Promise.resolve();
+
+export const watchOpenProject = (projectId) => desktopBridge ? desktopBridge.watchProject(projectId || null) : Promise.resolve();
+
+export const onExternalProjectChange = (callback) => desktopBridge ? desktopBridge.onExternalProjectChange(callback) : () => {};
+
+export const takeOpenProjectRequest = () => desktopBridge ? desktopBridge.takeOpenProjectRequest() : Promise.resolve(null);
+
+export const onOpenProjectRequest = (callback) => desktopBridge ? desktopBridge.onOpenProjectRequest(callback) : () => {};
+
+export const youtubeBridge = desktopBridge?.youtube ?? null;
+
+export const agentRenderBridge = desktopBridge?.agentRender ?? null;

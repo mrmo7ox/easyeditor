@@ -56,7 +56,6 @@ function PlayheadOverlay({ activeComp, zoom, scrollLeft, handleRulerMouseDown })
     if (!activeComp) return null
 
     const playheadPx = currentTime * zoom - scrollLeft;
-    // Hide needle if it has scrolled past the left edge of the visible track area
     if (playheadPx < -6) return null;
 
     return (
@@ -88,7 +87,6 @@ export default function Timeline() {
     const setActiveCompositionId = useStore(state => state.setActiveCompositionId)
     const closeComposition = useStore(state => state.closeComposition)
     
-    // Extracted state for playback and view
     const layerPanelWidth = useStore(state => state.timelineLayerPanelWidth)
     const zoom = useStore(state => state.zoom)
     const selectedClip = useStore(state => state.selectedClip)
@@ -97,24 +95,20 @@ export default function Timeline() {
     const workArea = useStore(state => state.workArea)
     const isPlaying = useStore(state => state.isPlaying)
 
-    // Local UI state
     const [marquee, setMarquee] = useState(null)
     const [scrollLeft, setScrollLeft] = useState(0)
     const [trackAreaWidth, setTrackAreaWidth] = useState(2000)
 
-    // Refs
     const trackAreaRef = useRef(null)
     const rulerRef = useRef(null)
     const headersRef = useRef(null)
     const trackRefs = useRef({})
 
-    // Initialize custom hook with all event handlers
     const handlers = useTimelineHandlers({
         activeComp, zoom, workArea, selectedKeyframes, 
         trackAreaRef, rulerRef, trackRefs
     })
 
-    // Playback loop (UI updates only, global time ticked by App.jsx)
     const activeCompId = activeComp?.id
 
     useEffect(() => {
@@ -123,7 +117,6 @@ export default function Timeline() {
         let rafId;
         
         const loop = () => {
-            // Auto-scroll timeline to keep needle in view during playback
             if (trackAreaRef.current) {
                 const currentState = useStore.getState();
                 const needleX = currentState.currentTime * currentState.zoom;
@@ -140,7 +133,6 @@ export default function Timeline() {
         return () => cancelAnimationFrame(rafId);
     }, [isPlaying, activeCompId]);
 
-    // Scroll synchronization
     const handleScroll = (e) => {
         const left = e.target.scrollLeft
         const top = e.target.scrollTop
@@ -156,7 +148,6 @@ export default function Timeline() {
             return
         }
         if (!e.ctrlKey && !e.metaKey && !e.altKey) {
-            // Normal vertical scrolling: if scrolling over headers panel (which has overflow-hidden), manually update trackAreaRef.scrollTop
             if (headersRef.current && (headersRef.current === e.target || headersRef.current.contains(e.target))) {
                 e.preventDefault()
                 if (trackAreaRef.current) {
@@ -179,7 +170,6 @@ export default function Timeline() {
 
             useStore.getState().setZoom(newZoom)
 
-            // Keep needle at exact same screen X position (or centered if off-screen)
             let targetScrollLeft;
             if (needleScreenX >= 0 && needleScreenX <= containerWidth) {
                 targetScrollLeft = (currentTime * newZoom) - needleScreenX
@@ -206,7 +196,6 @@ export default function Timeline() {
         };
     }, [handleWheel, activeComp]);
 
-    // Sync width for ruler rendering
     useEffect(() => {
         if (!trackAreaRef.current) return
         const ro = new ResizeObserver((entries) => {
@@ -250,7 +239,6 @@ export default function Timeline() {
 
     return (
         <div className="flex flex-col h-full w-full relative border-t border-ae-border bg-ae-panel overflow-hidden timeline-container-custom">
-            {/* Composition Tabs */}
             <div className="h-7 bg-ae-surface border-b border-ae-border flex items-center shrink-0 overflow-x-auto panel-header">
                 {openCompositions.map(compId => {
                     const comp = assets.find(a => a.id === compId)
@@ -292,7 +280,6 @@ export default function Timeline() {
                 )}
             </div>
 
-            {/* Ruler Row */}
             <div 
                 className="h-9 bg-ae-ruler border-b border-ae-border relative flex items-end overflow-hidden shrink-0"
                 onMouseDownCapture={() => {
@@ -311,7 +298,6 @@ export default function Timeline() {
                 />
             </div>
 
-            {/* Main Tracks Area */}
             <div 
                 className="flex-1 flex relative min-h-0 overflow-visible"
                 onMouseDownCapture={() => {
@@ -342,7 +328,6 @@ export default function Timeline() {
                     handleEmptyAreaContextMenu={handlers.handleEmptyAreaContextMenu}
                 />
 
-                {/* Marquee box */}
                 {marquee && (
                     <div className="fixed border border-blue-400 bg-blue-400/20 pointer-events-none z-[100]" style={{ left: marquee.left, top: marquee.top, width: marquee.width, height: marquee.height }} />
                 )}

@@ -79,10 +79,8 @@ export default function ShortcutsModal() {
 
     const currentWhisperModel = whisperModel || 'Xenova/whisper-tiny.en'
 
-    // Keep hex input in sync when accent changes externally
     useEffect(() => { setHexInput(accentColor) }, [accentColor])
 
-    // Check browser Cache Storage to discover models already downloaded
     useEffect(() => {
         if (!showShortcutsModal) return
         let isMounted = true
@@ -180,7 +178,6 @@ export default function ShortcutsModal() {
                 className="bg-ae-panel border border-ae-border rounded-xl shadow-2xl flex flex-col overflow-hidden"
                 style={{ width: 480, maxHeight: '90vh' }}
             >
-                {/* Header */}
                 <div className="h-11 border-b border-ae-border flex items-center justify-between px-5 shrink-0"
                     style={{ background: 'rgba(0,0,0,0.2)' }}>
                     <div className="flex items-center gap-2">
@@ -197,14 +194,12 @@ export default function ShortcutsModal() {
 
                 <div className="overflow-y-auto flex-1 p-5 flex flex-col gap-6">
 
-                    {/* THEME COLOR SECTION */}
                     <section>
                         <div className="flex items-center gap-2 text-xs font-semibold text-ae-accent uppercase tracking-widest mb-3">
                             <Palette size={14} />
                             <span>Theme Accent Color</span>
                         </div>
 
-                        {/* Current color preview + picker trigger */}
                         <div className="flex items-center gap-3 mb-4">
                             <button
                                 title="Open colour picker"
@@ -253,7 +248,6 @@ export default function ShortcutsModal() {
                             />
                         </div>
 
-                        {/* Swatches */}
                         <div className="flex gap-2 flex-wrap">
                             {PRESETS.map(({ name, color }) => (
                                 <button
@@ -288,7 +282,6 @@ export default function ShortcutsModal() {
 
                     <div className="h-px bg-ae-border" />
 
-                    {/* TRANSCRIPTION MODEL SECTION */}
                     <section>
                         <div className="flex items-center gap-2 text-xs font-semibold text-ae-accent uppercase tracking-widest mb-3">
                             <Cpu size={14} />
@@ -338,7 +331,6 @@ export default function ShortcutsModal() {
                                             </div>
                                         </div>
 
-                                        {/* Status badge / download button */}
                                         <div className="shrink-0 flex items-center gap-2">
                                             {isDownloading ? (
                                                 <div className="flex items-center gap-2 text-2xs font-mono text-ae-accent">
@@ -366,7 +358,6 @@ export default function ShortcutsModal() {
 
                     <div className="h-px bg-ae-border" />
 
-                    {/* CANVAS & TIMELINE NAVIGATION SHORTCUTS */}
                     <section>
                         <div className="flex items-center gap-2 text-xs font-semibold text-ae-accent uppercase tracking-widest mb-3">
                             <ZoomIn size={14} />
@@ -422,7 +413,6 @@ export default function ShortcutsModal() {
 
                     <div className="h-px bg-ae-border" />
 
-                    {/* KEYBOARD SHORTCUTS SECTION */}
                     <section>
                         <div className="flex items-center gap-2 text-xs font-semibold text-ae-accent uppercase tracking-widest mb-3">
                             <Keyboard size={14} />
@@ -470,7 +460,6 @@ export default function ShortcutsModal() {
                     </section>
                 </div>
 
-                {/* Footer */}
                 <div className="h-12 border-t border-ae-border flex items-center justify-end px-5 shrink-0"
                     style={{ background: 'rgba(0,0,0,0.15)' }}>
                     <button

@@ -86,13 +86,11 @@ export default function CharacterPanel() {
                 </div>
             ) : (
                 <div className="p-3 space-y-4 text-2xs overflow-y-auto custom-scrollbar flex-1">
-                    {/* Active Layer Name */}
                     <div className="text-2xs font-semibold text-ae-text pb-2 border-b border-ae-border flex items-center justify-between">
                         <span className="truncate">{selectedTrack.name}</span>
                         <span className="text-[10px] text-ae-accent bg-ae-accent/10 px-1.5 py-0.5 rounded font-mono">TEXT</span>
                     </div>
 
-                    {/* Text Input Content */}
                     <div className="space-y-1">
                         <label className="text-ae-muted text-[10px] font-medium block">Text Content</label>
                         <textarea
@@ -105,7 +103,6 @@ export default function CharacterPanel() {
                         />
                     </div>
 
-                    {/* Font Family */}
                     <div className="space-y-1">
                         <label className="text-ae-muted text-[10px] font-medium block">Font Family</label>
                         <select
@@ -125,7 +122,6 @@ export default function CharacterPanel() {
                         </select>
                     </div>
 
-                    {/* Font Size & Line Height */}
                     <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1">
                             <label className="text-ae-muted text-[10px] font-medium block">Font Size (px)</label>
@@ -153,7 +149,6 @@ export default function CharacterPanel() {
                         </div>
                     </div>
 
-                    {/* Fill Color & Letter Spacing */}
                     <div className="grid grid-cols-2 gap-3">
                         <div className="space-y-1">
                             <label className="text-ae-muted text-[10px] font-medium block">Fill Color</label>
@@ -182,7 +177,6 @@ export default function CharacterPanel() {
                         </div>
                     </div>
 
-                    {/* Text Alignment */}
                     <div className="space-y-1 pt-1">
                         <label className="text-ae-muted text-[10px] font-medium block">Text Alignment</label>
                         <div className="flex items-center gap-1 bg-black/30 p-1 rounded border border-ae-border/60">
@@ -209,7 +203,6 @@ export default function CharacterPanel() {
                         </div>
                     </div>
 
-                    {/* ADVANCED TEXT SETTINGS DROPDOWN */}
                     <div className="pt-3 border-t border-ae-border space-y-2">
                         <button
                             onClick={() => setAdvancedOpen(!advancedOpen)}
@@ -228,7 +221,6 @@ export default function CharacterPanel() {
 
                         {advancedOpen && (
                             <div className="space-y-3 pl-1 pr-1 pt-1 animate-in fade-in duration-150">
-                                {/* Text Transform / Case */}
                                 <div className="space-y-1">
                                     <label className="text-ae-muted text-[10px] font-medium block">Text Case</label>
                                     <div className="grid grid-cols-2 gap-1.5">
@@ -248,7 +240,6 @@ export default function CharacterPanel() {
                                     </div>
                                 </div>
 
-                                {/* Font Weight / Style */}
                                 <div className="space-y-1">
                                     <label className="text-ae-muted text-[10px] font-medium block">Font Weight</label>
                                     <select
@@ -264,7 +255,6 @@ export default function CharacterPanel() {
                                     </select>
                                 </div>
 
-                                {/* Text Stroke / Outline */}
                                 <div className="space-y-2 pt-1 border-t border-white/5">
                                     <div className="flex items-center justify-between">
                                         <span className="font-medium text-[10px] text-ae-muted">Text Stroke (Outline)</span>
@@ -301,7 +291,6 @@ export default function CharacterPanel() {
                                     )}
                                 </div>
 
-                                {/* Text Drop Shadow */}
                                 <div className="space-y-2 pt-1 border-t border-white/5">
                                     <div className="flex items-center justify-between">
                                         <span className="font-medium text-[10px] text-ae-muted">Text Drop Shadow</span>
@@ -356,7 +345,6 @@ export default function CharacterPanel() {
                                     )}
                                 </div>
 
-                                {/* Per-Character Styling (Character Inspector) */}
                                 <div className="space-y-2 pt-2 border-t border-white/10">
                                     <div className="flex items-center justify-between">
                                         <span className="font-semibold text-xs text-ae-text flex items-center gap-1">
@@ -376,7 +364,6 @@ export default function CharacterPanel() {
                                         )}
                                     </div>
 
-                                    {/* Character Selector Chips */}
                                     <div className="bg-black/30 p-2 rounded border border-ae-border/50 space-y-2">
                                         <span className="text-ae-muted text-[9px] block">Select Character to Format:</span>
                                         <div className="flex flex-wrap gap-1 max-h-24 overflow-y-auto custom-scrollbar p-1 bg-black/40 rounded border border-ae-border/40">
@@ -401,7 +388,6 @@ export default function CharacterPanel() {
                                             })}
                                         </div>
 
-                                        {/* Controls for Active Selected Character */}
                                         {selectedCharIndex >= 0 && selectedCharIndex < (opts.text || '').length && (() => {
                                             const charOv = (opts.charOverrides || {})[selectedCharIndex] || {};
                                             const currentChar = (opts.text || '')[selectedCharIndex];

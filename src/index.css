@@ -52,7 +52,6 @@
     accent-color: var(--ae-accent) !important;
 }
 
-/* Custom Utilities */
 @layer utilities {
     .resizer-x {
         width: 4px;
@@ -70,7 +69,6 @@
         background-color: theme('colors.ae.active');
     }
 
-    /* Fixed filename to match your assets folder */
     .cursor-rotate-custom {
         cursor: url("./assets/rotate-cursor.png") 12 12, crosshair !important;
     }
@@ -93,7 +91,6 @@
     }
 }
 
-/* Modern Scrollbars */
 ::-webkit-scrollbar {
     width: 10px;
     height: 10px;
@@ -120,7 +117,6 @@
     background: transparent;
 }
 
-/* Hide number input spinners */
 input[type="number"]::-webkit-inner-spin-button,
 input[type="number"]::-webkit-outer-spin-button {
     -webkit-appearance: none;

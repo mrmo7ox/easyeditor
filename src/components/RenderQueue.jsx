@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react'
 import useStore from '../store/useStore'
 import { Play, Layers, Trash2, CheckCircle2, AlertCircle, StopCircle, X, Film, Download, RotateCcw, Bookmark, Save } from 'lucide-react'
-import JSZip from 'jszip'
+import RenderMetadataPanel from './RenderMetadataPanel'
 
 export default function RenderQueue() {
     const queue = useStore(state => state.renderQueue)
@@ -26,7 +26,6 @@ export default function RenderQueue() {
 
     return (
         <div className="w-full h-full bg-ae-panel flex flex-col text-ae-text select-none">
-            {/* Header */}
             <div className="h-9 shrink-0 flex items-center justify-between px-3 border-b border-ae-border bg-ae-surface">
                 <div className="flex items-center gap-2 font-semibold text-xs text-ae-muted">
                     <Layers className="w-4 h-4" />
@@ -62,7 +61,6 @@ export default function RenderQueue() {
                 </div>
             </div>
 
-            {/* Queue List */}
             <div className="flex-1 overflow-y-auto custom-scrollbar p-2 space-y-2">
                 {queue.length === 0 ? (
                     <div className="h-full flex flex-col items-center justify-center text-ae-muted text-xs opacity-50">
@@ -76,7 +74,6 @@ export default function RenderQueue() {
                         const isItemDisabled = isExporting || isItemRendering || item.status === 'done'
                         return (
                             <div key={item.id} className={`bg-ae-surface border rounded overflow-hidden transition-colors ${isItemRendering ? 'border-ae-accent' : 'border-ae-border'}`}>
-                                {/* Item Header */}
                                 <div className="px-3 py-2 bg-black/20 flex items-center justify-between border-b border-ae-border">
                                     <div className="flex items-center gap-2 font-medium text-xs">
                                         <span className="text-ae-muted w-4">{idx + 1}.</span>
@@ -121,7 +118,6 @@ export default function RenderQueue() {
                                     </div>
                                 </div>
                                 
-                                {/* Item Settings */}
                                 <div className="px-3 py-2 flex flex-wrap gap-4 text-xs">
                                     <div className="flex items-center gap-2">
                                         <span className="text-ae-muted font-semibold flex items-center gap-1">
@@ -143,7 +139,8 @@ export default function RenderQueue() {
                                                             resScale: p.resScale,
                                                             bitrate: p.bitrate,
                                                             qualityPreset: p.qualityPreset,
-                                                            exportAlpha: p.exportAlpha
+                                                            exportAlpha: p.exportAlpha,
+                                                            metadata: p.metadata ? { ...(item.metadata || {}), ...p.metadata } : item.metadata
                                                         });
                                                     }
                                                 }
@@ -305,7 +302,14 @@ export default function RenderQueue() {
                                     </div>
                                 </div>
 
-                                {/* Progress Bar */}
+                                {item.format !== 'png-sequence' && (
+                                    <RenderMetadataPanel
+                                        item={item}
+                                        disabled={isItemDisabled}
+                                        onChange={(metadata) => updateRenderQueueItem(item.id, { metadata })}
+                                    />
+                                )}
+
                                 {(isItemRendering || item.status === 'done') && (() => {
                                     const safeProgress = (item.progress !== undefined && item.progress !== null && !isNaN(item.progress) && isFinite(item.progress)) ? Math.min(100, Math.max(0, item.progress)) : 0;
                                     return (

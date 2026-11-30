@@ -1,5 +1,3 @@
-// ── Shared constants & utilities used by all layer factories ───────────────
-
 export const LAYER_TYPES = {
     VIDEO:       'video',
     IMAGE:       'image',
@@ -11,9 +9,9 @@ export const LAYER_TYPES = {
     SOLID:       'solid',
     TEXT:        'text',
     SHAPE:       'shape',
+    MODEL:       'model',
 }
 
-/** Default transform shape used by every layer */
 export const makeDefaultTransform = (compW = 1920, compH = 1080) => ({
     position: { value: [compW / 2, compH / 2], keyframes: [] },
     scale:    { value: [100, 100], keyframes: [] },
@@ -22,7 +20,6 @@ export const makeDefaultTransform = (compW = 1920, compH = 1080) => ({
     volume:   { value: 100, keyframes: [] },
 })
 
-/** Generate a random light pastel hex (used for track colour swatches) */
 export const getRandomLightHex = () => {
     const r = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0')
     const g = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0')
@@ -41,4 +38,5 @@ export const LAYER_META = {
     [LAYER_TYPES.SOLID]:       { label: 'Solid',       color: '#e0e0e0' },
     [LAYER_TYPES.TEXT]:        { label: 'Text',        color: '#ff8a65' },
     [LAYER_TYPES.SHAPE]:       { label: 'Shape Layer', color: '#ffab40' },
+    [LAYER_TYPES.MODEL]:       { label: '3D Model',    color: '#4dd0e1' },
 }

@@ -1,7 +1,3 @@
-/**
- * PrecomposeModal.jsx
- * Custom modal dialog component for pre-composing selected timeline layers into a new nested composition.
- */
 import React, { useState, useEffect, useRef } from 'react'
 import useStore from '../store/useStore'
 import { X, Layers } from 'lucide-react'
@@ -52,7 +48,6 @@ export default function PrecomposeModal() {
             onKeyDown={handleKeyDown}
         >
             <div className="bg-ae-bg border border-ae-border rounded-lg shadow-2xl w-[420px] max-w-full overflow-hidden flex flex-col">
-                {/* Header */}
                 <div className="h-11 px-4 bg-ae-surface border-b border-ae-border flex items-center justify-between">
                     <div className="flex items-center gap-2 font-semibold text-sm text-white">
                         <Layers className="w-4 h-4 text-purple-400" />
@@ -67,7 +62,6 @@ export default function PrecomposeModal() {
                     </button>
                 </div>
 
-                {/* Form Body */}
                 <form onSubmit={handleSubmit} className="p-5 space-y-4">
                     <div>
                         <label className="block text-xs font-medium text-ae-muted mb-1.5">
@@ -92,7 +86,6 @@ export default function PrecomposeModal() {
                         </p>
                     </div>
 
-                    {/* Action Buttons */}
                     <div className="flex items-center justify-end gap-2 pt-2 border-t border-ae-border">
                         <button
                             type="button"

@@ -1,8 +1,3 @@
-/**
- * generateSubtitles.js
- * Generates styled subtitle tracks from transcribed speech segments by cloning a template text track.
- */
-
 export function generateSubtitleTracks(segments, templateTrack, audioClipStart = 0, maxTracksCap = 200, captionGroupId = null) {
     if (!templateTrack || !segments || segments.length === 0) return [];
 
@@ -65,9 +60,6 @@ export function generateSubtitleTracks(segments, templateTrack, audioClipStart =
     return generatedTracks;
 }
 
-/**
- * Shifts all keyframes in a track's transform and textOptions by timeShift seconds
- */
 export function shiftTrackKeyframes(track, timeShift) {
     if (!track) return;
 
@@ -79,7 +71,6 @@ export function shiftTrackKeyframes(track, timeShift) {
                 prop.keyframes.forEach(kf => {
                     kf.time = Math.max(0, kf.time + timeShift);
                 });
-                // Keep keyframes sorted by time
                 prop.keyframes.sort((a, b) => a.time - b.time);
             }
         });

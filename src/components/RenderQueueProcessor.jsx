@@ -2,10 +2,13 @@ import { useEffect, useRef } from 'react'
 import useStore from '../store/useStore'
 import RenderEngine from '../engine/RenderEngine'
 import { renderOfflineAudioMix } from '../engine/offlineAudioMix'
+import { buildMetadataTags, cameraStyleFileName, normalizeExportMetadata, resolveDate } from '../engine/exportMetadata'
+import { setIsobmffCreationTime } from '../engine/isobmffTimestamps'
 import JSZip from 'jszip'
-import { Output, Mp4OutputFormat, MovOutputFormat, WebMOutputFormat, BufferTarget, CanvasSource, AudioBufferSource } from 'mediabunny'
+import { Output, Mp4OutputFormat, MovOutputFormat, WebMOutputFormat, BufferTarget, CanvasSource, AudioBufferSource, getFirstEncodableAudioCodec } from 'mediabunny'
 
 const CANCELLED_MESSAGE = 'Render cancelled'
+const AUDIO_BITRATE = 320000
 
 const QUALITY_PRESETS = {
     draft: { shutterSamples: 4, superSample: false },
@@ -153,23 +156,38 @@ export default function RenderQueueProcessor() {
         }
     }
 
-    const getMediabunnyFormat = (item) => {
-        if (item.format === 'webm' || item.exportAlpha === true) {
-            return { outputFormat: new WebMOutputFormat(), codec: 'vp9', audioCodec: 'opus', mimeType: 'video/webm', ext: 'webm' }
-        }
-        if (item.format === 'mov') {
-            return { outputFormat: new MovOutputFormat(), codec: 'avc', audioCodec: 'aac', mimeType: 'video/quicktime', ext: 'mov' }
-        }
-        return { outputFormat: new Mp4OutputFormat(), codec: 'avc', audioCodec: 'aac', mimeType: 'video/mp4', ext: 'mp4' }
+    const getContainer = (item) => {
+        if (item.format === 'webm' || item.exportAlpha === true) return 'webm'
+        return item.format === 'mov' ? 'mov' : 'mp4'
     }
 
+    const getMediabunnyFormat = (container, metadataFormat) => {
+        const isobmffOptions = metadataFormat ? { metadataFormat } : undefined
+        if (container === 'webm') {
+            return { outputFormat: new WebMOutputFormat(), codec: 'vp9', audioCodec: 'opus', mimeType: 'video/webm', ext: 'webm' }
+        }
+        if (container === 'mov') {
+            return { outputFormat: new MovOutputFormat(isobmffOptions), codec: 'avc', audioCodec: 'aac', mimeType: 'video/quicktime', ext: 'mov' }
+        }
+        return { outputFormat: new Mp4OutputFormat(isobmffOptions), codec: 'avc', audioCodec: 'aac', mimeType: 'video/mp4', ext: 'mp4' }
+    }
+
+    const getRenderFileName = (comp, ext, metadata) => metadata?.cameraFileName
+        ? cameraStyleFileName(ext)
+        : `${comp.name.replace(/\s+/g, '_')}_Render.${ext}`
+
     const renderWithMediabunny = async (item, comp, session, videoBitsPerSecond) => {
-        const { outputFormat, codec, audioCodec, mimeType, ext } = getMediabunnyFormat(item)
+        const container = getContainer(item)
+        const metadata = normalizeExportMetadata(item.metadata)
+        const renderStartedAt = new Date()
+        const metadataTags = buildMetadataTags(metadata, container, renderStartedAt)
+        const { outputFormat, codec, audioCodec, mimeType, ext } = getMediabunnyFormat(container, metadataTags?.metadataFormat)
         console.log(`[RenderQueueProcessor] Using Mediabunny WebCodecs renderer (${ext.toUpperCase()}) | FPS: ${session.fps} | Codec: ${codec} | Scale: ${session.resScale}x`)
 
         const encodeCanvas = getEncodingCanvas(session.canvas, comp, session.resScale)
         const target = new BufferTarget()
         const output = new Output({ format: outputFormat, target })
+        if (metadataTags) output.setMetadataTags(metadataTags.tags)
         let finalized = false
 
         try {
@@ -181,7 +199,15 @@ export default function RenderQueueProcessor() {
             const audioBuffer = await renderAudioMix(comp, session)
             let audioSource = null
             if (audioBuffer) {
-                audioSource = new AudioBufferSource({ codec: audioCodec, bitrate: 320000 })
+                const candidateCodecs = [audioCodec, ...outputFormat.getSupportedAudioCodecs().filter(codec => codec !== audioCodec)]
+                const encodableCodec = await getFirstEncodableAudioCodec(candidateCodecs, {
+                    numberOfChannels: audioBuffer.numberOfChannels,
+                    sampleRate: audioBuffer.sampleRate,
+                    bitrate: AUDIO_BITRATE
+                })
+                if (!encodableCodec) throw new Error(`No audio encoder available for ${ext.toUpperCase()} export`)
+                if (encodableCodec !== audioCodec) console.warn(`[RenderQueueProcessor] ${audioCodec} audio encoding is not supported here, using ${encodableCodec}`)
+                audioSource = new AudioBufferSource({ codec: encodableCodec, bitrate: AUDIO_BITRATE })
                 output.addAudioTrack(audioSource)
             }
 
@@ -203,15 +229,17 @@ export default function RenderQueueProcessor() {
         }
 
         assertNotCancelled()
+        if (metadata && container !== 'webm') setIsobmffCreationTime(target.buffer, resolveDate(metadata, renderStartedAt))
         const blob = new Blob([target.buffer], { type: mimeType })
         const url = URL.createObjectURL(blob)
-        const downloadName = `${comp.name.replace(/\s+/g, '_')}_Render.${ext}`
+        const downloadName = getRenderFileName(comp, ext, metadata)
         updateRenderQueueItem(item.id, { downloadUrl: url, downloadName })
         triggerDownload(url, downloadName)
     }
 
     const renderWithMediaRecorderOffline = async (item, comp, session, videoBitsPerSecond) => {
         console.log(`[RenderQueueProcessor] Using MediaRecorder fallback | Scale: ${session.resScale}x`)
+        if (item.metadata) console.warn('[RenderQueueProcessor] The MediaRecorder fallback cannot write file metadata; it is skipped for this render')
 
         const streamCanvas = getEncodingCanvas(session.canvas, comp, session.resScale)
         const stream = streamCanvas.captureStream(0)
@@ -219,7 +247,7 @@ export default function RenderQueueProcessor() {
 
         let recorder
         try {
-            recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond, audioBitsPerSecond: 320000 })
+            recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond, audioBitsPerSecond: AUDIO_BITRATE })
         } catch (err) {
             console.warn('[RenderQueueProcessor] MediaRecorder options rejected, using defaults:', err)
             recorder = new MediaRecorder(stream)

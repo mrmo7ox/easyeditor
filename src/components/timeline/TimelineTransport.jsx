@@ -1,7 +1,3 @@
-/**
- * TimelineTransport.jsx
- * Bottom transport bar: play/pause/step buttons, timecode, zoom slider.
- */
 import React from 'react'
 import useStore from '../../store/useStore'
 import { formatTimecode } from '../../utils'
@@ -22,7 +18,6 @@ export default function TimelineTransport({ activeComp }) {
     return (
         <div className="h-8 bg-ae-surface border-t border-ae-border flex items-center px-3 gap-1.5 shrink-0 relative z-20 select-none">
 
-            {/* Transport buttons */}
             <div className="flex items-center gap-0.5">
                 <button
                     title="Go to Work Area Start (Home)"
@@ -68,7 +63,6 @@ export default function TimelineTransport({ activeComp }) {
 
             <div className="w-px h-4 bg-ae-border mx-1 shrink-0" />
 
-            {/* Timecode */}
             <div className="flex items-center gap-1 font-mono text-[11px]">
                 <span className="text-ae-text tabular-nums tracking-wide">{formatTimecode(currentTime, fps)}</span>
                 <span className="text-ae-muted/50">/</span>
@@ -80,7 +74,6 @@ export default function TimelineTransport({ activeComp }) {
 
             <div className="flex-1" />
 
-            {/* Zoom slider */}
             <div className="flex items-center gap-1.5">
                 <span className="text-[10px] text-ae-muted/60 tabular-nums w-8 text-right">{zoom}px</span>
                 <button

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import useStore from '../store/useStore'
 import { getProjectSaveLocation } from '../store/storage'
+import useAverageFrameTime from '../hooks/useAverageFrameTime'
 
 function getRelativeSavedTime(lastSavedAt) {
     if (!lastSavedAt) return 'Saved'
@@ -22,6 +23,7 @@ export default function StatusBar() {
   const saveError = useStore(state => state.saveError)
   const activeComp = useStore(state => state.getActiveComposition())
   const projectId = useStore(state => state.projectId)
+  const frameTime = useAverageFrameTime()
 
   const [, setTick] = useState(0)
   const [saveLocation, setSaveLocation] = useState(null)
@@ -79,7 +81,7 @@ export default function StatusBar() {
 
       <div className="flex-1"></div>
       <div className="flex items-center gap-4">
-        <span>Frame Render: 16ms</span>
+        <span title="Average time to draw one preview frame">Frame Render: {frameTime === null ? '--' : `${Math.round(frameTime)}ms`}</span>
         <span>{Math.round(zoom * 100)}%</span>
         <span>{compFps} fps</span>
         <span>{compWidth} x {compHeight}</span>

@@ -1,8 +1,9 @@
-import { LAYER_TYPES, LAYER_META, makeDefaultTransform } from './LayerTypes'
+import { LAYER_TYPES, LAYER_META, makeDefaultTransform } from './LayerTypes.js'
+import { generateId } from '../utils.js'
 
 export function createSolidLayer(comp, name = 'Solid', color = '#ffffff', width = 100, height = 100) {
     const meta = LAYER_META[LAYER_TYPES.SOLID]
-    const id = 'track_' + Date.now() + Math.random().toString(36).slice(2, 6)
+    const id = generateId('track_')
     return {
         id,
         name: name || ('Solid ' + id.slice(6, 9)),
@@ -16,8 +17,8 @@ export function createSolidLayer(comp, name = 'Solid', color = '#ffffff', width 
         parentId: null,
         masks: [],
         clips: [{
-            id: 'clip_' + Date.now(),
-            assetId: null, // No asset backing needed
+            id: generateId('clip_'),
+            assetId: null,
             start: 0,
             duration: comp.duration,
             inPoint: 0,

@@ -18,7 +18,6 @@ export default {
         const height = controls.height ?? 80;
         const decay = controls.decay ?? 0.8;
 
-        // Physical damped bounce oscillation curve
         const bounceVal = Math.abs(Math.cos(elapsed * freq)) * height * Math.exp(-elapsed * decay * 2);
 
         return {

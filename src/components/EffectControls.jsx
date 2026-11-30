@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import useStore from '../store/useStore'
 import ScrubbableInput from './ScrubbableInput'
+import ModelControls from './ModelControls'
 import { getInterpolatedTransform, findKeyframeIndexAtTime } from '../utils/interpolation'
 import { Sliders, Trash2, Sparkles, Volume2, VolumeX, ChevronDown, ChevronRight, Gauge, Rewind } from 'lucide-react'
 
@@ -16,7 +17,6 @@ export default function EffectControls() {
     const selectedTrackIds = useStore(state => state.selectedTrackIds || [])
     const currentTime = useStore(state => state.currentTime)
 
-    // Local expand/collapse state by effect name (default collapsed, shared across selected tracks)
     const [expandedEffects, setExpandedEffects] = useState({})
 
     const toggleEffectExpand = (effectName) => {
@@ -26,7 +26,6 @@ export default function EffectControls() {
         }))
     }
 
-    // Determine which tracks are currently selected
     let selectedTracks = []
     if (activeComp && activeComp.tracks) {
         if (selectedTrackIds.length > 1) {
@@ -459,6 +458,15 @@ export default function EffectControls() {
                             </div>
 
                             {renderShapeOptions(track)}
+                            <ModelControls
+                                track={track}
+                                asset={assets.find(a => a.id === track.clips?.[0]?.assetId)}
+                                currentTime={currentTime}
+                                commitHistory={commitHistory}
+                                updateActiveComposition={updateActiveComposition}
+                                updateTrackTransform={updateTrackTransform}
+                                toggleTrackKeyframe={toggleTrackKeyframe}
+                            />
                             {renderAudioOptions(track)}
                             {renderSpeedOptions(track)}
                             {renderEffectsList(track)}

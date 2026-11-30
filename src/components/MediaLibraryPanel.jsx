@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react'
 import useStore from '../store/useStore'
-import { getMediaMetadata } from '../utils'
+import { importMediaFile } from '../hooks/importMediaFile'
 import {
     Video,
     Clapperboard,
@@ -34,11 +34,8 @@ const FILTERS = [
 ]
 
 export default function MediaLibraryPanel({ initialFilter = 'videos' }) {
-    const addAsset = useStore(state => state.addAsset)
-    const addAssetToTimelineAtPlayhead = useStore(state => state.addAssetToTimelineAtPlayhead)
     const activeCompositionId = useStore(state => state.activeCompositionId)
     const addToast = useStore(state => state.addToast)
-    const commitHistory = useStore(state => state.commitHistory)
 
     const [activeFilter, setActiveFilter] = useState(initialFilter)
     const [query, setQuery] = useState('')
@@ -196,22 +193,7 @@ export default function MediaLibraryPanel({ initialFilter = 'videos' }) {
             const mimeType = type === 'video' ? 'video/mp4' : 'audio/mpeg'
             const file = new File([blob], fileName, { type: mimeType })
 
-            const metadata = await getMediaMetadata(file, type)
-            const assetId = 'a_' + Date.now() + Math.random().toString(36).slice(2, 6)
-
-            commitHistory('Add Media')
-            addAsset({
-                id: assetId,
-                name: fileName,
-                type,
-                duration: metadata.duration,
-                width: metadata.width || null,
-                height: metadata.height || null,
-                url: metadata.url,
-                thumbnailUrl: metadata.thumbnailUrl || item.thumbnailUrl || item.imageUrl || null,
-                file: metadata.file
-            }, { skipHistory: true })
-            addAssetToTimelineAtPlayhead(assetId, { skipHistory: true })
+            await importMediaFile(file, type, { thumbnailUrl: item.thumbnailUrl || item.imageUrl || null, placeOnTimeline: true })
             addToast(`Added "${item.title}" to timeline`, 'success', 'Added to Timeline')
         } catch (err) {
             addToast('Failed to add to timeline: ' + (err.message || 'Unknown error'), 'error', 'Add Failed')

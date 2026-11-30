@@ -25,10 +25,8 @@ export default function GenerateSubtitlesModal() {
     const [progressInfo, setProgressInfo] = useState({ status: 'idle', progress: 0, message: '' })
     const [warningMessage, setWarningMessage] = useState('')
 
-    // Find all text tracks in the active composition
     const textTracks = activeComp?.tracks?.filter(t => t.type === LAYER_TYPES.TEXT || t.type === 'text') || []
     
-    // Find the source audio/video track
     const sourceTrack = activeComp?.tracks?.find(t => t.id === subtitlesSourceTrackId)
 
     useEffect(() => {
@@ -65,11 +63,9 @@ export default function GenerateSubtitlesModal() {
             return
         }
 
-        // Compute Work Area range bounds
         const workAreaStart = workArea ? workArea[0] : 0
         const workAreaEnd = workArea && workArea[1] > 0 ? workArea[1] : (activeComp?.duration || 10)
 
-        // Find all clips on sourceTrack that overlap the Work Area range
         const overlappingItems = []
         for (const clip of sourceTrack.clips) {
             const clipStart = clip.start || 0
@@ -179,7 +175,6 @@ export default function GenerateSubtitlesModal() {
     return (
         <div className="fixed inset-0 z-[9999] bg-black/80 flex items-center justify-center pointer-events-auto p-4 select-none">
             <div className="bg-ae-bg border border-ae-border rounded-lg shadow-2xl w-[480px] max-w-full overflow-hidden flex flex-col">
-                {/* Header */}
                 <div className="h-11 px-4 bg-ae-surface border-b border-ae-border flex items-center justify-between">
                     <div className="flex items-center gap-2 font-semibold text-sm text-white">
                         <Sparkles className="w-4 h-4 text-ae-accent" />
@@ -194,9 +189,7 @@ export default function GenerateSubtitlesModal() {
                     </button>
                 </div>
 
-                {/* Form Body */}
                 <form onSubmit={handleGenerate} className="p-5 space-y-4">
-                    {/* Source Audio Track Info */}
                     <div>
                         <label className="block text-xs font-medium text-ae-muted mb-1">Source Audio Track</label>
                         <div className="bg-black/30 border border-ae-border rounded px-3 py-2 text-xs text-white flex items-center justify-between">
@@ -205,7 +198,6 @@ export default function GenerateSubtitlesModal() {
                         </div>
                     </div>
 
-                    {/* Template Text Track Dropdown */}
                     <div>
                         <label className="block text-xs font-medium text-ae-muted mb-1">
                             Style & Animation Template Text Track
@@ -231,7 +223,6 @@ export default function GenerateSubtitlesModal() {
                         )}
                     </div>
 
-                    {/* Words Per Subtitle Caption Control */}
                     <div>
                         <div className="flex items-center justify-between mb-1">
                             <label className="text-xs font-medium text-ae-muted">
@@ -272,7 +263,6 @@ export default function GenerateSubtitlesModal() {
                         </div>
                     </div>
 
-                    {/* Progress Bar & Status */}
                     {isProcessing && (
                         <div className="space-y-2 pt-2 border-t border-ae-border">
                             <div className="flex items-center justify-between text-xs text-ae-muted">
@@ -291,7 +281,6 @@ export default function GenerateSubtitlesModal() {
                         </div>
                     )}
 
-                    {/* Warning Message */}
                     {warningMessage && !isProcessing && (
                         <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded text-xs text-amber-300 flex items-start gap-2">
                             <AlertTriangle className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
@@ -299,7 +288,6 @@ export default function GenerateSubtitlesModal() {
                         </div>
                     )}
 
-                    {/* Action Buttons */}
                     <div className="flex items-center justify-end gap-3 pt-3 border-t border-ae-border">
                         <button
                             type="button"

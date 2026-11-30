@@ -1,11 +1,5 @@
-/**
- * transcribeAudio.js
- * In-browser speech-to-text transcription using @xenova/transformers (Whisper model).
- * Decodes audio via OfflineAudioContext into 16kHz float32 PCM and transcribes offline.
- */
 import { pipeline, env } from '@xenova/transformers';
 
-// Configure transformers for browser execution
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 
@@ -19,10 +13,6 @@ class TranscriptionCancelledError extends Error {
     }
 }
 
-/**
- * Decodes source audio URL or Blob into 16kHz float32 mono PCM data for Whisper,
- * optionally slicing a specific time range (startOffsetSec and durationSec).
- */
 export async function loadAudioAs16kHzFloat32(audioUrl, startOffsetSec = 0, durationSec = null) {
     console.log('[CaptionGenerator] 🎧 Fetching audio data from:', audioUrl);
     const response = await fetch(audioUrl);
@@ -46,7 +36,6 @@ export async function loadAudioAs16kHzFloat32(audioUrl, startOffsetSec = 0, dura
 
     console.log(`[CaptionGenerator] ✂️ Slicing audio Work Area range: ${sliceStart.toFixed(2)}s ➔ ${(sliceStart + sliceDuration).toFixed(2)}s (Duration: ${sliceDuration.toFixed(2)}s)`);
 
-    // Resample to 16000 Hz mono PCM as required by Whisper
     const targetSampleRate = 16000;
     const offlineCtx = new OfflineAudioContext(
         1,
@@ -63,21 +52,15 @@ export async function loadAudioAs16kHzFloat32(audioUrl, startOffsetSec = 0, dura
     const renderedBuffer = await offlineCtx.startRendering();
     const pcmData = renderedBuffer.getChannelData(0);
     console.log(`[CaptionGenerator] ✅ Resampling complete: ${pcmData.length} 16kHz audio samples ready for Whisper AI.`);
-    return pcmData; // Float32Array at 16kHz
+    return pcmData;
 }
 
-/**
- * Groups raw word/chunk timestamps from Whisper into phrase-length caption segments based on maxWordsPerSegment.
- * If Whisper returns text without word timestamps (empty chunks), fallback segments are generated proportionally
- * across the actual audio slice duration.
- */
 export function groupIntoPhraseSegments(result, maxWordsPerSegment = 4, audioDurationSec = null) {
     if (!result) return [];
 
     const maxWords = Math.max(1, Math.min(20, parseInt(maxWordsPerSegment) || 4));
     const chunks = result.chunks || [];
 
-    // Proportional fallback when Whisper returns text without word-level timestamp chunks
     if (chunks.length === 0 && result.text && result.text.trim()) {
         const fullText = result.text.trim();
         const words = fullText.split(/\s+/).filter(Boolean);

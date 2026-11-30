@@ -1,7 +1,3 @@
-/**
- * Generates a short, URL-safe unique ID.
- * @param {string} prefix - Optional prefix character (e.g. 'k', 'c', 't')
- */
 export function formatTimecode(t, fps) {
     const h = Math.floor(t / 3600).toString().padStart(2, '0')
     const m = Math.floor((t % 3600) / 60).toString().padStart(2, '0')
@@ -14,13 +10,9 @@ export function generateId(prefix = '') {
     return prefix + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 }
 
-/**
- * Safely revokes a blob: URL to free memory.
- * No-op if the URL is not a blob URL.
- */
 export function revokeMediaUrl(url) {
     if (url && typeof url === 'string' && url.startsWith('blob:')) {
-        try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+        try { URL.revokeObjectURL(url); } catch {  }
     }
 }
 

@@ -1,11 +1,4 @@
-/**
- * layer-effects.js
- * 25 Essential Video & Layer Effects for EasyEditor
- * (Drop Shadow, Chroma Key, Blur, Color Correction, Glow, Glitch, CRT Scanlines, etc.)
- */
-
 export const LAYER_EFFECTS = [
-  // --- 1. STYLIZE ---
   {
     id: "drop-shadow",
     name: "Drop Shadow",
@@ -81,7 +74,6 @@ export const LAYER_EFFECTS = [
     ]
   },
 
-  // --- 2. KEYING & MATTING ---
   {
     id: "mask-cutout",
     name: "Mask Effect (Keyframeable)",
@@ -111,7 +103,6 @@ export const LAYER_EFFECTS = [
     ]
   },
 
-  // --- 3. BLUR & SHARPEN ---
   {
     id: "gaussian-blur",
     name: "Gaussian Blur",
@@ -147,7 +138,6 @@ export const LAYER_EFFECTS = [
     ]
   },
 
-  // --- 4. COLOR CORRECTION ---
   {
     id: "brightness-contrast",
     name: "Brightness & Contrast",
@@ -229,7 +219,6 @@ export const LAYER_EFFECTS = [
     ]
   },
 
-  // --- 5. TRANSFORM & DISTORT ---
   {
     id: "pixelate",
     name: "Pixelate / Mosaic",
@@ -273,7 +262,77 @@ export const LAYER_EFFECTS = [
     ]
   },
 
-  // --- 6. AUDIO EFFECTS ---
+  {
+    id: "radial-blur",
+    name: "Radial Blur (Zoom / Spin)",
+    category: "Blur & Sharpen",
+    controls: [
+      { id: "type", label: "Type", type: "select", options: ["zoom", "spin"], default: "zoom" },
+      { id: "amount", label: "Amount", type: "number", min: 0, max: 100, default: 30 },
+      { id: "centerX", label: "Center X Offset (px)", type: "number", min: -4000, max: 4000, default: 0 },
+      { id: "centerY", label: "Center Y Offset (px)", type: "number", min: -4000, max: 4000, default: 0 }
+    ]
+  },
+  {
+    id: "turbulent-displace",
+    name: "Turbulent Displace",
+    category: "Transform & Distort",
+    controls: [
+      { id: "amount", label: "Amount (px)", type: "number", min: -200, max: 200, default: 20 },
+      { id: "size", label: "Size (px)", type: "number", min: 4, max: 2000, default: 120 },
+      { id: "evolutionSpeed", label: "Evolution Speed", type: "number", min: 0, max: 20, default: 1 },
+      { id: "seed", label: "Random Seed", type: "number", min: 0, max: 9999, default: 1 }
+    ]
+  },
+  {
+    id: "shake",
+    name: "Shake (Wiggle)",
+    category: "Transform & Distort",
+    controls: [
+      { id: "amount", label: "Position Amount (px)", type: "number", min: 0, max: 1000, default: 30 },
+      { id: "rotation", label: "Rotation Amount (deg)", type: "number", min: 0, max: 180, default: 3 },
+      { id: "zoom", label: "Zoom Amount (%)", type: "number", min: 0, max: 100, default: 0 },
+      { id: "frequency", label: "Frequency (per sec)", type: "number", min: 0, max: 60, default: 8 },
+      { id: "seed", label: "Random Seed", type: "number", min: 0, max: 9999, default: 1 }
+    ]
+  },
+  {
+    id: "light-leak",
+    name: "Light Leak / Flash",
+    category: "Generate",
+    controls: [
+      { id: "color", label: "Color", type: "color", default: "#ff5a1f" },
+      { id: "color2", label: "Second Color", type: "color", default: "#fff1c2" },
+      { id: "intensity", label: "Intensity (%)", type: "number", min: 0, max: 100, default: 70 },
+      { id: "size", label: "Size (%)", type: "number", min: 5, max: 200, default: 60 },
+      { id: "speed", label: "Drift Speed", type: "number", min: 0, max: 20, default: 1 },
+      { id: "seed", label: "Random Seed", type: "number", min: 0, max: 9999, default: 1 }
+    ]
+  },
+  {
+    id: "particles",
+    name: "Particles",
+    category: "Generate",
+    controls: [
+      { id: "mode", label: "Emitter", type: "select", options: ["drift", "burst", "rain"], default: "drift" },
+      { id: "shape", label: "Shape", type: "select", options: ["dot", "square", "streak", "file"], default: "dot" },
+      { id: "count", label: "Count", type: "number", min: 0, max: 2000, default: 150 },
+      { id: "size", label: "Size (px)", type: "number", min: 0, max: 400, default: 8 },
+      { id: "sizeVariation", label: "Size Variation (%)", type: "number", min: 0, max: 100, default: 60 },
+      { id: "speed", label: "Speed (px/s)", type: "number", min: 0, max: 5000, default: 40 },
+      { id: "gravity", label: "Gravity (px/s2)", type: "number", min: -5000, max: 5000, default: 0 },
+      { id: "spin", label: "Spin (deg/s)", type: "number", min: 0, max: 3600, default: 90 },
+      { id: "tumble", label: "3D Tumble", type: "checkbox", default: 0 },
+      { id: "depth", label: "Depth (%)", type: "number", min: 0, max: 100, default: 40 },
+      { id: "color", label: "Color", type: "color", default: "#111111" },
+      { id: "color2", label: "Second Color", type: "color", default: "#ff5a1f" },
+      { id: "color2Mix", label: "Second Color Share (%)", type: "number", min: 0, max: 100, default: 30 },
+      { id: "opacity", label: "Opacity (%)", type: "number", min: 0, max: 100, default: 100 },
+      { id: "burstTime", label: "Burst Time (s)", type: "number", min: 0, max: 600, default: 0 },
+      { id: "seed", label: "Random Seed", type: "number", min: 0, max: 9999, default: 1 },
+      { id: "keepLayer", label: "Keep Layer Content", type: "checkbox", default: 0 }
+    ]
+  },
   {
     id: "audio-reverb",
     name: "Reverb",

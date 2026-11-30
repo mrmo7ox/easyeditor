@@ -2,7 +2,7 @@
   "name": "motion-studio",
   "productName": "EasyEditor",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.1.0",
   "type": "module",
   "main": "electron/main.js",
   "scripts": {
@@ -11,16 +11,24 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "desktop:dev": "electron . --dev",
-    "desktop:build": "vite build && electron-builder --win nsis --x64"
+    "desktop:build": "vite build && electron-builder --win nsis --x64",
+    "test": "node --test \"api/tests/*.test.js\"",
+    "api:mcp": "node api/mcp/server.js",
+    "api:http": "node api/http/server.js",
+    "desktop:build:mac": "vite build && electron-builder --mac",
+    "desktop:build:linux": "vite build && electron-builder --linux"
   },
   "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@xenova/transformers": "^2.17.2",
+    "ag-psd": "^34.2.3",
     "idb-keyval": "^6.3.0",
     "jszip": "^3.10.1",
     "lucide-react": "^0.419.0",
     "mediabunny": "^1.52.2",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
+    "three": "^0.187.0",
     "zustand": "^4.5.4"
   },
   "devDependencies": {
@@ -43,7 +51,8 @@
     "productName": "EasyEditor",
     "npmRebuild": false,
     "directories": {
-      "output": "release"
+      "output": "release",
+      "buildResources": "build"
     },
     "files": [
       "dist/**/*",
@@ -60,12 +69,60 @@
             "x64"
           ]
         }
-      ]
+      ],
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true,
-      "perMachine": false
+      "perMachine": false,
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "EasyEditor"
+    },
+    "artifactName": "${productName}-Setup-${version}.${ext}",
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "public.app-category.video",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "artifactName": "${productName}-${version}-mac-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "AudioVideo",
+      "synopsis": "Motion graphics and video editor"
+    },
+    "appImage": {
+      "artifactName": "${productName}-${version}-linux-${arch}.${ext}"
     }
-  }
+  },
+  "description": "Motion graphics and video editor",
+  "author": "mrmo7ox"
 }

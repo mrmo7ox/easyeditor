@@ -1,8 +1,3 @@
-/**
- * TimelineTrackArea.jsx
- * Right-side track area: clips, keyframes, scrollable timeline body, marquee selection.
- * Also renders the special layer clip displays (Adjustment, Null, Camera).
- */
 import React from 'react'
 import useStore from '../../store/useStore'
 import { getKeyframeSides, getKeyframeHalfPath } from '../../utils/keyframeShape'
@@ -14,6 +9,8 @@ import { Trash2, RefreshCw, Film, Volume2 } from 'lucide-react'
 import { isTrackInActiveCaptionBatch } from '../../utils/captionBatch'
 import { isKeyframeSelected } from '../../hooks/keyframeSelection'
 import { MASK_PROPERTIES, getMaskPropKey, getMaskGroupKey } from '../../hooks/maskProperties'
+import { MODEL_PROPERTIES } from '../../models/modelOptions'
+import { getWaveformClips, WAVEFORM_ROW_HEIGHT } from '../../utils/timelineAudio'
 
 export default function TimelineTrackArea({
     activeComp, zoom, selectedClip, selectedTrack,
@@ -55,7 +52,6 @@ export default function TimelineTrackArea({
                     onContextMenu={(e) => {
                         e.preventDefault()
                         e.stopPropagation()
-                        // First select this keyframe so setKeyframeEasing / deleteSelectedKeyframes targets it
                         const store = useStore.getState();
                         if (!isKeyframeSelected(store.selectedKeyframes, track.id, propName, kf.id)) {
                             store.setSelectedKeyframes([{ trackId: track.id, propKey: propName, keyframeId: kf.id }]);
@@ -111,7 +107,6 @@ export default function TimelineTrackArea({
         )
     }
 
-    // Special rendering for synthetic layers (Adjustment, Null, Camera)
     const getClipRenderStyle = (clip, track) => {
         if (clip.isAdjustment) return { bg: `${LAYER_META[LAYER_TYPES.ADJUSTMENT].color}40`, border: LAYER_META[LAYER_TYPES.ADJUSTMENT].color }
         if (clip.isNull) return { bg: `repeating-linear-gradient(45deg, transparent, transparent 5px, rgba(255,255,255,0.1) 5px, rgba(255,255,255,0.1) 10px)`, border: LAYER_META[LAYER_TYPES.NULL].color }
@@ -125,6 +120,8 @@ export default function TimelineTrackArea({
         if (clip.isNull) return 'Null Object'
         if (clip.isCamera) return 'Camera'
         if (clip.isSolid || track.type === 'solid') return 'Solid'
+        if (track.type === 'text') return track.textOptions?.text || track.name || 'Text'
+        if (clip.isShape || track.type === 'shape') return track.name || 'Shape'
         return useStore.getState().assets.find(a => a.id === clip.assetId)?.name || 'Unknown'
     }
 
@@ -146,10 +143,9 @@ export default function TimelineTrackArea({
             onDrop={(e) => handleAssetDrop(e, null)}
             onScroll={handleScroll}
             onMouseDown={handleMarqueeStart}
-            onContextMenu={handleEmptyAreaContextMenu} // Right click for New Layer menu
+            onContextMenu={handleEmptyAreaContextMenu}
         >
             <div className="min-h-full relative" style={{ width: `${activeComp ? activeComp.duration * zoom : 0}px` }}>
-                {/* Vertical grid lines mapping to major ticks */}
                 {activeComp && Array.from({ length: Math.ceil(activeComp.duration) + 1 }).map((_, i) => (
                     <div key={i} className="absolute top-0 bottom-0 w-px bg-white/[0.03] pointer-events-none" style={{ left: `${i * zoom}px` }} />
                 ))}
@@ -181,7 +177,6 @@ export default function TimelineTrackArea({
                                 onDragLeave={e => e.currentTarget.classList.remove('bg-white/10')}
                                 onDrop={e => { e.preventDefault(); e.currentTarget.classList.remove('bg-white/10'); handleAssetDrop(e, track.id) }}
                             >
-                                {/* Selection Highlight Row */}
                                 {isSelected && <div className="absolute inset-0 pointer-events-none opacity-10" style={{ backgroundColor: accentColor }} />}
                                 {isCaptionBatch && !isSelected && <div className="absolute inset-0 pointer-events-none bg-ae-accent/5" />}
                                 
@@ -253,7 +248,6 @@ export default function TimelineTrackArea({
                                                 }
                                             }}
                                         >
-                                            {/* Top Title Bar for Label */}
                                             <div className="absolute top-0 left-0 right-0 h-4 bg-black/35 border-b border-white/10 flex items-center px-1.5 z-10 pointer-events-none">
                                                 <span 
                                                     className="text-[10px] truncate select-none drop-shadow-md font-semibold" 
@@ -263,7 +257,6 @@ export default function TimelineTrackArea({
                                                 </span>
                                             </div>
 
-                                            {/* Audio Waveform visualizer (Confined to bottom portion for clean separation) */}
                                             {asset && (asset.type === 'audio' || asset.type === 'video') && asset.url && (
                                                 <div className="absolute top-4 bottom-0 left-0 right-0 overflow-hidden pointer-events-none">
                                                     <AudioWaveform 
@@ -289,7 +282,6 @@ export default function TimelineTrackArea({
                                 })}
                             </div>
 
-                            {/* Expanded properties rows */}
                             {track.expanded && (() => {
                                 const isGroupOpen = (trackId, groupName, defaultOpen = false) => {
                                     const key = `${trackId}-${groupName}`;
@@ -308,7 +300,6 @@ export default function TimelineTrackArea({
 
                                 return (
                                     <div className="flex flex-col border-b border-ae-border bg-black/30">
-                                        {/* TEXT GROUP */}
                                         {track.type === 'text' && (
                                             <>
                                                 <div className="h-5 bg-black/40 border-b border-white/5" />
@@ -322,7 +313,6 @@ export default function TimelineTrackArea({
                                                         {renderExpandedPropRow(track, 'textSkewAxis')}
                                                         {renderExpandedPropRow(track, 'textBlur')}
 
-                                                        {/* Range Selector Sub-Group */}
                                                         <div className="h-5 bg-black/30 border-b border-white/5" />
                                                         {isGroupOpen(track.id, 'RangeSelector', true) && (
                                                             <>
@@ -333,7 +323,6 @@ export default function TimelineTrackArea({
                                                             </>
                                                         )}
 
-                                                        {/* Character Animators Sub-Group */}
                                                         <div className="h-5 bg-black/30 border-b border-white/5" />
                                                         {isGroupOpen(track.id, 'CharAnimators', true) && (
                                                             <>
@@ -350,34 +339,56 @@ export default function TimelineTrackArea({
                                             </>
                                         )}
 
-                                        {/* TRANSFORM GROUP - OPEN BY DEFAULT */}
                                         {!isPureAudioTrack && (
                                             <>
                                                 <div className="h-5 bg-black/40 border-b border-white/5" />
                                                 {isGroupOpen(track.id, 'Transform', true) && (
                                                     <>
                                                         {renderExpandedPropRow(track, 'position')}
+                                                        {track.threeD && renderExpandedPropRow(track, 'positionZ')}
                                                         {renderExpandedPropRow(track, 'scale')}
+                                                        {track.threeD && renderExpandedPropRow(track, 'rotationX')}
+                                                        {track.threeD && renderExpandedPropRow(track, 'rotationY')}
                                                         {renderExpandedPropRow(track, 'rotation')}
                                                         {renderExpandedPropRow(track, 'opacity')}
                                                     </>
                                                 )}
                                             </>
                                         )}
+                                        {track.type === 'model' && (
+                                            <>
+                                                <div className="h-5 bg-black/40 border-b border-white/5" />
+                                                {isGroupOpen(track.id, 'Model', true) && MODEL_PROPERTIES.map(({ key }) => (
+                                                    <React.Fragment key={key}>{renderExpandedPropRow(track, key)}</React.Fragment>
+                                                ))}
+                                            </>
+                                        )}
                                         {track.transform.fov && renderExpandedPropRow(track, 'fov')}
                                         {track.transform.zoom && renderExpandedPropRow(track, 'zoom')}
                                         
-                                        {/* AUDIO GROUP */}
                                         {hasAudio && (
                                             <>
                                                 <div className="h-5 bg-black/40 border-b border-white/5" />
                                                 {isGroupOpen(track.id, 'Audio', true) && (
                                                     renderExpandedPropRow(track.transform.volume ? track : { ...track, transform: { ...track.transform, volume: { value: 100, keyframes: [] } } }, 'volume')
                                                 )}
+                                                {isGroupOpen(track.id, 'Audio', true) && getWaveformClips(track, assets).length > 0 && (
+                                                    <>
+                                                        <div className="h-5 bg-black/30 border-b border-white/5" />
+                                                        {isGroupOpen(track.id, 'Waveform', true) && (
+                                                            <div className="relative border-b border-white/5 bg-black/20" style={{ height: WAVEFORM_ROW_HEIGHT }}>
+                                                                {getWaveformClips(track, assets).map(({ clip, asset }) => (
+                                                                    <div key={clip.id} className="absolute top-1 bottom-1 overflow-hidden pointer-events-none" style={{ left: clip.start * zoom, width: clip.duration * zoom }}>
+                                                                        <AudioWaveform url={asset.url} duration={clip.duration} sourceOffset={clip.sourceOffset || 0} zoom={zoom} color="#b9d3bd" />
+                                                                    </div>
+                                                                ))}
+                                                            </div>
+                                                        )}
+                                                    </>
+                                                )}
                                             </>
                                         )}
                                         
-                                        {/* EFFECTS GROUP - Collapsed by default */}
                                         {track.effects && track.effects.length > 0 && (
                                             <>
                                                 <div className="h-5 bg-black/40 border-b border-white/5" />
@@ -413,7 +424,6 @@ export default function TimelineTrackArea({
                     )
                 })}
             </div>
-            {/* Replace Asset Picker Modal */}
             {replaceModalData && (
                 <div role="dialog" aria-modal="true" className="fixed inset-0 bg-black/60 z-[200] flex items-center justify-center select-none" onClick={() => setReplaceModalData(null)}>
                     <div className="bg-ae-panel border border-ae-border rounded-lg w-[420px] max-h-[400px] shadow-2xl flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>

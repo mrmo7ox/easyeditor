@@ -1,4 +1,12 @@
+import { fractalNoise3 } from './noise.js';
+import { drawParticles } from './particles.js';
+import { gpuChromaticAberration, gpuDisplace, gpuGlitch } from './gpuEffects.js';
+
 const ISOLATED_EFFECT_IDS = new Set([
+  'radial-blur',
+  'turbulent-displace',
+  'light-leak',
+  'particles',
   'chroma-key',
   'vignette',
   'pixelate',
@@ -112,6 +120,7 @@ export function getLayerPadding(track, transform) {
     else if (effect.id === 'box-blur') padding = Math.max(padding, Math.max(get('blurX', 10), get('blurY', 10)) * 3);
     else if (effect.id === 'outer-glow' && get('intensity', 80) > 0) padding = Math.max(padding, get('radius', 25) * 3);
     else if (effect.id === 'directional-blur') padding = Math.max(padding, get('length', 20) / 2 + 1);
+    else if (effect.id === 'turbulent-displace') padding = Math.max(padding, Math.abs(get('amount', 20)) + 1);
   });
   return Math.min(MAX_LAYER_PADDING, Math.max(0, Math.ceil(padding)));
 }
@@ -198,11 +207,28 @@ export function applyMaskCutout(ctx, track, transform) {
   });
 }
 
+function getReadbackContext(ctx, env) {
+  const readback = env.getReadbackCanvas(env.width, env.height);
+  const readbackCtx = readback.getContext('2d', { willReadFrequently: true });
+  readbackCtx.setTransform(1, 0, 0, 1, 0, 0);
+  readbackCtx.globalAlpha = 1;
+  readbackCtx.globalCompositeOperation = 'source-over';
+  readbackCtx.filter = 'none';
+  readbackCtx.clearRect(0, 0, env.width, env.height);
+  readbackCtx.drawImage(ctx.canvas, 0, 0);
+  return readbackCtx;
+}
+
 function withPixels(ctx, env, label, mutate) {
   try {
-    const imgData = ctx.getImageData(0, 0, env.width, env.height);
+    const readbackCtx = getReadbackContext(ctx, env);
+    const imgData = readbackCtx.getImageData(0, 0, env.width, env.height);
     mutate(imgData.data, env.width, env.height);
-    ctx.putImageData(imgData, 0, 0);
+    readbackCtx.putImageData(imgData, 0, 0);
+    withIdentity(ctx, () => {
+      ctx.clearRect(0, 0, env.width, env.height);
+      ctx.drawImage(readbackCtx.canvas, 0, 0);
+    });
   } catch (e) {
     warnEffectErrorOnce(`RenderEngine ${label} effect error:`, e);
   }
@@ -350,13 +376,21 @@ function applyStatic(data, amount, seed) {
   }
 }
 
-function applyGlitch(data, width, height, offset, sliceNoise, seed, bandHeight) {
-  const copy = new Uint8ClampedArray(data);
+function glitchRowShifts(height, offset, sliceNoise, seed, bandHeight) {
+  const shifts = new Float32Array(height);
   for (let y = 0; y < height; y++) {
     const band = Math.floor(y / bandHeight);
-    const shift = hashedRandom(seed, band * 2) < sliceNoise
+    shifts[y] = hashedRandom(seed, band * 2) < sliceNoise
       ? Math.round((hashedRandom(seed, band * 2 + 1) - 0.5) * offset * 2)
       : offset;
+  }
+  return shifts;
+}
+
+function applyGlitch(data, width, height, rowShifts) {
+  const copy = new Uint8ClampedArray(data);
+  for (let y = 0; y < height; y++) {
+    const shift = rowShifts[y];
     for (let x = 0; x < width; x++) {
       const dst = (y * width + x) * 4;
       const rIdx = (y * width + Math.min(width - 1, Math.max(0, x + shift))) * 4;
@@ -369,20 +403,35 @@ function applyGlitch(data, width, height, offset, sliceNoise, seed, bandHeight) 
 
 function applyChromaticAberration(data, width, height, redX, redY, blueX, blueY) {
   const copy = new Uint8ClampedArray(data);
-  const sampleIndex = (x, y) => {
-    if (x < 0 || y < 0 || x >= width || y >= height) return -1;
-    return (y * width + x) * 4;
-  };
   for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const dst = (y * width + x) * 4;
-      const rIdx = sampleIndex(x - redX, y - redY);
-      const bIdx = sampleIndex(x - blueX, y - blueY);
-      const redAlpha = rIdx >= 0 ? copy[rIdx + 3] : 0;
-      const blueAlpha = bIdx >= 0 ? copy[bIdx + 3] : 0;
-      data[dst] = rIdx >= 0 ? copy[rIdx] : 0;
-      data[dst + 2] = bIdx >= 0 ? copy[bIdx + 2] : 0;
-      data[dst + 3] = Math.max(copy[dst + 3], redAlpha, blueAlpha);
+    const redRow = y - redY;
+    const blueRow = y - blueY;
+    const redRowValid = redRow >= 0 && redRow < height;
+    const blueRowValid = blueRow >= 0 && blueRow < height;
+    const redRowStart = redRow * width;
+    const blueRowStart = blueRow * width;
+    let dst = y * width * 4;
+    for (let x = 0; x < width; x++, dst += 4) {
+      const rx = x - redX;
+      const bx = x - blueX;
+      let red = 0;
+      let redAlpha = 0;
+      let blue = 0;
+      let blueAlpha = 0;
+      if (redRowValid && rx >= 0 && rx < width) {
+        const src = (redRowStart + rx) * 4;
+        red = copy[src];
+        redAlpha = copy[src + 3];
+      }
+      if (blueRowValid && bx >= 0 && bx < width) {
+        const src = (blueRowStart + bx) * 4;
+        blue = copy[src + 2];
+        blueAlpha = copy[src + 3];
+      }
+      const alpha = copy[dst + 3];
+      data[dst] = red;
+      data[dst + 2] = blue;
+      data[dst + 3] = alpha > redAlpha ? (alpha > blueAlpha ? alpha : blueAlpha) : (redAlpha > blueAlpha ? redAlpha : blueAlpha);
     }
   }
 }
@@ -483,6 +532,103 @@ function applyDirectionalBlur(ctx, env, angleDeg, length) {
   });
 }
 
+function applyRadialBlur(ctx, env, type, amount, centerX, centerY) {
+  if (!(amount > 0)) return;
+  const copy = snapshotCanvas(ctx, env, 'radial');
+  const cx = env.width / 2 + centerX * env.pxScale;
+  const cy = env.height / 2 + centerY * env.pxScale;
+  const samples = Math.max(4, Math.min(40, Math.ceil(amount * 0.6) + 4));
+  withIdentity(ctx, () => {
+    ctx.clearRect(0, 0, env.width, env.height);
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = 1 / samples;
+    for (let s = 0; s < samples; s++) {
+      const t = s / (samples - 1) - 0.5;
+      if (type === 'spin') {
+        const angle = (t * amount * 0.6 * Math.PI) / 180;
+        const c = Math.cos(angle);
+        const sn = Math.sin(angle);
+        ctx.setTransform(c, sn, -sn, c, cx - c * cx + sn * cy, cy - sn * cx - c * cy);
+      } else {
+        const scale = 1 + (t * amount) / 200;
+        ctx.setTransform(scale, 0, 0, scale, cx - cx * scale, cy - cy * scale);
+      }
+      ctx.drawImage(copy, 0, 0);
+    }
+  });
+}
+
+const DISPLACE_GRID_STEP = 8;
+
+function turbulenceGrid(width, height, amount, size, evolution, seed) {
+  const step = DISPLACE_GRID_STEP;
+  const gridW = Math.ceil(width / step) + 2;
+  const gridH = Math.ceil(height / step) + 2;
+  const offsets = new Float32Array(gridW * gridH * 2);
+  for (let gy = 0; gy < gridH; gy++) {
+    for (let gx = 0; gx < gridW; gx++) {
+      const nx = (gx * step) / size;
+      const ny = (gy * step) / size;
+      const i = (gy * gridW + gx) * 2;
+      offsets[i] = amount * fractalNoise3(nx, ny, evolution, seed, 2);
+      offsets[i + 1] = amount * fractalNoise3(nx + 19.1, ny + 7.3, evolution, seed + 5, 2);
+    }
+  }
+  return { offsets, gridW, gridH };
+}
+
+function applyTurbulentDisplace(data, width, height, grid) {
+  const step = DISPLACE_GRID_STEP;
+  const { offsets, gridW } = grid;
+  const copy = new Uint8ClampedArray(data);
+  for (let y = 0; y < height; y++) {
+    const gyf = y / step;
+    const gy = Math.floor(gyf);
+    const ty = gyf - gy;
+    for (let x = 0; x < width; x++) {
+      const gxf = x / step;
+      const gx = Math.floor(gxf);
+      const tx = gxf - gx;
+      const i00 = (gy * gridW + gx) * 2;
+      const i10 = i00 + 2;
+      const i01 = i00 + gridW * 2;
+      const i11 = i01 + 2;
+      const dx = (offsets[i00] * (1 - tx) + offsets[i10] * tx) * (1 - ty) + (offsets[i01] * (1 - tx) + offsets[i11] * tx) * ty;
+      const dy = (offsets[i00 + 1] * (1 - tx) + offsets[i10 + 1] * tx) * (1 - ty) + (offsets[i01 + 1] * (1 - tx) + offsets[i11 + 1] * tx) * ty;
+      const sx = Math.min(width - 1, Math.max(0, Math.round(x + dx)));
+      const sy = Math.min(height - 1, Math.max(0, Math.round(y + dy)));
+      const dst = (y * width + x) * 4;
+      const src = (sy * width + sx) * 4;
+      data[dst] = copy[src];
+      data[dst + 1] = copy[src + 1];
+      data[dst + 2] = copy[src + 2];
+      data[dst + 3] = copy[src + 3];
+    }
+  }
+}
+
+function applyLightLeak(ctx, w, h, params, time) {
+  const intensity = Math.max(0, Math.min(1, params.intensity));
+  if (intensity === 0) return;
+  const t = time * params.speed * 0.35;
+  const reach = Math.max(w, h) * Math.max(0.05, params.size);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let b = 0; b < 3; b++) {
+    const x = (w / 2) * 1.2 * fractalNoise3(t, b * 7.1, 0, params.seed);
+    const y = (h / 2) * 1.2 * fractalNoise3(t, b * 7.1 + 3.3, 0, params.seed + 1);
+    const radius = reach * (0.6 + 0.4 * (fractalNoise3(t, b * 2.9, 5, params.seed + 2) + 1) / 2);
+    const [r, g, bl] = hexToRgb(b === 1 ? params.color2 : params.color);
+    const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius);
+    gradient.addColorStop(0, `rgba(${r}, ${g}, ${bl}, ${intensity})`);
+    gradient.addColorStop(0.45, `rgba(${r}, ${g}, ${bl}, ${intensity * 0.45})`);
+    gradient.addColorStop(1, `rgba(${r}, ${g}, ${bl}, 0)`);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(-w / 2, -h / 2, w, h);
+  }
+  ctx.restore();
+}
+
 function applyMirrorFlip(ctx, env, flipH, flipV) {
   if (!flipH && !flipV) return;
   const copy = snapshotCanvas(ctx, env, 'mirror');
@@ -500,7 +646,7 @@ function applyOuterGlow(ctx, env, color, intensity, radius, threshold) {
   const [gr, gg, gb] = hexToRgb(color);
   const cutoff = threshold * 255;
   try {
-    const source = ctx.getImageData(0, 0, env.width, env.height);
+    const source = getReadbackContext(ctx, env).getImageData(0, 0, env.width, env.height);
     const data = source.data;
     for (let i = 0; i < data.length; i += 4) {
       const bright = luminance(data[i], data[i + 1], data[i + 2]) >= cutoff;
@@ -627,7 +773,10 @@ export function applyPostEffects(ctx, track, transform, env) {
         const frequency = Math.max(0, get('frequency', 8));
         const seed = frequency > 0 ? Math.floor(env.time * frequency) + 1 : 0;
         const bandHeight = Math.max(1, Math.round(8 * k));
-        withPixels(ctx, env, 'glitch-rgb', (data, width, height) => applyGlitch(data, width, height, offset, sliceNoise, seed, bandHeight));
+        const rowShifts = glitchRowShifts(env.height, offset, sliceNoise, seed, bandHeight);
+        if (!gpuGlitch(ctx, env.width, env.height, rowShifts)) {
+          withPixels(ctx, env, 'glitch-rgb', (data, width, height) => applyGlitch(data, width, height, rowShifts));
+        }
         break;
       }
       case 'chromatic-aberration': {
@@ -635,7 +784,7 @@ export function applyPostEffects(ctx, track, transform, env) {
         const ry = Math.round(get('redShiftY', 0) * k);
         const bx = Math.round(get('blueShiftX', -5) * k);
         const by = Math.round(get('blueShiftY', 0) * k);
-        if (rx || ry || bx || by) {
+        if ((rx || ry || bx || by) && !gpuChromaticAberration(ctx, env.width, env.height, rx, ry, bx, by)) {
           withPixels(ctx, env, 'chromatic-aberration', (data, width, height) => applyChromaticAberration(data, width, height, rx, ry, bx, by));
         }
         break;
@@ -665,6 +814,52 @@ export function applyPostEffects(ctx, track, transform, env) {
       }
       case 'mirror-flip':
         applyMirrorFlip(ctx, env, Number(get('flipH', 1)) > 0, Number(get('flipV', 0)) > 0);
+        break;
+      case 'radial-blur':
+        applyRadialBlur(ctx, env, get('type', 'zoom'), Number(get('amount', 30)) || 0, Number(get('centerX', 0)) || 0, Number(get('centerY', 0)) || 0);
+        break;
+      case 'turbulent-displace': {
+        const amount = (Number(get('amount', 20)) || 0) * k;
+        const size = Math.max(4, (Number(get('size', 120)) || 120) * k);
+        const evolution = env.time * (Number(get('evolutionSpeed', 1)) || 0);
+        const seed = Math.round(Number(get('seed', 1)) || 0);
+        if (amount === 0) break;
+        const grid = turbulenceGrid(env.width, env.height, amount, size, evolution, seed);
+        if (!gpuDisplace(ctx, env.width, env.height, grid.offsets, grid.gridW, grid.gridH, DISPLACE_GRID_STEP)) {
+          withPixels(ctx, env, 'turbulent-displace', (data, width, height) => applyTurbulentDisplace(data, width, height, grid));
+        }
+        break;
+      }
+      case 'light-leak':
+        applyLightLeak(ctx, w, h, {
+          color: get('color', '#ff5a1f'),
+          color2: get('color2', '#fff1c2'),
+          intensity: (Number(get('intensity', 70)) || 0) / 100,
+          size: (Number(get('size', 60)) || 0) / 100,
+          speed: Number(get('speed', 1)) || 0,
+          seed: Math.round(Number(get('seed', 1)) || 0),
+        }, env.time);
+        break;
+      case 'particles':
+        if (!(Number(get('keepLayer', 0)) > 0)) withIdentity(ctx, () => ctx.clearRect(0, 0, env.width, env.height));
+        drawParticles(ctx, {
+          mode: get('mode', 'drift'),
+          shape: get('shape', 'dot'),
+          count: Number(get('count', 150)) || 0,
+          size: Number(get('size', 8)) || 0,
+          sizeVariation: Number(get('sizeVariation', 60)) || 0,
+          speed: Number(get('speed', 40)) || 0,
+          gravity: Number(get('gravity', 0)) || 0,
+          spin: Number(get('spin', 90)) || 0,
+          tumble: Number(get('tumble', 0)) > 0,
+          depth: Number(get('depth', 40)) || 0,
+          color: get('color', '#111111'),
+          color2: get('color2', '#ff5a1f'),
+          color2Mix: Number(get('color2Mix', 30)) || 0,
+          opacity: Number(get('opacity', 100)) || 0,
+          seed: Math.round(Number(get('seed', 1)) || 0),
+          burstTime: Number(get('burstTime', 0)) || 0,
+        }, { width: w, height: h }, env.time);
         break;
       case 'outer-glow':
         applyOuterGlow(ctx, env, get('color', '#00ffff'), get('intensity', 80) / 100, get('radius', 25) * k, get('threshold', 10) / 100);

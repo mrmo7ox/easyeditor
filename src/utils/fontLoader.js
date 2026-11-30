@@ -1,8 +1,3 @@
-/**
- * fontLoader.js
- * Utility to load and ensure web fonts are ready before canvas measurement and rendering.
- */
-
 export function ensureFontLoaded(fontFamily) {
     if (typeof document === 'undefined' || !document.fonts) return Promise.resolve(true);
     return document.fonts.load(`16px "${fontFamily}"`).then(() => {

@@ -52,7 +52,6 @@ export default function Modals() {
     const [isSavingCustomPreset, setIsSavingCustomPreset] = useState(false);
     const [newPresetName, setNewPresetName] = useState('');
 
-    // Load saved custom presets from localStorage on mount
     useEffect(() => {
         try {
             const raw = localStorage.getItem('easyeditor_saved_comp_presets');
@@ -64,7 +63,6 @@ export default function Modals() {
         }
     }, []);
 
-    // Sync Modal inputs if we are in "Edit Mode"
     useEffect(() => {
         if (showCompModal) {
             if (editingCompId) {
@@ -241,7 +239,6 @@ export default function Modals() {
                 </div>
 
                 <div className="space-y-4">
-                    {/* Composition Name */}
                     <div>
                         <label className="block text-2xs font-semibold text-ae-muted mb-1">Composition Name</label>
                         <input
@@ -252,7 +249,6 @@ export default function Modals() {
                         />
                     </div>
 
-                    {/* Preset Layout Selection */}
                     <div>
                         <div className="flex items-center justify-between mb-1">
                             <label className="block text-2xs font-semibold text-ae-muted">Preset Layout & Resolution</label>
@@ -290,7 +286,6 @@ export default function Modals() {
                         </select>
                     </div>
 
-                    {/* Quick Layout Badges */}
                     <div>
                         <span className="block text-[10px] text-ae-muted mb-1 font-medium">Quick Layout Shortcuts</span>
                         <div className="grid grid-cols-4 gap-1.5">
@@ -344,7 +339,6 @@ export default function Modals() {
                         </div>
                     </div>
 
-                    {/* Width, Height, Swap & Save Preset */}
                     <div className="space-y-2">
                         <div className="flex items-center gap-2">
                             <div className="flex-1">
@@ -377,7 +371,6 @@ export default function Modals() {
                             </div>
                         </div>
 
-                        {/* Save Current as Custom Preset */}
                         {!isSavingCustomPreset ? (
                             <div className="flex justify-end">
                                 <button
@@ -415,7 +408,6 @@ export default function Modals() {
                         )}
                     </div>
 
-                    {/* Frame Rate & Duration */}
                     <div className="flex gap-4">
                         <div className="flex-1">
                             <label className="block text-2xs font-semibold text-ae-muted mb-1">Frame Rate (FPS)</label>
@@ -442,7 +434,6 @@ export default function Modals() {
                         </div>
                     </div>
 
-                    {/* Advanced Settings */}
                     <div className="pt-2 border-t border-ae-border">
                         <h4 className="text-xs font-semibold text-ae-text mb-3 flex items-center gap-1.5">
                             <Sparkles className="w-3.5 h-3.5 text-ae-accent" /> Advanced Settings

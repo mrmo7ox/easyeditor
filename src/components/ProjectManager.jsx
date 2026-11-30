@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import useStore from '../store/useStore';
-import { generateProjectId, getRecentProjects, loadProjectFromLocal, deleteProject } from '../store/storage';
+import { generateProjectId, getRecentProjects, deleteProject } from '../store/storage';
+import { openStoredProject } from '../store/projectSession';
 
 export default function ProjectManager() {
     const projectId = useStore(state => state.projectId);
-    const loadProjectState = useStore(state => state.loadProjectState);
     const resetProjectState = useStore(state => state.resetProjectState);
     const setStatusMessage = useStore(state => state.setStatusMessage);
 
@@ -37,9 +37,8 @@ export default function ProjectManager() {
 
     const handleLoadProject = async (id) => {
         try {
-            const project = await loadProjectFromLocal(id);
+            const project = await openStoredProject(id);
             if (project) {
-                loadProjectState(project);
                 setStatusMessage(`Loaded project: ${project.name}`);
             } else {
                 setStatusMessage('Failed to load project.');
@@ -75,13 +74,14 @@ export default function ProjectManager() {
         });
     };
 
-    if (projectId) return null; // Hide manager when a project is loaded
+    if (projectId) return null;
 
     return (
         <div className="fixed inset-0 bg-ae-bg z-[1000] flex items-center justify-center select-none">
             <div className="bg-ae-panel border border-ae-border rounded-lg w-[600px] h-[400px] shadow-2xl flex flex-col overflow-hidden">
-                <div className="h-12 border-b border-ae-border flex items-center px-6">
-                    <h1 className="text-sm font-semibold text-ae-text">Welcome to Motion Studio</h1>
+                <div className="h-12 border-b border-ae-border flex items-center gap-2.5 px-6">
+                    <img src="/logo.svg" alt="" className="w-6 h-6" draggable={false} />
+                    <h1 className="text-sm font-semibold text-ae-text">Welcome to EasyEditor</h1>
                 </div>
 
                 <div className="flex-1 flex flex-row h-full min-h-0">
@@ -96,7 +96,6 @@ export default function ProjectManager() {
                         <div className="text-xs text-ae-muted mt-4">
                             Or open a project file:
                         </div>
-                        {/* Import button goes here if needed, but TopMenuBar can handle it later. */}
                     </div>
 
                     <div className="flex-1 p-6 flex flex-col min-h-0">

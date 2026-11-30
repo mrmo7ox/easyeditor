@@ -1,4 +1,4 @@
-import { computeStaggeredOutStart } from './staggerOut';
+import { computeStaggeredOutStart } from './staggerOut.js';
 
 export default {
     id: "glitch-out",

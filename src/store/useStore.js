@@ -6,24 +6,27 @@ import { createCameraLayer } from '../layers/CameraLayer';
 import { createSolidLayer } from '../layers/SolidLayer';
 import { createTextLayer } from '../layers/TextLayer';
 import { createShapeLayer } from '../layers/ShapeLayer';
+import { createMediaLayer } from '../layers/MediaLayer';
 import { LAYER_TYPES } from '../layers/LayerTypes';
 import { getInterpolatedValue, findKeyframeIndexAtTime } from '../utils/interpolation';
 import { generateId, revokeMediaUrl } from '../utils';
 import { resolveClipSourceTime } from '../engine/trackTiming';
+import { withThreeDProperties } from '../engine/layer3d';
 import { LAYER_EFFECTS } from '../effects/layer-effects';
+import { PHONE_CAMERA_PRESET_METADATA, reusableMetadata } from '../engine/exportMetadata';
+import { isPlainObject, regenerateTrackKeyframeIds, shiftTrackKeyframeTimes, toPropertyObject, applyPropertyValueAtTime, clearOrphanedParents, removeAssetReferences, removeEmptyTracks } from './projectData';
 
 const DEFAULT_SHORTCUTS = { playPause: 'Space', nextKeyframe: 'KeyK', prevKeyframe: 'KeyJ', easyEase: 'F9', deleteKeyframes: 'Delete', splitLayer: 'KeyC', workAreaStart: 'KeyB', workAreaEnd: 'KeyN', revealPosition: 'KeyP', revealScale: 'KeyS', revealRotation: 'KeyR', revealOpacity: 'KeyT', revealAnimated: 'KeyU' };
 
 const DEFAULT_RENDER_PRESETS = [
     { id: 'preset_web_1080p', name: 'Web 1080p (MP4)', format: 'mp4', resScale: 1.0, bitrate: 10000000, qualityPreset: 'standard', exportAlpha: false },
     { id: 'preset_prores_master', name: 'High Quality Master (MOV)', format: 'mov', resScale: 1.0, bitrate: 20000000, qualityPreset: 'high', exportAlpha: false },
-    { id: 'preset_transparent_webm', name: 'Transparent WebM', format: 'webm', resScale: 1.0, bitrate: 12000000, qualityPreset: 'standard', exportAlpha: true }
+    { id: 'preset_transparent_webm', name: 'Transparent WebM', format: 'webm', resScale: 1.0, bitrate: 12000000, qualityPreset: 'standard', exportAlpha: true },
+    { id: 'preset_phone_camera', name: 'Phone Camera (iPhone MOV)', format: 'mov', resScale: 1.0, bitrate: 20000000, qualityPreset: 'standard', exportAlpha: false, metadata: PHONE_CAMERA_PRESET_METADATA }
 ];
 
 const EXPORT_SETTINGS_STORAGE_KEY = 'easyeditor_last_export_settings';
 const EXPORT_SETTING_KEYS = ['format', 'resScale', 'bitrate', 'qualityPreset', 'exportAlpha', 'fps', 'presetId'];
-
-const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 
 const pickExportSettings = (source) => {
     const settings = {};
@@ -59,74 +62,6 @@ const withActiveCompWorkArea = (state, workArea) => ({
         ? state.assets.map(a => a.id === state.activeCompositionId ? { ...a, workArea } : a)
         : state.assets
 });
-
-const forEachKeyframedProperty = (track, callback) => {
-    [track?.transform, track?.textOptions].forEach(container => {
-        if (!isPlainObject(container)) return;
-        Object.values(container).forEach(prop => {
-            if (prop && Array.isArray(prop.keyframes)) callback(prop);
-        });
-    });
-};
-
-const regenerateTrackKeyframeIds = (track) => {
-    forEachKeyframedProperty(track, prop => {
-        prop.keyframes.forEach(kf => { kf.id = generateId('k'); });
-    });
-};
-
-const shiftTrackKeyframeTimes = (track, timeShift) => {
-    forEachKeyframedProperty(track, prop => {
-        prop.keyframes.forEach(kf => { kf.time += timeShift; });
-        prop.keyframes.sort((a, b) => a.time - b.time);
-    });
-};
-
-const toPropertyObject = (oldProp, fallbackValue) => {
-    if (isPlainObject(oldProp)) {
-        return { ...oldProp, keyframes: [...(oldProp.keyframes || [])] };
-    }
-    return { value: oldProp ?? fallbackValue, keyframes: [] };
-};
-
-const applyPropertyValueAtTime = (oldProp, value, time) => {
-    const newProp = toPropertyObject(oldProp, value);
-    const nextValue = Array.isArray(value) ? [...value] : value;
-    const existingIdx = findKeyframeIndexAtTime(newProp.keyframes, time);
-    if (existingIdx >= 0) {
-        newProp.keyframes[existingIdx] = { ...newProp.keyframes[existingIdx], value: nextValue };
-    } else if (newProp.keyframes.length > 0) {
-        newProp.keyframes.push({ id: generateId('k'), time, value: nextValue, easing: 'linear' });
-        newProp.keyframes.sort((a, b) => a.time - b.time);
-    } else {
-        newProp.value = nextValue;
-    }
-    return newProp;
-};
-
-const clearOrphanedParents = (tracks, removedTrackIds) => removedTrackIds.size === 0
-    ? tracks
-    : tracks.map(t => removedTrackIds.has(t.parentId) ? { ...t, parentId: null } : t);
-
-const removeAssetReferences = (asset, removedAssetId) => {
-    if (asset.type !== 'composition' || !Array.isArray(asset.tracks)) return asset;
-    const droppedTrackIds = new Set();
-    let changed = false;
-    const tracks = [];
-    asset.tracks.forEach(track => {
-        const clips = Array.isArray(track.clips) ? track.clips : [];
-        if (!clips.some(c => c.assetId === removedAssetId)) {
-            tracks.push(track);
-            return;
-        }
-        changed = true;
-        const remainingClips = clips.filter(c => c.assetId !== removedAssetId);
-        if (remainingClips.length === 0) droppedTrackIds.add(track.id);
-        else tracks.push({ ...track, clips: remainingClips });
-    });
-    if (!changed) return asset;
-    return { ...asset, tracks: clearOrphanedParents(tracks, droppedTrackIds) };
-};
 
 const buildValidatedSelection = (state, assets) => {
     const assetIds = new Set(assets.map(a => a.id));
@@ -252,9 +187,15 @@ const mergeRenderPresets = (savedPresets) => {
 };
 
 let saveTimeout = null;
+let autosaveSuspended = false;
 const cancelPendingAutosave = () => {
     if (saveTimeout) clearTimeout(saveTimeout);
     saveTimeout = null;
+};
+
+export const suspendAutosave = () => {
+    autosaveSuspended = true;
+    cancelPendingAutosave();
 };
 
 const getRandomLightHex = () => {
@@ -264,15 +205,11 @@ const getRandomLightHex = () => {
     return `#${r}${g}${b}`;
 };
 
-// Deep clone assets to break reference chains, but keep top-level File objects intact
 const cloneAssets = (assets) => assets.map(a => ({
     ...a,
     tracks: a.tracks ? JSON.parse(JSON.stringify(a.tracks)) : []
 }));
 
-// Recomputes captionStudioSelectedSegmentIds for a track-selection change: keeps only the
-// ids among `trackIds` that are actually caption tracks, and always returns the field
-// (even as []) so switching to a non-caption track selection clears any stale value.
 const getCaptionSelectionPatch = (state, trackIds) => {
     if (!state.showCaptionStudio) return {};
     const comp = state.getActiveComposition();
@@ -293,6 +230,7 @@ export const TAB_DEFINITIONS = {
     soundEffects: { id: 'soundEffects', label: 'Sound Effects', iconName: 'Music' },
     gifs: { id: 'gifs', label: 'GIFs', iconName: 'Clapperboard' },
     clips: { id: 'clips', label: 'Video Clips', iconName: 'Video' },
+    youtube: { id: 'youtube', label: 'YouTube', iconName: 'Youtube' },
 };
 
 export const DEFAULT_WORKSPACE_LAYOUT = {
@@ -300,7 +238,7 @@ export const DEFAULT_WORKSPACE_LAYOUT = {
         leftSlot: { tabs: ['assets'], activeTab: 'assets' },
         leftCenterSlot: { tabs: ['effectControls', 'character'], activeTab: 'effectControls' },
         centerSlot: { tabs: ['viewport'], activeTab: 'viewport' },
-        rightSlot: { tabs: ['effectsBrowser', 'align', 'mediaLibrary'], activeTab: 'effectsBrowser' },
+        rightSlot: { tabs: ['effectsBrowser', 'align', 'mediaLibrary', 'youtube'], activeTab: 'effectsBrowser' },
         bottomSlot: { tabs: ['timeline'], activeTab: 'timeline' },
     },
     sizes: {
@@ -310,8 +248,8 @@ export const DEFAULT_WORKSPACE_LAYOUT = {
         timelineH: 220,
     },
     tabStyle: {
-        preset: 'ae-dark', // 'ae-dark' | 'modern-pill' | 'clean-line'
-        density: 'normal', // 'compact' | 'normal' | 'spacious'
+        preset: 'ae-dark',
+        density: 'normal',
         showIcons: true,
         accentColor: '#007acc',
     }
@@ -378,10 +316,6 @@ const mergeWorkspaceLayout = (parsed) => {
     if (!isPlainObject(parsed)) return DEFAULT_WORKSPACE_LAYOUT;
     const mergedSlots = { ...DEFAULT_WORKSPACE_LAYOUT.slots, ...(parsed.slots || {}) };
 
-    // A tab introduced in a later app version won't exist in an older saved layout's
-    // slots at all (the slot-level merge above just keeps the old tabs list as-is).
-    // Append any such missing tab into its default slot so upgrading the app surfaces
-    // new tabs without silently discarding the user's existing customizations.
     const placedTabIds = new Set(Object.values(mergedSlots).flatMap(slot => slot?.tabs || []));
     Object.entries(DEFAULT_WORKSPACE_LAYOUT.slots).forEach(([slotKey, defaultSlot]) => {
         defaultSlot.tabs.forEach(tabId => {
@@ -460,21 +394,19 @@ const useStore = create((set, get) => ({
     expandedGraphProps: [],
     activeTool: 'selection',
     setActiveTool: (tool) => set({ activeTool: tool }),
-    toolMode: 'auto', // 'auto', 'mask', 'shape'
+    toolMode: 'auto',
     setToolMode: (mode) => set({ toolMode: mode }),
     showAlpha: false,
     setShowAlpha: (val) => set(state => ({ showAlpha: typeof val === 'function' ? val(state.showAlpha) : val })),
     exportAlpha: false,
     setExportAlpha: (exportAlpha) => set({ exportAlpha }),
 
-    // --- RENDER QUEUE ---
     renderQueue: [],
     startRenderCommand: false,
     stopRenderCommand: false,
     setStartRenderCommand: (val) => set({ startRenderCommand: val }),
     setStopRenderCommand: (val) => set({ stopRenderCommand: val }),
     addToRenderQueue: (item) => set((state) => {
-        // Prevent duplicate queueing of the same comp
         if (state.renderQueue.some(q => q.compId === item.compId && q.status !== 'done')) {
             return state;
         }
@@ -539,7 +471,6 @@ const useStore = create((set, get) => ({
     }),
     openRenderQueue: () => {
         const state = get();
-        // Check if renderQueue is in any slot
         let foundSlot = null;
         for (const [slotKey, slotData] of Object.entries(state.workspaceLayout.slots)) {
             if (slotData.tabs.includes('renderQueue')) {
@@ -551,7 +482,6 @@ const useStore = create((set, get) => ({
         if (foundSlot) {
             state.setActiveTabInSlot(foundSlot, 'renderQueue');
         } else {
-            // Force it into bottomSlot
             state.moveTabToSlot('renderQueue', 'bottomSlot');
             state.setActiveTabInSlot('bottomSlot', 'renderQueue');
         }
@@ -569,7 +499,6 @@ const useStore = create((set, get) => ({
         };
     }),
 
-    // --- CUSTOM TOAST & CONFIRM DIALOGS ---
     toastNotifications: [],
     confirmDialog: null,
 
@@ -596,7 +525,6 @@ const useStore = create((set, get) => ({
 
     closeConfirmDialog: () => set({ confirmDialog: null }),
 
-    // --- WORKSPACE LAYOUT & TAB STYLING ---
     workspaceLayout: loadSavedWorkspaceLayout(),
     showTabCustomizerModal: false,
     setShowTabCustomizerModal: (show) => set({ showTabCustomizerModal: show }),
@@ -685,7 +613,6 @@ const useStore = create((set, get) => ({
         return { workspaceLayout: DEFAULT_WORKSPACE_LAYOUT };
     }),
 
-    // --- UNDO / REDO HISTORY ---
     past: [],
     future: [],
 
@@ -750,16 +677,17 @@ const useStore = create((set, get) => ({
             get().undo();
         }
     },
-    // ---------------------------
 
     setStatusMessage: (msg) => set({ statusMessage: msg }),
     setAssets: (assets) => set({ assets }),
-    addAsset: (asset, { skipHistory = false } = {}) => {
-        if (!skipHistory) get().commitHistory('Add Asset');
-        set((state) => ({ assets: [...state.assets, asset] }));
+    addAsset: (asset, { skipHistory = false } = {}) => get().addAssets([asset], { skipHistory, historyLabel: 'Add Asset' }),
+
+    addAssets: (newAssets, { skipHistory = false, historyLabel = 'Add Assets' } = {}) => {
+        if (newAssets.length === 0) return;
+        if (!skipHistory) get().commitHistory(historyLabel);
+        set((state) => ({ assets: [...state.assets, ...newAssets] }));
     },
 
-    /** Adds an existing asset to the active composition as a new track at the current playhead. */
     addAssetToTimelineAtPlayhead: (assetId, { skipHistory = false } = {}) => {
         const { assets, getActiveComposition, updateActiveComposition, currentTime, commitHistory } = get();
         const comp = getActiveComposition();
@@ -768,24 +696,7 @@ const useStore = create((set, get) => ({
 
         if (!skipHistory) commitHistory('Add Clip');
 
-        const dur = asset.type === 'image' ? 5 : (asset.duration || 5);
-
-        const isAudio = asset.type === 'audio';
-        const newTrack = {
-            id: 't' + Date.now() + Math.random().toString(36).slice(2, 5),
-            name: asset.name, type: asset.type,
-            color: '#' + Math.floor(Math.random() * 0xffffff).toString(16).padStart(6, '0'),
-            visible: true, locked: false, expanded: false,
-            motionBlur: false, blendMode: 'source-over', parentId: null,
-            masks: [],
-            transform: isAudio ? {
-                volume: { value: 100, keyframes: [] }
-            } : {
-                position: { value: [comp.width / 2 || 960, comp.height / 2 || 540], keyframes: [] },
-                scale: { value: [100, 100], keyframes: [] }, rotation: { value: 0, keyframes: [] }, opacity: { value: 100, keyframes: [] }
-            },
-            clips: [{ id: 'c' + Date.now() + Math.random().toString(36).slice(2, 5), assetId: asset.id, start: Math.max(0, currentTime), duration: Math.max(0.1, dur) }]
-        };
+        const newTrack = createMediaLayer(comp, asset, currentTime);
         updateActiveComposition(c => ({ ...c, tracks: [newTrack, ...(c.tracks || [])] }));
         get().setStatusMessage(`Added to timeline: ${asset.name}`);
     },
@@ -959,7 +870,6 @@ const useStore = create((set, get) => ({
             });
         }
 
-        // Clear parentId for any cloned track whose parent wasn't precomposed
         clonedTracks.forEach(ct => {
             if (ct.parentId && !idsToPrecomp.includes(ct.parentId)) {
                 ct.parentId = null;
@@ -1203,7 +1113,6 @@ const useStore = create((set, get) => ({
             if (newTime >= workEnd) { newTime = workStart; }
             if (activeComp && newTime >= activeComp.duration) { newTime = workStart; }
         } else {
-            // During export, allow time to advance up to max comp duration or work area
             const exportEnd = Math.max(workEnd, activeComp?.duration || 0);
             if (newTime > exportEnd) newTime = exportEnd;
         }
@@ -1225,7 +1134,6 @@ const useStore = create((set, get) => ({
         return withActiveCompWorkArea(state, [Math.max(0, start), time]);
     }),
     
-    // Export state
     isExporting: false,
     exportProgress: 0,
     setIsExporting: (isExporting) => set({ isExporting }),
@@ -1238,12 +1146,11 @@ const useStore = create((set, get) => ({
 
     setShowShortcutsModal: (show) => set({ showShortcutsModal: show }),
 
-    // --- CAPTION STUDIO ---
     showCaptionStudio: false,
-    captionStudioSourceTrackId: null,     // audio/video track being transcribed
-    captionStudioActiveTab: 'generate',   // 'generate' | 'segments' | 'animate' | 'style' | 'position'
-    captionStudioSelectedSegmentIds: [],  // subset of caption track ids being edited
-    captionStudioLastGroupId: null,       // captionGroupId of most recently generated batch
+    captionStudioSourceTrackId: null,
+    captionStudioActiveTab: 'generate',
+    captionStudioSelectedSegmentIds: [],
+    captionStudioLastGroupId: null,
 
     openCaptionStudio: (trackId) => set({
         showCaptionStudio: true,
@@ -1276,7 +1183,6 @@ const useStore = create((set, get) => ({
         };
     }),
 
-    // Deprecated: superseded by Caption Studio (captionStudio* fields). Retained temporarily for safe rollback.
     showSubtitlesModal: false,
     subtitlesSourceTrackId: null,
     setShowSubtitlesModal: (show) => set({ showSubtitlesModal: show }),
@@ -1290,7 +1196,6 @@ const useStore = create((set, get) => ({
     setWhisperModel: (model) => set({ whisperModel: model }),
     updateShortcut: (action, code) => set(state => ({ shortcuts: { ...state.shortcuts, [action]: code } })),
 
-    /** Add a special synthetic layer (adjustment, null, camera) to the active composition */
     addSpecialLayer: (layerType, options = {}) => {
         const { getActiveComposition, updateActiveComposition, commitHistory } = get();
         const comp = getActiveComposition();
@@ -1329,7 +1234,8 @@ const useStore = create((set, get) => ({
             resScale: settings.resScale || 1.0,
             bitrate: settings.bitrate || 10000000,
             qualityPreset: settings.qualityPreset || 'standard',
-            exportAlpha: !!settings.exportAlpha
+            exportAlpha: !!settings.exportAlpha,
+            metadata: reusableMetadata(settings.metadata)
         };
         set(state => ({
             renderPresets: [...(state.renderPresets || []), newPreset]
@@ -1450,6 +1356,7 @@ const useStore = create((set, get) => ({
         }));
 
         set({ selectedClip: null });
+        get().pruneEmptyTracks();
         get().setStatusMessage('Ripple deleted clip');
     },
     
@@ -1554,7 +1461,6 @@ const useStore = create((set, get) => ({
             set({ recentEffectIds: updatedRecent });
         }
 
-        // Remove non-serializable properties like functions (e.g. applyEffect)
         const cleanEffect = {
             id: effect.id,
             name: effect.name,
@@ -1568,7 +1474,6 @@ const useStore = create((set, get) => ({
                 if (t.id === trackId) {
                     const existingEffects = Array.isArray(t.effects) ? t.effects : [];
                     const newEffects = [...existingEffects, cleanEffect];
-                    // Map effect controls to transform properties so they can be keyframed
                     const newTransform = { ...t.transform };
                     controls.forEach(ctrl => {
                         newTransform[`effect_${effect.instanceId}_${ctrl.id}`] = { value: ctrl.default !== undefined ? ctrl.default : 0, keyframes: [] };
@@ -1593,7 +1498,6 @@ const useStore = create((set, get) => ({
                 if (t.id === trackId) {
                     const newEffects = (t.effects || []).filter(e => e.instanceId !== instanceId);
                     const newTransform = { ...t.transform };
-                    // Clean up keyframes for this effect
                     Object.keys(newTransform).forEach(k => {
                         if (k.startsWith(`effect_${instanceId}_`)) delete newTransform[k];
                     });
@@ -1607,7 +1511,9 @@ const useStore = create((set, get) => ({
     showSolidModal: false,
     setShowSolidModal: (show) => set({ showSolidModal: show }),
 
-    /** Set the parent of a track (layer parenting). Pass null to clear. */
+    psdImportFile: null,
+    setPsdImportFile: (file) => set({ psdImportFile: file }),
+
     setTrackParent: (trackId, parentId) => {
         const comp = get().getActiveComposition();
         if (!comp) return;
@@ -1641,7 +1547,6 @@ const useStore = create((set, get) => ({
 
         const isMulti = selectedTrackIds && selectedTrackIds.length > 1 && selectedTrackIds.includes(trackId);
 
-        // Determine base value from clicked track. Default for visible & audioEnabled is true.
         const isCurrentlyOn = (prop === 'visible' || prop === 'audioEnabled')
             ? (targetTrack[prop] !== false)
             : !!targetTrack[prop];
@@ -1649,13 +1554,16 @@ const useStore = create((set, get) => ({
         const nextVal = !isCurrentlyOn;
         const targetIds = isMulti ? selectedTrackIds : [trackId];
 
-        if (prop !== 'expanded') get().commitHistory(`Toggle Layer ${prop}`);
+        if (prop !== 'expanded') get().commitHistory(prop === 'threeD' ? 'Toggle 3D Layer' : `Toggle Layer ${prop}`);
         updateActiveComposition(comp => ({
             ...comp,
             tracks: comp.tracks.map(t => {
                 if (targetIds.includes(t.id)) {
                     if (prop === 'expanded') {
                         return { ...t, expanded: nextVal, visibleProps: [] };
+                    }
+                    if (prop === 'threeD' && nextVal) {
+                        return { ...t, threeD: true, transform: withThreeDProperties(t.transform) };
                     }
                     return { ...t, [prop]: nextVal };
                 }
@@ -1752,7 +1660,6 @@ const useStore = create((set, get) => ({
 
         const newTracks = JSON.parse(JSON.stringify(comp.tracks));
 
-        // Same-track move: just update the clip's start time in-place
         if (oldTrackId === newTrackId) {
             const track = newTracks.find(t => t.id === oldTrackId);
             if (!track) return state;
@@ -1776,6 +1683,20 @@ const useStore = create((set, get) => ({
         newTrack.clips = [...(newTrack.clips || []), clip];
 
         return { assets: state.assets.map(a => a.id === comp.id ? { ...a, tracks: newTracks } : a) };
+    }),
+
+    pruneEmptyTracks: () => set(state => {
+        const comp = state.assets.find(a => a.id === state.activeCompositionId);
+        if (!comp || !Array.isArray(comp.tracks)) return state;
+        const { tracks, removedIds } = removeEmptyTracks(comp.tracks);
+        if (removedIds.size === 0) return state;
+        const remainingSelection = state.selectedTrackIds.filter(id => !removedIds.has(id));
+        return {
+            assets: state.assets.map(a => a.id === comp.id ? { ...a, tracks } : a),
+            selectedTrack: removedIds.has(state.selectedTrack) ? (remainingSelection[0] ?? null) : state.selectedTrack,
+            selectedTrackIds: remainingSelection,
+            selectedClip: state.selectedClip && removedIds.has(state.selectedClip.trackId) ? null : state.selectedClip,
+        };
     }),
 
     moveClipToNewTrack: (oldTrackId, clipId, newStart, shiftedTransform = null) => set(state => {
@@ -1851,7 +1772,6 @@ const useStore = create((set, get) => ({
     setKeyframeEasing: (easingType, { skipHistory = false } = {}) => {
         const { selectedKeyframes, selectedTrack, activeCompositionId, assets, updateActiveComposition } = get();
 
-        // Check if there are target keyframes before committing history
         let hasTargetKeyframes = false;
         if (selectedKeyframes.length > 0) {
             hasTargetKeyframes = true;
@@ -1988,6 +1908,7 @@ const useStore = create((set, get) => ({
                 tracks: comp.tracks.map(t => t.id === clipTrack.id ? { ...t, clips: t.clips.filter(c => c.id !== clip.id) } : t)
             }));
             set({ selectedClip: null });
+            get().pruneEmptyTracks();
             return;
         }
 
@@ -2196,7 +2117,7 @@ useStore.subscribe((state, prevState) => {
     if (!dataChanged) return;
 
     cancelPendingAutosave();
-    if (!state.projectId) return;
+    if (!state.projectId || autosaveSuspended) return;
 
     saveTimeout = setTimeout(() => {
         saveTimeout = null;

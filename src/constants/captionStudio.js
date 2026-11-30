@@ -1,8 +1,3 @@
-/**
- * Shared constants for Whisper-based caption/subtitle generation UI,
- * used by TopMenuBar, ShortcutsModal, and the Caption Studio tabs.
- */
-
 export const WHISPER_MODELS = [
     { id: 'Xenova/whisper-tiny.en',  size: '~75MB',  label: 'Whisper Tiny (English, Fastest)',       desc: 'English only, fastest' },
     { id: 'Xenova/whisper-base.en',  size: '~145MB', label: 'Whisper Base (English, Balanced)',       desc: 'English only, more accurate' },

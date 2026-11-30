@@ -1,13 +1,5 @@
 import { useCallback } from 'react'
 
-/**
- * useResize - creates a drag-to-resize handler
- * @param {object} opts
- * @param {function} opts.onResize - called with delta (positive = grow)
- * @param {'horizontal'|'vertical'} opts.direction
- * @param {number} [opts.min] - minimum size in px
- * @param {number} [opts.max] - maximum size in px
- */
 export default function useResize({ onResize, direction = 'horizontal' }) {
 
     const onMouseDown = useCallback((e) => {

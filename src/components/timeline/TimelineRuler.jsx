@@ -1,88 +1,6 @@
-/**
- * TimelineRuler.jsx
- * Renders the top time ruler, composition markers, and the work-area overlay bar.
- */
-import React, { useRef, useEffect } from 'react'
+import React from 'react'
 import useStore from '../../store/useStore'
 import { Tag, Trash2 } from 'lucide-react'
-import { audioBufferCache } from './AudioWaveform'
-
-function MasterWaveformStrip({ activeComp, zoom }) {
-    const canvasRef = useRef(null)
-    const assets = useStore(state => state.assets)
-
-    useEffect(() => {
-        if (!activeComp || !canvasRef.current) return
-
-        const hasSolo = activeComp.tracks?.some(t => t.solo === true)
-        const activeTracks = activeComp.tracks?.filter(t => t.audioEnabled !== false && !t.muted && (!hasSolo || t.solo))
-        
-        const audioClips = []
-        activeTracks?.forEach(t => {
-            t.clips?.forEach(c => {
-                const asset = assets.find(a => a.id === c.assetId)
-                if (asset && (asset.type === 'audio' || asset.type === 'video') && asset.url) {
-                    audioClips.push({ clip: c, asset })
-                }
-            })
-        })
-
-        const width = activeComp.duration * zoom
-        const height = 12
-        const canvas = canvasRef.current
-        canvas.width = width * (window.devicePixelRatio || 1)
-        canvas.height = height * (window.devicePixelRatio || 1)
-
-        const ctx = canvas.getContext('2d')
-        ctx.scale(window.devicePixelRatio || 1, window.devicePixelRatio || 1)
-        ctx.clearRect(0, 0, width, height)
-
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.15)'
-        ctx.fillRect(0, height / 2, width, 1)
-
-        audioClips.forEach(({ clip, asset }) => {
-            const cached = audioBufferCache.get(asset.url)
-            if (!cached) return
-
-            const { data, samplesPerSecond } = cached
-            const clipStartPx = clip.start * zoom
-            const clipWidthPx = clip.duration * zoom
-            const startSampleIndex = Math.floor((clip.sourceOffset || 0) * samplesPerSecond)
-            const samplesPerPixel = (1 / zoom) * samplesPerSecond
-
-            ctx.fillStyle = 'rgba(255, 180, 0, 0.75)'
-
-            for (let px = 0; px < clipWidthPx; px++) {
-                const startIdx = Math.floor(startSampleIndex + px * samplesPerPixel)
-                let endIdx = Math.floor(startSampleIndex + (px + 1) * samplesPerPixel)
-                if (endIdx === startIdx) endIdx = startIdx + 1
-
-                let peak = 0
-                for (let j = startIdx; j < endIdx; j++) {
-                    if (j >= 0 && j < data.length && data[j] > peak) {
-                        peak = data[j]
-                    }
-                }
-
-                if (peak > 0) {
-                    const h = Math.max(1, (peak * height) / 2)
-                    const x = clipStartPx + px
-                    ctx.fillRect(x, height / 2 - h, 1, h * 2)
-                }
-            }
-        })
-    }, [activeComp, zoom, assets])
-
-    if (!activeComp) return null
-
-    return (
-        <canvas
-            ref={canvasRef}
-            className="w-full h-3 pointer-events-none opacity-90 border-t border-b border-ae-border/30 bg-black/40"
-            style={{ width: `${activeComp.duration * zoom}px` }}
-        />
-    )
-}
 
 const formatRulerLabel = (t, showFrames, fps) => {
     const EPSILON = 0.001
@@ -217,7 +135,7 @@ export default function TimelineRuler({
     }
 
     return (
-        <div className="flex-1 overflow-hidden" ref={rulerRef}>
+        <div className="flex-1 self-stretch overflow-hidden" ref={rulerRef}>
             <div
                 className="h-full relative min-w-full flex flex-col"
                 style={{ width: `${activeComp ? activeComp.duration * zoom : 0}px` }}
@@ -259,7 +177,6 @@ export default function TimelineRuler({
                     {renderTicks()}
                     {renderMarkers()}
                 </div>
-                <MasterWaveformStrip activeComp={activeComp} zoom={zoom} />
                 {renderWorkArea()}
             </div>
         </div>

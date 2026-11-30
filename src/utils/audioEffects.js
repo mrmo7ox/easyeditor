@@ -1,11 +1,3 @@
-/**
- * audioEffects.js
- * High-quality Web Audio API DSP effects engine for EasyEditor.
- */
-
-/**
- * Generates a realistic impulse response buffer for convolution reverb.
- */
 export function generateReverbImpulseResponse(audioContext, duration = 2.5, decay = 2.5) {
     const sampleRate = audioContext.sampleRate;
     const length = Math.floor(sampleRate * duration);
@@ -15,7 +7,6 @@ export function generateReverbImpulseResponse(audioContext, duration = 2.5, deca
 
     for (let i = 0; i < length; i++) {
         const t = i / length;
-        // Exponential decay envelope
         const envelope = Math.exp(-t * decay * 3.5);
         left[i] = (Math.random() * 2 - 1) * envelope;
         right[i] = (Math.random() * 2 - 1) * envelope;
@@ -23,9 +14,6 @@ export function generateReverbImpulseResponse(audioContext, duration = 2.5, deca
     return impulse;
 }
 
-/**
- * Generates a soft-clipping distortion curve.
- */
 export function makeDistortionCurve(amount = 50) {
     const k = Math.max(0, amount);
     const n_samples = 44100;
@@ -38,9 +26,6 @@ export function makeDistortionCurve(amount = 50) {
     return curve;
 }
 
-/**
- * Creates and connects Web Audio API nodes for the given list of audio effects.
- */
 export function buildAudioEffectChain(audioContext, effects = []) {
     const nodes = {
         input: audioContext.createGain(),
@@ -209,9 +194,6 @@ export function buildAudioEffectChain(audioContext, effects = []) {
     return nodes;
 }
 
-/**
- * Updates node parameters cleanly with context-aware timing.
- */
 export function updateAudioEffectChain(audioContext, nodes, effects, transform, isOffline = false, currentTimeOffset = 0) {
     if (!effects || effects.length === 0 || !nodes) return;
 

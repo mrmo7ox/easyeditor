@@ -74,7 +74,6 @@ export default function AnimateTab() {
     const [selectedEffectIds, setSelectedEffectIds] = useState(['whole-text-bounce'])
     const [activePresetId, setActivePresetId] = useState('whole-text-bounce')
 
-    // Motion & Timing Tuning Controls
     const [speedMultiplier, setSpeedMultiplier] = useState(1.2)
     const [bounceHeight, setBounceHeight] = useState(80)
     const [scaleAmplitude, setScaleAmplitude] = useState(0.9)
@@ -187,9 +186,7 @@ export default function AnimateTab() {
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start flex-1 min-h-0">
-                {/* Left Side: Preset Cards & Multi-Effect Selection List (7 cols) */}
                 <div className="lg:col-span-7 space-y-3.5">
-                    {/* Quick Presets Grid */}
                     <div className="space-y-2">
                         <div className="flex items-center justify-between">
                             <span className="text-2xs font-semibold text-ae-muted uppercase tracking-wider block">
@@ -256,7 +253,6 @@ export default function AnimateTab() {
                         </div>
                     </div>
 
-                    {/* Multi-Effect Selection Checklist */}
                     <div className="bg-black/30 border border-ae-border rounded-lg p-3 space-y-2.5">
                         <div className="flex items-center justify-between">
                             <div className="flex items-center gap-1.5 text-2xs font-semibold text-ae-muted uppercase tracking-wider">
@@ -265,7 +261,6 @@ export default function AnimateTab() {
                             </div>
                         </div>
 
-                        {/* Selected tags */}
                         {selectedEffectIds.length > 0 && (
                             <div className="flex flex-wrap gap-1.5 p-2 bg-black/40 rounded border border-ae-border/60">
                                 {selectedEffectIds.map(id => {
@@ -289,7 +284,6 @@ export default function AnimateTab() {
                             </div>
                         )}
 
-                        {/* Checkbox grid of all available text effects */}
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-48 overflow-y-auto custom-scrollbar pt-1">
                             {allEffects.map(fx => {
                                 const isChecked = selectedEffectIds.includes(fx.id)
@@ -315,7 +309,6 @@ export default function AnimateTab() {
                     </div>
                 </div>
 
-                {/* Right Side: Interactive Live Animation Canvas & Timing Tuning Controls (5 cols) */}
                 <div className="lg:col-span-5 space-y-3">
                     <div className="bg-black/30 border border-ae-border rounded-lg p-3.5 space-y-3">
                         <div className="flex items-center justify-between">
@@ -347,7 +340,6 @@ export default function AnimateTab() {
                             />
                         </div>
 
-                        {/* Motion Timing & Speed Tuning */}
                         <div className="bg-black/40 border border-ae-border rounded-lg p-3 space-y-2.5">
                             <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-1 text-2xs font-semibold text-ae-muted uppercase tracking-wider">
@@ -391,7 +383,6 @@ export default function AnimateTab() {
                                 className="w-full accent-ae-accent h-1 cursor-pointer"
                             />
 
-                            {/* Fine Intensity Controls */}
                             <div className="grid grid-cols-2 gap-2 pt-1 border-t border-white/5">
                                 <div>
                                     <span className="text-[10px] text-ae-muted block font-medium mb-0.5">Size / Pop Factor</span>

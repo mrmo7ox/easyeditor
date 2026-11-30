@@ -1,6 +1,3 @@
-// Standard Cubic Bezier solver for normalized curves (0,0 to 1,1)
-// Typically used for easing functions.
-
 export class UnitBezier {
     constructor(p1x, p1y, p2x, p2y) {
         this.cx = 3.0 * p1x;
@@ -27,7 +24,6 @@ export class UnitBezier {
     solveCurveX(x, epsilon = 1e-6) {
         let t0, t1, t2, x2, d2, i;
 
-        // Newton's method
         for (t2 = x, i = 0; i < 8; i++) {
             x2 = this.sampleCurveX(t2) - x;
             if (Math.abs(x2) < epsilon) return t2;
@@ -36,7 +32,6 @@ export class UnitBezier {
             t2 = t2 - x2 / d2;
         }
 
-        // Bisection method fallback
         t0 = 0.0;
         t1 = 1.0;
         t2 = x;

@@ -10,15 +10,23 @@ const MAX_PROJECT_JSON_LENGTH = 256 * 1024 * 1024
 const RENAME_RETRY_CODES = new Set(['EPERM', 'EBUSY', 'EACCES'])
 const RENAME_ATTEMPTS = 5
 
+export function isValidProjectId(projectId) {
+  return typeof projectId === 'string' && PROJECT_ID_PATTERN.test(projectId)
+}
+
+export function isValidMediaFileName(fileName) {
+  return typeof fileName === 'string' && MEDIA_FILE_PATTERN.test(fileName)
+}
+
 function assertProjectId(projectId) {
-  if (typeof projectId !== 'string' || !PROJECT_ID_PATTERN.test(projectId)) {
+  if (!isValidProjectId(projectId)) {
     throw new Error('Invalid project id')
   }
   return projectId
 }
 
 function assertMediaFileName(fileName) {
-  if (typeof fileName !== 'string' || !MEDIA_FILE_PATTERN.test(fileName)) {
+  if (!isValidMediaFileName(fileName)) {
     throw new Error('Invalid media file name')
   }
   return fileName
@@ -203,6 +211,22 @@ export function createProjectStore(rootDir) {
         if ((await statSize(filePath)) === buffer.byteLength) return
         await fs.mkdir(mediaDir(projectId), { recursive: true })
         await writeFileAtomic(filePath, buffer)
+      })
+    },
+
+    importMediaFile(projectId, fileName, sourcePath) {
+      const filePath = mediaFile(projectId, fileName)
+      return runExclusive(projectId, async () => {
+        await fs.mkdir(mediaDir(projectId), { recursive: true })
+        const tempPath = `${filePath}.${randomUUID()}.tmp`
+        try {
+          await fs.copyFile(sourcePath, tempPath)
+          await renameWithRetry(tempPath, filePath)
+        } catch (err) {
+          await fs.rm(tempPath, { force: true })
+          throw err
+        }
+        return (await statSize(filePath)) ?? 0
       })
     },
 

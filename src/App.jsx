@@ -13,10 +13,12 @@ import SolidModal from "./components/SolidModal"
 import GenerateSubtitlesModal from "./components/GenerateSubtitlesModal"
 import CaptionStudioModal from "./components/CaptionStudioModal"
 import PrecomposeModal from "./components/PrecomposeModal"
+import PsdImportModal from "./components/PsdImportModal"
 import GlobalContextMenu from "./components/GlobalContextMenu"
 import ProjectManager from "./components/ProjectManager"
 import { isKeyframeSelected } from "./hooks/keyframeSelection"
 import { splitSelectedLayers } from "./hooks/layerCommands"
+import useDesktopProjectSync from "./hooks/useDesktopProjectSync"
 
 const BUTTON_ACTIVATION_CODES = ['Space', 'Enter', 'NumpadEnter']
 
@@ -28,7 +30,7 @@ const isAnyModalOpen = (state) =>
   !state.projectId ||
   state.showCompModal || state.showShortcutsModal || state.showCaptionStudio ||
   state.showSubtitlesModal || state.showPrecomposeModal || state.showSolidModal ||
-  state.showTabCustomizerModal || state.showImportModal || !!state.confirmDialog ||
+  state.showTabCustomizerModal || state.showImportModal || !!state.confirmDialog || !!state.psdImportFile ||
   !!document.querySelector('[role="dialog"]')
 
 const shouldIgnoreGlobalShortcut = (e) => {
@@ -76,6 +78,7 @@ function Divider({ direction = "horizontal", onDragStart }) {
 }
 
 function App() {
+  useDesktopProjectSync()
   const shortcuts = useStore(state => state.shortcuts)
   const jumpToNextKeyframe = useStore(state => state.jumpToNextKeyframe)
   const jumpToPrevKeyframe = useStore(state => state.jumpToPrevKeyframe)
@@ -94,7 +97,6 @@ function App() {
   const rightWidth = workspaceLayout.sizes?.rightWidth ?? 240
   const timelineH = workspaceLayout.sizes?.timelineH ?? 220
 
-  // Preload & await web fonts on startup
   useEffect(() => {
     if (typeof document !== 'undefined' && document.fonts) {
       document.fonts.ready.then(() => {
@@ -106,7 +108,6 @@ function App() {
     }
   }, []);
 
-  // Global Playback Engine
   useEffect(() => {
     let lastTime = performance.now();
     let rafId;
@@ -131,11 +132,9 @@ function App() {
     return () => cancelAnimationFrame(rafId);
   }, []);
 
-  // Apply theme accent CSS variables whenever color changes
   useEffect(() => {
     if (!accentColor || accentColor.length < 4) return;
     const hexToRgb = (hex) => {
-      // Expand 3-digit hex to 6-digit
       const fullHex = hex.length === 4
         ? '#' + hex[1] + hex[1] + hex[2] + hex[2] + hex[3] + hex[3]
         : hex;
@@ -148,7 +147,6 @@ function App() {
     root.style.setProperty('--ae-accent', accentColor);
     const rgbStr = hexToRgb(accentColor);
     root.style.setProperty('--ae-accent-rgb', rgbStr);
-    // Derive a slightly transparent variant for hover states
     root.style.setProperty('--ae-blue', `rgba(${rgbStr}, 0.8)`);
   }, [accentColor]);
 
@@ -390,6 +388,7 @@ function App() {
         <GenerateSubtitlesModal />
         <CaptionStudioModal />
         <PrecomposeModal />
+        <PsdImportModal />
         <TabCustomizerModal />
         <CustomAlertDialog />
         <RenderQueueProcessor />

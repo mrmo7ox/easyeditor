@@ -1,7 +1,8 @@
 import React, { useState, useRef } from 'react'
 import useStore from '../store/useStore'
 import { generateProjectId, isDesktopStorage, openProjectsFolder } from '../store/storage'
-import { History, Undo2, Redo2, Sparkles, Check, Settings, Rows3, FolderOpen } from 'lucide-react'
+import { History, Undo2, Redo2, Sparkles, Check, Settings, Rows3, FolderOpen, FileImage, Box } from 'lucide-react'
+import { importModelFiles } from '../models/importModelFiles'
 import { WHISPER_MODELS } from '../constants/captionStudio'
 
 const TRACK_ROW_HEIGHT_PRESETS = [
@@ -28,6 +29,7 @@ export default function TopMenuBar() {
     const whisperModel = useStore(state => state.whisperModel)
     const setWhisperModel = useStore(state => state.setWhisperModel)
     const openCaptionStudio = useStore(state => state.openCaptionStudio)
+    const setPsdImportFile = useStore(state => state.setPsdImportFile)
 
     const past = useStore(state => state.past)
     const future = useStore(state => state.future)
@@ -39,6 +41,8 @@ export default function TopMenuBar() {
     const [windowMenuOpen, setWindowMenuOpen] = useState(false)
     const [historyMenuOpen, setHistoryMenuOpen] = useState(false)
     const fileInputRef = useRef(null)
+    const psdInputRef = useRef(null)
+    const modelInputRef = useRef(null)
 
     const addToast = useStore(state => state.addToast)
 
@@ -140,8 +144,9 @@ export default function TopMenuBar() {
     return (
         <header className="h-7 bg-ae-surface border-b border-ae-border flex items-center px-2 text-2xs shrink-0 relative z-[90]">
             <input type="file" accept=".json" ref={fileInputRef} className="hidden" onChange={handleImport} />
+            <input type="file" accept=".psd,.psb" ref={psdInputRef} className="hidden" onChange={(e) => { if (e.target.files?.[0]) setPsdImportFile(e.target.files[0]); e.target.value = '' }} />
+            <input type="file" accept=".obj,.mtl,.png,.jpg,.jpeg,.gif,.webp" multiple ref={modelInputRef} className="hidden" onChange={(e) => { const files = Array.from(e.target.files || []); e.target.value = ''; if (files.length > 0) importModelFiles(files) }} />
 
-            {/* FILE MENU */}
             <div className="relative">
                 <span
                     className={`px-2 py-0.5 rounded cursor-pointer ${fileMenuOpen ? 'bg-ae-hover' : 'hover:bg-ae-hover'}`}
@@ -155,6 +160,14 @@ export default function TopMenuBar() {
                         <div className="absolute top-full left-0 mt-1 w-48 bg-ae-panel border border-ae-border rounded shadow-xl z-50 py-1 flex flex-col">
                             <div className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer" onClick={() => fileInputRef.current?.click()}>
                                 Import Project (.json)
+                            </div>
+                            <div className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer flex items-center justify-between" onClick={() => { setFileMenuOpen(false); psdInputRef.current?.click() }}>
+                                <span>Import Photoshop File...</span>
+                                <FileImage size={13} className="text-ae-accent" />
+                            </div>
+                            <div className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer flex items-center justify-between" title="Select the .obj file together with its .mtl file and textures" onClick={() => { setFileMenuOpen(false); modelInputRef.current?.click() }}>
+                                <span>Import 3D Model (.obj)...</span>
+                                <Box size={13} className="text-ae-accent" />
                             </div>
                             <div className="px-3 py-1.5 hover:bg-ae-blue hover:text-white cursor-pointer" onClick={handleExport}>
                                 Save Project Backup
@@ -216,7 +229,6 @@ export default function TopMenuBar() {
                 )}
             </div>
 
-            {/* COMPOSITION MENU */}
             <div className="relative">
                 <span
                     className={`px-2 py-0.5 rounded cursor-pointer ${compMenuOpen ? 'bg-ae-hover' : 'hover:bg-ae-hover'}`}
@@ -243,7 +255,6 @@ export default function TopMenuBar() {
                 )}
             </div>
 
-            {/* CAPTIONS & AI SPEECH MENU */}
             <div className="relative">
                 <span
                     className={`px-2 py-0.5 rounded cursor-pointer ${captionsMenuOpen ? 'bg-ae-hover' : 'hover:bg-ae-hover'}`}
@@ -298,7 +309,6 @@ export default function TopMenuBar() {
                 )}
             </div>
 
-            {/* WINDOW / WORKSPACE MENU */}
             <div className="relative">
                 <span
                     className={`px-2 py-0.5 rounded cursor-pointer ${windowMenuOpen ? 'bg-ae-hover' : 'hover:bg-ae-hover'}`}
@@ -336,7 +346,6 @@ export default function TopMenuBar() {
                 )}
             </div>
 
-            {/* HISTORY MENU & QUICK UNDO / REDO */}
             <div className="relative flex items-center gap-1 border-l border-ae-border/40 pl-2 ml-1">
                 <button
                     onClick={() => useStore.getState().undo()}
@@ -400,10 +409,8 @@ export default function TopMenuBar() {
                 )}
             </div>
 
-            {/* Push everything else to the right */}
             <div className="flex-1" />
 
-            {/* Project name */}
             {projectId && (
                 <span className="text-ae-accent px-3 border-r border-ae-border/40 mr-2 truncate max-w-[200px]">
                     {projectName}
@@ -411,7 +418,6 @@ export default function TopMenuBar() {
                 </span>
             )}
 
-            {/* SETTINGS button */}
             <button
                 id="settings-btn"
                 onClick={() => setShowShortcutsModal(true)}
@@ -426,7 +432,10 @@ export default function TopMenuBar() {
                 <span className="text-ae-muted group-hover:text-ae-text transition-colors">Settings</span>
             </button>
 
-            <span className="text-ae-muted/50 px-3 border-l border-ae-border/30 ml-1 hidden sm:inline">Motion Studio v2.0</span>
+            <span className="text-ae-muted/50 px-3 border-l border-ae-border/30 ml-1 hidden sm:flex items-center gap-1.5">
+                <img src="/logo.svg" alt="" className="w-3.5 h-3.5" draggable={false} />
+                EasyEditor v{__APP_VERSION__}
+            </span>
         </header>
     )
 }

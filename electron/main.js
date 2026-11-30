@@ -3,7 +3,10 @@ import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { handleMediaApiRequest } from '../server/mediaRoutes.js'
-import { createProjectStore } from './projectStore.js'
+import { createProjectStore, isValidProjectId } from './projectStore.js'
+import { AGENT_RENDER_QUERY, createAgentRenderSession, loadAgentRenderJob, readAgentRenderJobPath, registerAgentRenderIpc } from './agentRender.js'
+import { createProjectWatcher } from './projectWatcher.js'
+import { registerYoutubeIpc } from './youtubeIpc.js'
 
 const APP_SCHEME = 'app'
 const APP_HOST = 'editor'
@@ -12,7 +15,10 @@ const ELECTRON_DIR = path.dirname(fileURLToPath(import.meta.url))
 const ROOT_DIR = path.resolve(ELECTRON_DIR, '..')
 const DIST_DIR = path.join(ROOT_DIR, 'dist')
 const INDEX_FILE = path.join(DIST_DIR, 'index.html')
-const IS_DEV_MODE = !app.isPackaged && process.argv.includes('--dev')
+const AGENT_RENDER_JOB_PATH = readAgentRenderJobPath(process.argv)
+const IS_AGENT_RENDER = AGENT_RENDER_JOB_PATH !== null
+const IS_DEV_MODE = !IS_AGENT_RENDER && !app.isPackaged && process.argv.includes('--dev')
+const OPEN_PROJECT_PREFIX = '--open-project='
 const ALLOWED_PERMISSIONS = new Set(['clipboard-sanitized-write', 'fullscreen'])
 
 const MEDIA_HOST_SOURCES = 'https://*.giphy.com https://giphy.com https://*.vlipsy.com https://*.epidemicsound.com https://www.myinstants.com https://myinstants.com'
@@ -22,7 +28,7 @@ const CONTENT_SECURITY_POLICY = [
   "script-src 'self' 'wasm-unsafe-eval'",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
-  `img-src 'self' data: blob: ${MEDIA_HOST_SOURCES}`,
+  `img-src 'self' data: blob: ${MEDIA_HOST_SOURCES} https://i.ytimg.com`,
   `media-src 'self' data: blob: ${MEDIA_HOST_SOURCES}`,
   "connect-src 'self' data: blob: https://huggingface.co https://*.huggingface.co https://*.hf.co https://cdn.jsdelivr.net",
   "worker-src 'self' blob:",
@@ -66,6 +72,9 @@ let mainWindow = null
 let devServer = null
 let appBaseUrl = PACKAGED_APP_URL
 let projectStore = null
+let projectWatcher = null
+let youtubeJobs = null
+let pendingOpenProjectId = null
 
 function isAppUrl(url) {
   try {
@@ -156,7 +165,7 @@ function assertTrustedSender(event) {
 function handleTrusted(channel, handler) {
   ipcMain.handle(channel, (event, ...args) => {
     assertTrustedSender(event)
-    return handler(...args)
+    return handler(...args, event)
   })
 }
 
@@ -174,6 +183,30 @@ function registerProjectIpc() {
     const error = await shell.openPath(folder)
     if (error) throw new Error('Could not open the projects folder')
   })
+  handleTrusted('projects:watch', (projectId) => projectWatcher?.watchProject(typeof projectId === 'string' ? projectId : null))
+  handleTrusted('projects:take-open-request', () => {
+    const projectId = pendingOpenProjectId
+    pendingOpenProjectId = null
+    return projectId
+  })
+}
+
+function readOpenProjectArg(argv) {
+  const arg = argv.find(value => typeof value === 'string' && value.startsWith(OPEN_PROJECT_PREFIX))
+  const projectId = arg ? arg.slice(OPEN_PROJECT_PREFIX.length) : null
+  return projectId && isValidProjectId(projectId) ? projectId : null
+}
+
+function requestOpenProject(projectId) {
+  if (!projectId) return
+  pendingOpenProjectId = projectId
+  if (mainWindow && !mainWindow.webContents.isLoading()) mainWindow.webContents.send('projects:open-request')
+}
+
+function resolveProjectsRoot(job) {
+  if (job?.projectsRoot) return job.projectsRoot
+  if (process.env.EASYEDITOR_PROJECTS_DIR) return path.resolve(process.env.EASYEDITOR_PROJECTS_DIR)
+  return path.join(app.getPath('documents'), 'EasyEditor', 'Projects')
 }
 
 function hardenWebContents(contents) {
@@ -190,6 +223,10 @@ function hardenWebContents(contents) {
   contents.on('will-redirect', blockForeignNavigation)
   contents.on('will-attach-webview', event => event.preventDefault())
   contents.on('will-prevent-unload', (event) => {
+    if (IS_AGENT_RENDER) {
+      event.preventDefault()
+      return
+    }
     const owner = BrowserWindow.fromWebContents(contents)
     const choice = dialog.showMessageBoxSync(owner, {
       type: 'warning',
@@ -209,6 +246,7 @@ function configureSession() {
   defaultSession.setPermissionRequestHandler((_contents, permission, callback) => callback(ALLOWED_PERMISSIONS.has(permission)))
   defaultSession.setPermissionCheckHandler((_contents, permission) => ALLOWED_PERMISSIONS.has(permission))
   defaultSession.protocol.handle(APP_SCHEME, handleAppProtocol)
+  if (IS_AGENT_RENDER) defaultSession.on('will-download', event => event.preventDefault())
 }
 
 async function startDevServer() {
@@ -223,16 +261,18 @@ async function startDevServer() {
   return { server, url }
 }
 
-function createMainWindow() {
+function createMainWindow(windowUrl) {
   mainWindow = new BrowserWindow({
     width: 1600,
     height: 960,
     minWidth: 1024,
     minHeight: 640,
     title: 'EasyEditor',
+    icon: path.join(DIST_DIR, 'icon.png'),
     backgroundColor: '#1e1e1e',
     show: false,
     webPreferences: {
+      backgroundThrottling: !IS_AGENT_RENDER,
       preload: path.join(ELECTRON_DIR, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -241,9 +281,12 @@ function createMainWindow() {
       spellcheck: false
     }
   })
-  mainWindow.once('ready-to-show', () => mainWindow?.show())
+  if (!IS_AGENT_RENDER) mainWindow.once('ready-to-show', () => mainWindow?.show())
   mainWindow.on('closed', () => { mainWindow = null })
-  mainWindow.loadURL(appBaseUrl)
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (pendingOpenProjectId) mainWindow?.webContents.send('projects:open-request')
+  })
+  mainWindow.loadURL(windowUrl)
   if (IS_DEV_MODE) mainWindow.webContents.openDevTools({ mode: 'detach' })
 }
 
@@ -253,8 +296,34 @@ function focusMainWindow() {
   mainWindow.focus()
 }
 
+function sendToMainWindow(channel, payload) {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload)
+}
+
+async function startAgentRender() {
+  const job = await loadAgentRenderJob(AGENT_RENDER_JOB_PATH)
+  projectStore = createProjectStore(resolveProjectsRoot(job))
+  const renderSession = createAgentRenderSession(job, {
+    onFinish: (result) => app.exit(result.ok ? 0 : 1)
+  })
+  Menu.setApplicationMenu(null)
+  configureSession()
+  registerProjectIpc()
+  registerAgentRenderIpc(handleTrusted, renderSession)
+  createMainWindow(`${appBaseUrl}?${AGENT_RENDER_QUERY}`)
+  mainWindow.webContents.on('console-message', (event) => {
+    if (event.level === 'warning' || event.level === 'error') process.stderr.write(`[render:${event.level}] ${event.message}\n`)
+  })
+  mainWindow.webContents.on('render-process-gone', (_event, details) => renderSession.fail(`Renderer stopped: ${details.reason}`))
+  mainWindow.webContents.on('did-fail-load', (_event, _code, description) => renderSession.fail(`Could not load the editor: ${description}`))
+}
+
 async function startApp() {
-  projectStore = createProjectStore(path.join(app.getPath('documents'), 'EasyEditor', 'Projects'))
+  projectStore = createProjectStore(resolveProjectsRoot(null))
+  projectWatcher = createProjectWatcher({
+    getProjectDir: (projectId) => projectStore.getProjectLocation(projectId),
+    onExternalChange: (projectId) => sendToMainWindow('projects:external-change', projectId)
+  })
   if (IS_DEV_MODE) {
     const dev = await startDevServer()
     devServer = dev.server
@@ -263,20 +332,39 @@ async function startApp() {
   Menu.setApplicationMenu(null)
   configureSession()
   registerProjectIpc()
-  createMainWindow()
+  youtubeJobs = registerYoutubeIpc({
+    handleTrusted,
+    tempRoot: path.join(app.getPath('temp'), 'easyeditor-youtube'),
+    getDownloadsDir: () => app.getPath('downloads'),
+    showSaveDialog: (sender, options) => dialog.showSaveDialog(BrowserWindow.fromWebContents(sender), options)
+  })
+  pendingOpenProjectId = readOpenProjectArg(process.argv)
+  createMainWindow(appBaseUrl)
 }
 
-if (!app.requestSingleInstanceLock()) {
+function reportStartupFailure(err) {
+  console.error('EasyEditor failed to start:', err)
+  app.exit(1)
+}
+
+app.on('web-contents-created', (_event, contents) => hardenWebContents(contents))
+
+if (IS_AGENT_RENDER) {
+  app.setPath('userData', path.join(app.getPath('temp'), `easyeditor-agent-render-${process.pid}`))
+  app.on('window-all-closed', () => app.quit())
+  app.whenReady().then(startAgentRender).catch(reportStartupFailure)
+} else if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
-  app.on('second-instance', focusMainWindow)
-  app.on('web-contents-created', (_event, contents) => hardenWebContents(contents))
+  app.on('second-instance', (_event, argv) => {
+    focusMainWindow()
+    requestOpenProject(readOpenProjectArg(argv))
+  })
   app.on('window-all-closed', () => app.quit())
   app.on('will-quit', () => {
+    projectWatcher?.stop()
+    youtubeJobs?.cancelAll()
     if (devServer) devServer.close()
   })
-  app.whenReady().then(startApp).catch((err) => {
-    console.error('EasyEditor failed to start:', err)
-    app.exit(1)
-  })
+  app.whenReady().then(startApp).catch(reportStartupFailure)
 }

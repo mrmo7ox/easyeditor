@@ -17,15 +17,12 @@ export default function PositionTab() {
     const compW = activeComp?.width || 1920
     const compH = activeComp?.height || 1080
 
-    // Get selected tracks
     const selectedTracks = activeComp?.tracks?.filter(t => selectedSegmentIds.includes(t.id)) || []
     const firstTrack = selectedTracks[0]
 
-    // Read transform of first selected track
     const firstTransform = firstTrack ? getInterpolatedTransform(firstTrack.transform, currentTime) : {}
     const firstPos = firstTransform.position || [compW / 2, Math.round(compH * 0.88)]
 
-    // Detect if positions differ across selected tracks
     let isMixedX = false
     let isMixedY = false
     if (selectedTracks.length > 1) {
@@ -75,7 +72,6 @@ export default function PositionTab() {
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
-                {/* Left: Drag Pad */}
                 <div>
                     <PositionDragPad
                         compWidth={compW}
@@ -86,9 +82,7 @@ export default function PositionTab() {
                     />
                 </div>
 
-                {/* Right: Numeric Inputs & Quick Presets */}
                 <div className="space-y-5">
-                    {/* Numeric X / Y */}
                     <div className="bg-black/30 border border-ae-border rounded-lg p-4 space-y-3">
                         <span className="text-2xs font-semibold text-ae-muted uppercase tracking-wider block">
                             Exact Coordinates (px)
@@ -123,7 +117,6 @@ export default function PositionTab() {
                         </div>
                     </div>
 
-                    {/* Quick Alignment Presets */}
                     <div className="bg-black/30 border border-ae-border rounded-lg p-4 space-y-3">
                         <div className="flex items-center gap-1.5 text-2xs font-semibold text-ae-muted uppercase tracking-wider">
                             <AlignJustify className="w-3.5 h-3.5 text-ae-accent" />

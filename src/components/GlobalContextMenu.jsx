@@ -10,7 +10,6 @@ export default function GlobalContextMenu() {
         if (!contextMenu) return;
 
         const handleClickOutside = (e) => {
-            // Close on any click outside (left or right). Right-click (button 2) will then be able to open a new menu.
             if (menuRef.current && !menuRef.current.contains(e.target)) {
                 setContextMenu(null);
             }

@@ -1,7 +1,17 @@
 import React, { useState, useEffect, useRef } from 'react'
 import useStore from '../store/useStore'
 import { getMediaMetadata, revokeMediaUrl } from '../utils'
-import { Film, Music, Image as ImageIcon, Layers, FileText, Plus, Trash2, Edit3, Settings } from 'lucide-react'
+import { isPsdFile } from '../psd/importPsdFile'
+import { prepareModelImport, reportModelImport } from '../models/importModelFiles'
+import { Film, Music, Image as ImageIcon, Layers, FileText, Plus, Trash2, Edit3, Settings, Box } from 'lucide-react'
+
+const ASSET_FILTERS = [
+    { id: 'all', label: 'All' },
+    { id: 'video', label: 'Video' },
+    { id: 'audio', label: 'Audio' },
+    { id: 'image', label: 'Images' },
+    { id: 'model', label: '3D' },
+]
 
 export default function AssetsPanel() {
     const assets = useStore(state => state.assets)
@@ -17,6 +27,7 @@ export default function AssetsPanel() {
     const commitHistory = useStore(state => state.commitHistory)
     const setStatusMessage = useStore(state => state.setStatusMessage)
     const addToast = useStore(state => state.addToast)
+    const setPsdImportFile = useStore(state => state.setPsdImportFile)
 
     const [filter, setFilter] = useState('all')
     const [search, setSearch] = useState('')
@@ -29,7 +40,17 @@ export default function AssetsPanel() {
     const processFiles = async (files) => {
         if (!files || !files.length) return;
         let successCount = 0;
-        for (const file of Array.from(files)) {
+        const fileList = Array.from(files);
+        const psdFile = fileList.find(isPsdFile);
+        if (psdFile) setPsdImportFile(psdFile);
+        const models = await prepareModelImport(fileList);
+        if (models.assets.length > 0) {
+            commitHistory(files.length > 1 ? 'Import Assets' : 'Import 3D Model');
+            useStore.getState().addAssets(models.assets, { skipHistory: true });
+            successCount += models.summaries.length;
+        }
+        reportModelImport(models);
+        for (const file of fileList.filter(file => !isPsdFile(file) && !models.consumed.has(file))) {
             const type = file.type.startsWith('video/') ? 'video'
                 : file.type.startsWith('audio/') ? 'audio'
                     : file.type.startsWith('image/') ? 'image'
@@ -74,7 +95,6 @@ export default function AssetsPanel() {
         return () => document.removeEventListener('click', handleClick)
     }, [])
 
-    // Auto-focus rename input when it appears
     useEffect(() => {
         if (renamingAssetId && renameInputRef.current) {
             renameInputRef.current.focus();
@@ -128,7 +148,7 @@ export default function AssetsPanel() {
                             className="hidden"
                             ref={fileInputRef}
                             multiple
-                            accept="video/*,audio/*,image/*"
+                            accept="video/*,audio/*,image/*,.psd,.psb,.obj,.mtl"
                             onChange={(e) => { processFiles(e.target.files); e.target.value = ''; }}
                         />
                         <button onClick={() => fileInputRef.current?.click()} className="text-ae-muted hover:text-ae-text text-xs px-1.5 py-0.5 hover:bg-ae-hover rounded" title="Import Files (Ctrl+I)">+ Import</button>
@@ -150,14 +170,14 @@ export default function AssetsPanel() {
                         />
                     </div>
                     <div className="flex gap-1 mb-2">
-                        {['all', 'video', 'audio', 'image'].map(type => (
+                        {ASSET_FILTERS.map(({ id, label }) => (
                             <button
-                                key={type}
-                                onClick={() => setFilter(type)}
-                                className={`asset-filter flex-1 h-5 bg-ae-surface border border-ae-border rounded text-2xs transition-colors ${filter === type ? 'text-white bg-ae-active border-ae-active' : 'text-ae-muted hover:text-ae-text hover:border-ae-muted'
+                                key={id}
+                                onClick={() => setFilter(id)}
+                                className={`asset-filter flex-1 h-5 bg-ae-surface border border-ae-border rounded text-2xs transition-colors ${filter === id ? 'text-white bg-ae-active border-ae-active' : 'text-ae-muted hover:text-ae-text hover:border-ae-muted'
                                     }`}
                             >
-                                {type === 'all' ? 'All' : type === 'image' ? 'Images' : type.charAt(0).toUpperCase() + type.slice(1)}
+                                {label}
                             </button>
                         ))}
                     </div>
@@ -204,6 +224,8 @@ export default function AssetsPanel() {
                                     <Music size={14} className="text-amber-400" />
                                 ) : asset.type === 'composition' ? (
                                     <Layers size={14} className="text-purple-400" />
+                                ) : asset.type === 'model' ? (
+                                    <Box size={14} className="text-cyan-300" />
                                 ) : (
                                     <FileText size={14} className="text-ae-muted" />
                                 )}
@@ -228,7 +250,7 @@ export default function AssetsPanel() {
                                     <div className="text-2xs text-ae-text truncate font-medium">{asset.name}</div>
                                 )}
                                 <div className="text-[10px] text-ae-muted flex justify-between font-mono">
-                                    <span className="capitalize">{asset.type === 'composition' ? 'Composition' : asset.type}</span>
+                                    <span className="capitalize">{asset.type === 'composition' ? 'Composition' : asset.type === 'model' ? '3D Model' : asset.type}</span>
                                     {asset.duration && <span>{Math.round(asset.duration)}s</span>}
                                 </div>
                             </div>
@@ -267,7 +289,6 @@ export default function AssetsPanel() {
                             >
                                 Delete Asset
                             </button>
-                            {/* BUG-05: Rename is now wired up */}
                             <button
                                 className="w-full text-left px-3 py-1.5 hover:bg-ae-active transition-colors"
                                 onClick={() => startRename(contextMenu.targetAssetId)}

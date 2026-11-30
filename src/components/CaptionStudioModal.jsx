@@ -20,7 +20,6 @@ export default function CaptionStudioModal() {
 
     if (!showCaptionStudio) return null
 
-    // Count caption tracks in active batch
     const allCaptionTracks = activeComp?.tracks?.filter(t => t.isCaption) || []
     const currentBatchTracks = allCaptionTracks.filter(t => t.captionGroupId === lastGroupId)
     const batchCount = currentBatchTracks.length > 0 ? currentBatchTracks.length : allCaptionTracks.length
@@ -69,7 +68,6 @@ export default function CaptionStudioModal() {
     return (
         <div className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
             <div className="bg-ae-panel border border-ae-border rounded-xl shadow-2xl w-[880px] max-w-[95vw] h-[640px] max-h-[90vh] flex flex-col overflow-hidden text-ae-text animate-in fade-in zoom-in-95 duration-150">
-                {/* Header */}
                 <div className="h-12 px-5 bg-ae-surface border-b border-ae-border flex items-center justify-between shrink-0 select-none">
                     <div className="flex items-center gap-2.5">
                         <div className="w-7 h-7 rounded-lg bg-ae-accent/20 border border-ae-accent/30 flex items-center justify-center text-ae-accent shadow-sm">
@@ -91,9 +89,7 @@ export default function CaptionStudioModal() {
                     </button>
                 </div>
 
-                {/* Body: Left Tab Rail + Right Content Pane */}
                 <div className="flex-1 flex min-h-0 overflow-hidden">
-                    {/* Left Tab Rail */}
                     <div className="w-44 bg-black/30 border-r border-ae-border flex flex-col py-3 px-2 gap-1 shrink-0 select-none">
                         {TABS.map((tab) => {
                             const isActive = activeTab === tab.id
@@ -131,7 +127,6 @@ export default function CaptionStudioModal() {
                         })}
                     </div>
 
-                    {/* Right Content Pane */}
                     <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-ae-panel overflow-hidden">
                         {activeTab === 'generate' && <GenerateTab />}
                         {activeTab === 'segments' && <SegmentsTab />}
@@ -141,7 +136,6 @@ export default function CaptionStudioModal() {
                     </div>
                 </div>
 
-                {/* Footer */}
                 <div className="h-12 px-5 bg-ae-surface border-t border-ae-border flex items-center justify-between shrink-0 select-none">
                     <div className="text-2xs font-medium text-ae-muted">
                         {activeTab !== 'generate' && (

@@ -11,10 +11,8 @@ export default function SegmentsTab() {
     const setCaptionStudioSelection = useStore(state => state.setCaptionStudioSelection)
     const toggleCaptionStudioSegment = useStore(state => state.toggleCaptionStudioSegment)
 
-    // Get all caption tracks
     const allCaptionTracks = activeComp?.tracks?.filter(t => t.isCaption) || []
 
-    // Group tracks by captionGroupId
     const groupsMap = {}
     allCaptionTracks.forEach(t => {
         const grp = t.captionGroupId || 'ungrouped'
@@ -24,7 +22,6 @@ export default function SegmentsTab() {
 
     const groupKeys = Object.keys(groupsMap)
 
-    // Default active group to lastGroupId or first group
     const [activeGroupKey, setActiveGroupKey] = useState(() => {
         if (lastGroupId && groupsMap[lastGroupId]) return lastGroupId
         return groupKeys[0] || 'ungrouped'
@@ -50,7 +47,6 @@ export default function SegmentsTab() {
 
     return (
         <div className="h-full flex flex-col p-6 space-y-4 overflow-hidden select-none text-ae-text">
-            {/* Header and Controls */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
                 <div>
                     <div className="flex items-center gap-2 text-sm font-semibold text-ae-text mb-1">
@@ -80,7 +76,6 @@ export default function SegmentsTab() {
                 </div>
             </div>
 
-            {/* Batch / Group Switcher (if multiple batches exist) */}
             {groupKeys.length > 1 && (
                 <div className="flex items-center gap-2 overflow-x-auto pb-1 shrink-0">
                     <span className="text-2xs font-semibold text-ae-muted uppercase tracking-wider flex items-center gap-1">
@@ -103,7 +98,6 @@ export default function SegmentsTab() {
                 </div>
             )}
 
-            {/* Segments List */}
             {currentGroupTracks.length === 0 ? (
                 <div className="flex-1 flex flex-col items-center justify-center p-8 text-center text-ae-muted border border-dashed border-ae-border rounded-lg">
                     <Rows className="w-8 h-8 mb-2 opacity-30 text-ae-accent" />

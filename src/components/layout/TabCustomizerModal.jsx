@@ -3,13 +3,13 @@ import useStore from '../../store/useStore'
 import { X, RotateCcw, Palette, LayoutGrid, Check } from 'lucide-react'
 
 const COLOR_PRESETS = [
-    '#007acc', // AE Classic Blue
-    '#00e5ff', // Cyber Cyan
-    '#10b981', // Emerald Green
-    '#f59e0b', // Amber
-    '#ec4899', // Vivid Pink
-    '#8b5cf6', // Violet
-    '#ff4757', // Coral Red
+    '#007acc',
+    '#00e5ff',
+    '#10b981',
+    '#f59e0b',
+    '#ec4899',
+    '#8b5cf6',
+    '#ff4757',
 ];
 
 export default function TabCustomizerModal() {
@@ -49,7 +49,6 @@ export default function TabCustomizerModal() {
     return (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
             <div className="bg-ae-panel border border-ae-border rounded-lg shadow-2xl w-full max-w-md flex flex-col overflow-hidden text-ae-text animate-in fade-in zoom-in-95 duration-150">
-                {/* MODAL HEADER */}
                 <div className="h-10 px-4 bg-ae-surface border-b border-ae-border flex items-center justify-between shrink-0">
                     <div className="flex items-center gap-2 font-semibold text-xs text-ae-text">
                         <Palette className="w-4 h-4 text-ae-accent" />
@@ -63,9 +62,7 @@ export default function TabCustomizerModal() {
                     </button>
                 </div>
 
-                {/* MODAL BODY */}
                 <div className="p-4 space-y-5 text-2xs overflow-y-auto max-h-[75vh]">
-                    {/* TAB STYLE PRESETS */}
                     <div className="space-y-2">
                         <label className="font-semibold text-ae-text flex items-center gap-1.5">
                             <LayoutGrid className="w-3.5 h-3.5 text-ae-accent" />
@@ -98,7 +95,6 @@ export default function TabCustomizerModal() {
                         </div>
                     </div>
 
-                    {/* ACCENT COLOR */}
                     <div className="space-y-2">
                         <label className="font-semibold text-ae-text">Tab Active Accent Color</label>
                         <div className="flex items-center gap-2 flex-wrap">
@@ -122,7 +118,6 @@ export default function TabCustomizerModal() {
                         </div>
                     </div>
 
-                    {/* TAB DENSITY */}
                     <div className="space-y-2">
                         <label className="font-semibold text-ae-text">Tab Size & Padding</label>
                         <div className="grid grid-cols-3 gap-2">
@@ -146,7 +141,6 @@ export default function TabCustomizerModal() {
                         </div>
                     </div>
 
-                    {/* SHOW ICONS TOGGLE */}
                     <div className="flex items-center justify-between pt-1 border-t border-ae-border/50">
                         <span className="font-semibold text-ae-text">Show Tab Icons</span>
                         <input
@@ -158,7 +152,6 @@ export default function TabCustomizerModal() {
                     </div>
                 </div>
 
-                {/* MODAL FOOTER */}
                 <div className="h-12 px-4 bg-ae-surface border-t border-ae-border flex items-center justify-between shrink-0">
                     <button
                         onClick={handleReset}

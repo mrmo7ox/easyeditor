@@ -15,10 +15,6 @@ import {
 } from 'lucide-react'
 import { WHISPER_MODELS, FONT_FAMILIES } from '../../constants/captionStudio'
 
-/**
- * Builds a fresh text layer to use as the subtitle template when the user
- * chose "Custom Style" instead of an existing timeline text layer.
- */
 function buildCustomTemplateTrack(activeComp, customStyle) {
     const compW = activeComp?.width || 1920
     const compH = activeComp?.height || 1080
@@ -83,10 +79,6 @@ function buildCustomTemplateTrack(activeComp, customStyle) {
     return baseTrack
 }
 
-/**
- * Finds the clips on the source track that overlap the current Work Area range,
- * and computes the audio slice (start offset + duration) to transcribe for each.
- */
 function computeOverlappingClips(sourceTrack, workArea, activeComp, assets) {
     const workAreaStart = workArea ? workArea[0] : 0
     const workAreaEnd = workArea && workArea[1] > 0 ? workArea[1] : (activeComp?.duration || 10)
@@ -293,8 +285,6 @@ export default function GenerateTab() {
         setWarningMessage('')
         setProgressInfo({ status: 'transcribing', progress: 5, message: 'Extracting audio channels...' })
 
-        // One shared group id so every clip generated from this single "Generate" click
-        // is recognized as the same batch (timeline highlight, default Segments-tab view).
         const captionGroupId = 'cap_grp_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7)
 
         try {
@@ -330,8 +320,6 @@ export default function GenerateTab() {
                     cancelToken
                 )
 
-                // Caption Studio may have been closed or switched away from this tab
-                // (which unmounts GenerateTab) while transcription was in flight.
                 if (!isMountedRef.current) return
 
                 if (segments && segments.length > 0) {
@@ -407,7 +395,6 @@ export default function GenerateTab() {
                 </p>
             </div>
 
-            {/* Top row: Model Selector & Source Track */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="bg-black/30 border border-ae-border rounded-lg p-3 space-y-2">
                     <div className="flex items-center justify-between">
@@ -461,9 +448,7 @@ export default function GenerateTab() {
                 </div>
             </div>
 
-            {/* Split Row: Template & Style Controls (Left) + Live Animation Preview (Right) */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-                {/* Left (7 cols): Template Style & Controls */}
                 <div className="lg:col-span-7 bg-black/30 border border-ae-border rounded-lg p-4 space-y-3">
                     <div className="flex items-center justify-between">
                         <span className="text-2xs font-semibold text-ae-muted uppercase tracking-wider block">
@@ -521,7 +506,6 @@ export default function GenerateTab() {
                         </div>
                     ) : (
                         <div className="space-y-3 pt-1">
-                            {/* Animation Preset Selector */}
                             <div className="space-y-1.5">
                                 <span className="text-2xs text-ae-muted font-medium flex items-center gap-1">
                                     <Wand2 size={12} className="text-ae-accent" />
@@ -546,7 +530,6 @@ export default function GenerateTab() {
                                 </div>
                             </div>
 
-                            {/* Animation Speed Chips */}
                             <div className="flex items-center justify-between pt-0.5">
                                 <span className="text-[10px] text-ae-muted font-medium flex items-center gap-1">
                                     <Gauge size={11} className="text-ae-accent" />
@@ -575,7 +558,6 @@ export default function GenerateTab() {
                                 </div>
                             </div>
 
-                            {/* Typography & Color controls */}
                             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                                 <div>
                                     <span className="text-[10px] text-ae-muted mb-1 block font-medium">Font Family</span>
@@ -613,7 +595,6 @@ export default function GenerateTab() {
                                 </div>
                             </div>
 
-                            {/* Stroke & Shadow checkboxes */}
                             <div className="grid grid-cols-2 gap-2 pt-0.5">
                                 <div className="bg-ae-surface/50 border border-ae-border rounded p-2 flex items-center justify-between">
                                     <label className="flex items-center gap-1.5 cursor-pointer text-2xs font-medium text-ae-text">
@@ -659,7 +640,6 @@ export default function GenerateTab() {
                     )}
                 </div>
 
-                {/* Right (5 cols): Live Subtitle Animation Preview */}
                 <div className="lg:col-span-5 bg-black/30 border border-ae-border rounded-lg p-3.5 flex flex-col justify-between space-y-2.5">
                     <div className="flex items-center justify-between">
                         <div className="flex items-center gap-1.5 text-2xs font-semibold text-ae-muted uppercase tracking-wider">
@@ -692,7 +672,6 @@ export default function GenerateTab() {
                 </div>
             </div>
 
-            {/* Words per segment slider & presets */}
             <div className="bg-black/30 border border-ae-border rounded-lg p-3 space-y-2">
                 <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5 text-2xs font-semibold text-ae-muted uppercase tracking-wider">
@@ -739,7 +718,6 @@ export default function GenerateTab() {
                 </div>
             </div>
 
-            {/* Warning Message */}
             {warningMessage && (
                 <div className="p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-lg flex items-center gap-2 text-xs text-amber-300">
                     <AlertTriangle size={15} className="shrink-0 text-amber-400" />
@@ -747,7 +725,6 @@ export default function GenerateTab() {
                 </div>
             )}
 
-            {/* Progress Display */}
             {isProcessing && (
                 <div className="bg-black/40 border border-ae-border rounded-lg p-3 space-y-2">
                     <div className="flex items-center justify-between text-2xs font-medium">
@@ -775,7 +752,6 @@ export default function GenerateTab() {
                 </div>
             )}
 
-            {/* Generate Action Button */}
             <div className="pt-1">
                 <button
                     type="button"

@@ -3,10 +3,8 @@ import { createElement, useEffect, useRef, useState } from 'react';
 const MAX_TILE_BACKING_WIDTH = 8192;
 const MAX_TOTAL_BACKING_WIDTH = 262144;
 
-// Cache decoded audio buffers to prevent fetching and decoding the same file repeatedly
-export const audioBufferCache = new Map();
+const audioBufferCache = new Map();
 
-// Reuse a single AudioContext to prevent exceeding the browser's hardware limit (typically 6)
 let sharedAudioContext = null;
 const getAudioContext = () => {
     if (!sharedAudioContext) {
@@ -75,7 +73,6 @@ function WaveformTile({ peaks, sourceOffset, zoom, color, left, width, renderSca
 export default function AudioWaveform({ url, duration, sourceOffset, zoom, color = '#2D8CFF' }) {
     const [peaks, setPeaks] = useState(null);
 
-    // 1. Fetch and decode audio
     useEffect(() => {
         let isMounted = true;
         
@@ -91,9 +88,8 @@ export default function AudioWaveform({ url, duration, sourceOffset, zoom, color
                 const audioContext = getAudioContext();
                 const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
                 
-                // Calculate peaks (e.g., 100 peaks per second)
                 const samplesPerSecond = 100;
-                const channelData = audioBuffer.getChannelData(0); // Use first channel
+                const channelData = audioBuffer.getChannelData(0);
                 const totalSamples = channelData.length;
                 const sampleRate = audioBuffer.sampleRate;
                 const totalDuration = totalSamples / sampleRate;
@@ -110,7 +106,6 @@ export default function AudioWaveform({ url, duration, sourceOffset, zoom, color
                         const datum = Math.abs(channelData[idx]); 
                         if (datum > peak) peak = datum;
                     }
-                    // Store the absolute maximum for this chunk
                     computedPeaks[i] = peak;
                 }
 

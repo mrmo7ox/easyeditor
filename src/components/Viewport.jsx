@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, useCallback } from 'react'
+import { Gauge } from 'lucide-react'
 import useStore from '../store/useStore'
 import RenderEngine from '../engine/RenderEngine'
 import { getTextMetrics } from '../utils/textMetrics'
 import { generateId } from '../utils'
+import { createMediaLayer } from '../layers/MediaLayer'
 import { resolveTrackTransform, compToLayerLocal, toScaleArray } from '../hooks/resolveTrackTransform'
 import { createDragGesture } from '../hooks/dragGesture'
 import { writeTrackPropsAtTime } from '../hooks/keyframeValue'
@@ -10,6 +12,19 @@ import { getInterpolatedTransform } from '../utils/interpolation'
 
 const MAX_CANVAS_SIDE = 8192
 const MAX_CANVAS_AREA = 8192 * 4096
+const PREVIEW_RESOLUTIONS = [
+  { id: 'auto', label: 'Auto', factor: null },
+  { id: 'full', label: 'Full', factor: 1 },
+  { id: 'half', label: 'Half', factor: 1 / 2 },
+  { id: 'third', label: 'Third', factor: 1 / 3 },
+  { id: 'quarter', label: 'Quarter', factor: 1 / 4 },
+]
+
+function getPreviewScale(resolutionId, viewZoom, dpr) {
+  const resolution = PREVIEW_RESOLUTIONS.find(r => r.id === resolutionId)
+  if (!resolution?.factor) return viewZoom * dpr
+  return resolution.factor * Math.max(1, viewZoom) * dpr
+}
 const MIN_VIEW_ZOOM = 0.05
 const MAX_VIEW_ZOOM = 8
 
@@ -140,6 +155,7 @@ export default function Viewport() {
   const [viewPan, setViewPan] = useState({ x: 0, y: 0 })
   const [showGizmo, setShowGizmo] = useState(true)
   const [showGrid, setShowGrid] = useState(false)
+  const [previewResolution, setPreviewResolution] = useState('auto')
   const [isPanning, setIsPanning] = useState(false)
   const panStartRef = useRef(null)
 
@@ -179,7 +195,7 @@ export default function Viewport() {
     }
   }, [dpr])
 
-  const desiredBackingScale = Math.max(1, viewZoom) * dpr
+  const desiredBackingScale = getPreviewScale(previewResolution, viewZoom, dpr)
   const backingScale = Math.min(
     desiredBackingScale,
     MAX_CANVAS_SIDE / Math.max(compW, compH),
@@ -454,36 +470,7 @@ export default function Viewport() {
           const compX = (dropX - viewPan.x - rect.width / 2) / viewZoom + compW / 2;
           const compY = (dropY - viewPan.y - rect.height / 2) / viewZoom + compH / 2;
 
-          const duration = asset.type === 'image' ? 5 : (asset.duration || 5);
-
-          const r = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0');
-          const g = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0');
-          const b = Math.floor(Math.random() * 100 + 155).toString(16).padStart(2, '0');
-
-          const newTrack = {
-            id: 't' + Date.now(),
-            name: asset.name,
-            type: asset.type,
-            color: `#${r}${g}${b}`,
-            visible: true,
-            locked: false,
-            expanded: false,
-            motionBlur: false,
-            blendMode: 'source-over',
-            masks: [],
-            transform: {
-              position: { value: [compX, compY], keyframes: [] },
-              scale: { value: [100, 100], keyframes: [] },
-              rotation: { value: 0, keyframes: [] },
-              opacity: { value: 100, keyframes: [] }
-            },
-            clips: [{
-              id: 'c' + Date.now(),
-              assetId: asset.id,
-              start: currentTime,
-              duration: Math.max(0.1, duration),
-            }]
-          };
+          const newTrack = createMediaLayer(activeComp, asset, currentTime, { position: [compX, compY] });
           updateActiveComposition(comp => ({ ...comp, tracks: [newTrack, ...(comp.tracks || [])] }));
         }
       }
@@ -1074,6 +1061,17 @@ export default function Viewport() {
           title="Toggle Proportional Grid & Safe Zones"
         >Grid</button>
 
+        <label className="flex items-center gap-1 text-ae-muted" title="Preview resolution: lower is faster. Auto matches the screen. Export always renders at full quality.">
+          <Gauge size={12} />
+          <select
+            value={previewResolution}
+            onChange={e => setPreviewResolution(e.target.value)}
+            className="bg-[#1a1a1a] text-white text-[10px] border border-[#333] rounded outline-none cursor-pointer hover:border-[#858585] py-0.5 px-1"
+          >
+            {PREVIEW_RESOLUTIONS.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
+          </select>
+        </label>
+
         <div className="flex-1" />
         {activeComp && (
           <span className="text-xs font-mono font-semibold text-white/90">{activeComp.width} x {activeComp.height}</span>
@@ -1204,7 +1202,7 @@ export default function Viewport() {
                         setEditingTextTrackId(null);
                     }
                   }}
-                  onMouseDown={e => e.stopPropagation()} // Prevent canvas click
+                  onMouseDown={e => e.stopPropagation()}
                   onChange={(e) => updateTextProperty(gizmoTrack.id, 'text', e.target.value)}
                   value={opts.text}
                   style={{
@@ -1227,7 +1225,7 @@ export default function Viewport() {
                     border: '1px dashed #2D8CFF',
                     outline: 'none',
                     resize: 'none',
-                    minWidth: `${gizmoW + 20}px`, // padding so cursor fits comfortably
+                    minWidth: `${gizmoW + 20}px`,
                     minHeight: `${gizmoH + 20}px`,
                     overflow: 'visible',
                     whiteSpace: 'pre',

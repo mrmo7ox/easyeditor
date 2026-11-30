@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import useStore, { TAB_DEFINITIONS } from '../../store/useStore'
-import { Folder, Sliders, Monitor, Sparkles, Film, GripVertical, Layers, Type, AlignCenter, Music, Clapperboard, Video } from 'lucide-react'
+import { Folder, Sliders, Monitor, Sparkles, Film, GripVertical, Layers, Type, AlignCenter, Music, Clapperboard, Video, Youtube } from 'lucide-react'
 import AssetsPanel from '../AssetsPanel'
 import EffectControls from '../EffectControls'
 import CharacterPanel from '../CharacterPanel'
@@ -10,6 +10,7 @@ import EffectsBrowser from '../EffectsBrowser'
 import Timeline from '../Timeline'
 import RenderQueue from '../RenderQueue'
 import MediaLibraryPanel from '../MediaLibraryPanel'
+import YouTubeClipperPanel from '../YouTubeClipperPanel'
 
 const ICON_MAP = {
     Folder,
@@ -23,6 +24,7 @@ const ICON_MAP = {
     Music,
     Clapperboard,
     Video,
+    Youtube,
 };
 
 export default function DockPanel({ slotKey }) {
@@ -45,7 +47,6 @@ export default function DockPanel({ slotKey }) {
         accentColor: '#007acc'
     }
 
-    // Dynamic padding & text sizes based on density setting
     const densityClasses = {
         compact: 'px-2 py-0.5 text-[11px] gap-1',
         normal: 'px-3 py-1 text-2xs gap-1.5',
@@ -118,6 +119,7 @@ export default function DockPanel({ slotKey }) {
             case 'soundEffects': return <MediaLibraryPanel initialFilter="sfx" />
             case 'gifs': return <MediaLibraryPanel initialFilter="gifs" />
             case 'clips': return <MediaLibraryPanel initialFilter="videos" />
+            case 'youtube': return <YouTubeClipperPanel />
             default:
                 return (
                     <div className="p-4 text-center text-ae-muted text-2xs">
@@ -127,7 +129,6 @@ export default function DockPanel({ slotKey }) {
         }
     }
 
-    // Preset styling classes
     const getTabClasses = (tabId) => {
         const isActive = tabId === activeTabId
         const isHoveredTarget = tabId === dragOverTabId
@@ -148,7 +149,6 @@ export default function DockPanel({ slotKey }) {
                 ? ' text-ae-text border-b-2 font-semibold bg-ae-panel/50 '
                 : ' text-ae-muted hover:text-ae-text border-b-2 border-transparent hover:bg-ae-hover/40 ')
         } else {
-            // Default: 'ae-dark' (Adobe After Effects style)
             return base + (isActive
                 ? ' bg-ae-panel text-ae-text border-t-2 border-x border-ae-border rounded-t-sm font-semibold shadow-inner -mb-px z-10 '
                 : ' bg-ae-surface/70 text-ae-muted hover:text-ae-text hover:bg-ae-hover border-t border-x border-transparent rounded-t-sm ')
@@ -175,7 +175,6 @@ export default function DockPanel({ slotKey }) {
 
     return (
         <div className="w-full h-full flex flex-col bg-ae-bg overflow-hidden relative">
-            {/* TAB HEADER BAR */}
             <div
                 className={`flex items-center px-1 bg-ae-surface border-b border-ae-border shrink-0 overflow-x-auto custom-scrollbar transition-colors ${
                     isDragOverPanel ? 'bg-ae-accent/20 border-ae-accent' : ''
@@ -219,7 +218,6 @@ export default function DockPanel({ slotKey }) {
                 </div>
             </div>
 
-            {/* PANEL CONTENT AREA */}
             <div className="flex-1 min-h-0 min-w-0 overflow-hidden relative">
                 {activeTabId ? (
                     renderTabComponent(activeTabId)

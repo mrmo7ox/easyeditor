@@ -31,7 +31,6 @@ export default function CustomAlertDialog() {
 
     return (
         <>
-            {/* FLOATING TOAST NOTIFICATIONS (Top-Right) */}
             <div className="fixed top-10 right-4 z-[9999] flex flex-col gap-2 max-w-sm w-full pointer-events-none">
                 {toastNotifications.map(toast => (
                     <div
@@ -61,11 +60,9 @@ export default function CustomAlertDialog() {
                 ))}
             </div>
 
-            {/* CUSTOM CONFIRMATION MODAL */}
             {confirmDialog && (
                 <div className="fixed inset-0 z-[9999] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
                     <div className="bg-ae-panel border border-ae-border rounded-lg shadow-2xl max-w-md w-full flex flex-col overflow-hidden text-ae-text animate-in zoom-in-95 duration-150">
-                        {/* HEADER */}
                         <div className="h-10 px-4 bg-ae-surface border-b border-ae-border flex items-center justify-between shrink-0">
                             <div className="flex items-center gap-2 font-semibold text-xs">
                                 {confirmDialog.variant === 'danger' ? (
@@ -83,12 +80,10 @@ export default function CustomAlertDialog() {
                             </button>
                         </div>
 
-                        {/* BODY */}
                         <div className="p-5 text-xs text-ae-text/90 space-y-2 leading-relaxed">
                             <p>{confirmDialog.message}</p>
                         </div>
 
-                        {/* FOOTER */}
                         <div className="h-12 px-4 bg-ae-surface border-t border-ae-border flex items-center justify-end gap-2 shrink-0 text-2xs">
                             <button
                                 onClick={closeConfirmDialog}
