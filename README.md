@@ -59,3 +59,7 @@ npm run desktop:dev
 Projects are saved in `Documents/EasyEditor/Projects`.
 
 Releases are built by GitHub Actions for Windows, macOS and Linux when a `v*` tag is pushed.
+
+## License
+
+[MIT](LICENSE)

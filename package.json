@@ -124,5 +124,6 @@
     }
   },
   "description": "Motion graphics and video editor",
-  "author": "mrmo7ox"
+  "author": "mrmo7ox",
+  "license": "MIT"
 }
