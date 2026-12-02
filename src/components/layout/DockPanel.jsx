@@ -1,10 +1,11 @@
 import React, { useState } from 'react'
 import useStore, { TAB_DEFINITIONS } from '../../store/useStore'
-import { Folder, Sliders, Monitor, Sparkles, Film, GripVertical, Layers, Type, AlignCenter, Music, Clapperboard, Video, Youtube } from 'lucide-react'
+import { Folder, Sliders, Monitor, Sparkles, Film, GripVertical, Layers, Type, AlignCenter, Crosshair, Music, Clapperboard, Video, Youtube } from 'lucide-react'
 import AssetsPanel from '../AssetsPanel'
 import EffectControls from '../EffectControls'
 import CharacterPanel from '../CharacterPanel'
 import AlignPanel from '../AlignPanel'
+import AnchorPointPanel from '../AnchorPointPanel'
 import Viewport from '../Viewport'
 import EffectsBrowser from '../EffectsBrowser'
 import Timeline from '../Timeline'
@@ -17,6 +18,7 @@ const ICON_MAP = {
     Sliders,
     Type,
     AlignCenter,
+    Crosshair,
     Monitor,
     Sparkles,
     Film,
@@ -111,6 +113,7 @@ export default function DockPanel({ slotKey }) {
             case 'effectControls': return <EffectControls />
             case 'character': return <CharacterPanel />
             case 'align': return <AlignPanel />
+            case 'anchorPoint': return <AnchorPointPanel />
             case 'viewport': return <Viewport />
             case 'effectsBrowser': return <EffectsBrowser />
             case 'timeline': return <Timeline />

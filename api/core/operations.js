@@ -16,6 +16,7 @@ import * as model from './projectModel.js'
 import { prepareOutputPath, runRenderJob } from './render.js'
 import { validate } from './schema.js'
 import { API_GUIDE } from './guide.js'
+import { ANCHOR_KEYFRAME_MODES, ANCHOR_PRESETS } from '../../src/hooks/anchorPoint.js'
 
 const EASINGS = ['linear', 'hold', 'ease-in', 'ease-out', 'ease-in-out', 'bezier', 'bounce', 'elastic']
 
@@ -517,7 +518,7 @@ const OPERATIONS = [
   ...[
     [LAYER_TYPES.NULL, 'add_null_layer', 'Add an invisible null layer, useful as a parent to move several layers together.'],
     [LAYER_TYPES.ADJUSTMENT, 'add_adjustment_layer', 'Add an adjustment layer: its effects apply to every layer below it.'],
-    [LAYER_TYPES.CAMERA, 'add_camera_layer', 'Add a camera layer (position/rotation/zoom/fov change the view of the layers).']
+    [LAYER_TYPES.CAMERA, 'add_camera_layer', 'Add a camera layer for the layers below it. position, rotation and zoom move the view of every layer; positionZ, rotationX and rotationY dolly, tilt and pan around 3D layers with parallax.']
   ].map(([type, name, description]) => ({
     name,
     description,
@@ -548,6 +549,18 @@ const OPERATIONS = [
     run: (input, services) => withComp(services, input, (comp) => model.summarizeLayer(model.updateLayer(comp, input.layerId, input)))
   },
   {
+    name: 'set_anchor_point',
+    description: 'Move the point a layer rotates and scales around without moving the layer on screen (like the Anchor Point panel). Use preset to snap it to a corner, an edge middle or the center of the visible layer (masks included), or anchor for an exact point in layer pixels relative to the layer center. keyframeMode decides what happens when position or anchorPoint are animated: insert adds keyframes at time, modify shifts every existing keyframe.',
+    inputSchema: object({
+      ...layerTarget,
+      preset: { type: 'string', enum: Object.keys(ANCHOR_PRESETS) },
+      anchor: { ...S.vec2, description: '[x, y] in layer pixels relative to the layer center ([0, 0] is the center)' },
+      time: { ...S.seconds, description: 'Composition time used for the layer bounds and for inserted keyframes (default 0)' },
+      keyframeMode: { type: 'string', enum: ANCHOR_KEYFRAME_MODES, default: 'insert' }
+    }, ['projectId', 'layerId']),
+    run: (input, services) => withComp(services, input, (comp, project) => model.setAnchorPoint(comp, project.data.assets, input.layerId, input))
+  },
+  {
     name: 'move_layer',
     description: 'Reorder a layer in the stack (0 = top).',
     inputSchema: object({ ...layerTarget, index: S.index }, ['projectId', 'layerId', 'index']),
@@ -561,6 +574,34 @@ const OPERATIONS = [
     description: 'Duplicate a layer with its keyframes, effects and masks.',
     inputSchema: object(layerTarget, ['projectId', 'layerId']),
     run: (input, services) => withComp(services, input, (comp) => model.summarizeLayer(model.duplicateLayer(comp, input.layerId)))
+  },
+  {
+    name: 'copy_layers',
+    description: 'Copy one or more layers (with keyframes, effects, masks and parenting between them) into the same or another composition, like copy and paste in the editor. The copies keep their names and timing.',
+    inputSchema: object({
+      projectId: S.projectId,
+      layerIds: { type: 'array', items: S.layerId, minItems: 1, maxItems: 200, description: 'Layers to copy, from the source composition' },
+      fromCompositionId: { ...S.compositionId, description: 'Composition the layers are in. Defaults to the active composition.' },
+      toCompositionId: { ...S.compositionId, description: 'Composition to paste into. Defaults to the source composition.' },
+      index: { ...S.index, description: 'Stack position for the pasted block, 0 = top (default)' }
+    }, ['projectId', 'layerIds']),
+    run: (input, services) => services.repo.mutate(input.projectId, (project) => {
+      const source = model.getComposition(project.data, input.fromCompositionId)
+      const target = input.toCompositionId ? model.getComposition(project.data, input.toCompositionId) : source
+      const { layers, skipped } = model.copyLayers(project.data, source, target, input.layerIds, input.index)
+      return { compositionId: target.id, layers: layers.map(layer => model.summarizeLayer(layer)), skipped }
+    })
+  },
+  {
+    name: 'reset_layer',
+    description: 'Reset a layer to its original values: transform (anchor point, position, scale, rotation, opacity, plus 3D and camera lens properties) and/or effects (every control back to its default). Reset properties lose their keyframes.',
+    inputSchema: object({
+      ...layerTarget,
+      transform: { type: 'boolean', default: false, description: 'Reset the transform properties' },
+      effects: { type: 'boolean', default: false, description: 'Reset effect controls to their defaults' },
+      instanceIds: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 120 }, minItems: 1, maxItems: 100, description: 'Only reset these effect instances (with effects: true). Omit to reset every effect.' }
+    }, ['projectId', 'layerId']),
+    run: (input, services) => withComp(services, input, (comp) => model.summarizeLayer(model.resetLayer(comp, input.layerId, input)))
   },
   {
     name: 'delete_layer',
@@ -611,17 +652,34 @@ const OPERATIONS = [
     name: 'add_effect',
     description: 'Add an effect (from list_effects) or a text animation (from list_text_animations) to a layer, optionally with parameters. Returns the instanceId used for update_effect.',
     inputSchema: object({ ...layerTarget, effectId: { type: 'string', minLength: 1, maxLength: 100 }, params: effectParams, index: { type: 'integer', minimum: 0 } }, ['projectId', 'layerId', 'effectId']),
-    run: (input, services) => withLayer(services, input, (track) => {
-      const effect = model.addEffect(track, input)
+    run: (input, services) => withLayer(services, input, (track, comp) => {
+      const effect = model.addEffect(track, input, comp)
       return { instanceId: String(effect.instanceId), effectId: effect.id, name: effect.name }
+    })
+  },
+  {
+    name: 'copy_effects',
+    description: 'Copy effects (with their settings and keyframes) from one layer onto one or more layers, in the same or another composition. Effects that do not fit a target (text animations on non-text layers, audio effects on visual layers) are skipped.',
+    inputSchema: object({
+      projectId: S.projectId,
+      fromLayerId: S.layerId,
+      instanceIds: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 120 }, minItems: 1, maxItems: 100, description: 'Effect instanceIds to copy. Omit to copy every effect on the layer.' },
+      toLayerIds: { type: 'array', items: S.layerId, minItems: 1, maxItems: 200 },
+      fromCompositionId: { ...S.compositionId, description: 'Composition of the source layer. Defaults to the active composition.' },
+      toCompositionId: { ...S.compositionId, description: 'Composition of the target layers. Defaults to the source composition.' }
+    }, ['projectId', 'fromLayerId', 'toLayerIds']),
+    run: (input, services) => services.repo.mutate(input.projectId, (project) => {
+      const source = model.getComposition(project.data, input.fromCompositionId)
+      const target = input.toCompositionId ? model.getComposition(project.data, input.toCompositionId) : source
+      return { compositionId: target.id, layers: model.copyEffects(source, input.fromLayerId, input.instanceIds, target, input.toLayerIds) }
     })
   },
   {
     name: 'update_effect',
     description: 'Change effect parameters, static or animated.',
     inputSchema: object({ ...layerTarget, instanceId: { type: 'string', minLength: 1, maxLength: 120 }, params: effectParams }, ['projectId', 'layerId', 'instanceId', 'params']),
-    run: (input, services) => withLayer(services, input, (track) => {
-      const effect = model.updateEffect(track, input.instanceId, input.params)
+    run: (input, services) => withLayer(services, input, (track, comp) => {
+      const effect = model.updateEffect(track, input.instanceId, input.params, comp)
       return { instanceId: String(effect.instanceId), effectId: effect.id }
     })
   },
@@ -642,7 +700,7 @@ const OPERATIONS = [
   },
   {
     name: 'add_mask',
-    description: 'Add a mask (rect, ellipse or bezier path) that clips the layer. Coordinates are layer-local pixels. Mask position/size/expansion become animatable properties mask_<maskId>_x|y|width|height|expansion.',
+    description: 'Add a mask (rect, ellipse or bezier path) that clips the layer. Coordinates are layer-local pixels. Mask position/size/expansion become animatable properties mask_<maskId>_x|y|width|height|expansion, and rect masks also get mask_<maskId>_roundness (corner radius in px).',
     inputSchema: object({ ...layerTarget, ...shapePathSchema.properties, color: S.color }, ['projectId', 'layerId', 'type']),
     run: (input, services) => withLayer(services, input, (track) => {
       const mask = model.addMask(track, input)
@@ -651,7 +709,7 @@ const OPERATIONS = [
   },
   {
     name: 'update_mask',
-    description: 'Change a mask (static x, y, width, height, expansion, roundness or path points). Animate with set_keyframes on mask_<maskId>_<key>.',
+    description: 'Change a mask (static x, y, width, height, expansion, roundness or path points). roundness is the corner radius in px and applies to rect masks only. Animate with set_keyframes on mask_<maskId>_<key>.',
     inputSchema: object({
       ...layerTarget,
       maskId: { type: 'string', minLength: 1, maxLength: 120 },

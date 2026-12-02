@@ -1,7 +1,12 @@
-import { createElement, useEffect, useRef, useState } from 'react';
+import { createElement, useEffect, useMemo, useRef, useState } from 'react';
+import { renderOfflineAudioMix } from '../../engine/offlineAudioMix';
+import { getCompositionAudioSignature } from '../../utils/timelineAudio';
 
 const MAX_TILE_BACKING_WIDTH = 8192;
 const MAX_TOTAL_BACKING_WIDTH = 262144;
+const MAX_CACHED_WAVEFORMS = 60;
+const COMPOSITION_WAVEFORM_SAMPLE_RATE = 8000;
+const COMPOSITION_WAVEFORM_DEBOUNCE_MS = 400;
 
 const audioBufferCache = new Map();
 
@@ -70,57 +75,89 @@ function WaveformTile({ peaks, sourceOffset, zoom, color, left, width, renderSca
     );
 }
 
-export default function AudioWaveform({ url, duration, sourceOffset, zoom, color = '#2D8CFF' }) {
+function computePeaks(audioBuffer) {
+    const samplesPerSecond = 100;
+    const channels = Array.from({ length: audioBuffer.numberOfChannels }, (_, c) => audioBuffer.getChannelData(c));
+    const totalSamples = audioBuffer.length;
+    const totalDuration = totalSamples / audioBuffer.sampleRate;
+    const numPeaks = Math.max(1, Math.ceil(totalDuration * samplesPerSecond));
+    const step = Math.max(1, Math.floor(totalSamples / numPeaks));
+    const data = new Float32Array(numPeaks);
+
+    for (let i = 0; i < numPeaks; i++) {
+        let peak = 0;
+        const end = Math.min(totalSamples, (i + 1) * step);
+        for (const channelData of channels) {
+            for (let idx = i * step; idx < end; idx++) {
+                const datum = Math.abs(channelData[idx]);
+                if (datum > peak) peak = datum;
+            }
+        }
+        data[i] = Math.min(1, peak);
+    }
+    return { data, samplesPerSecond, duration: totalDuration };
+}
+
+const loadUrlPeaks = async (url) => {
+    const response = await fetch(url);
+    const arrayBuffer = await response.arrayBuffer();
+    return computePeaks(await getAudioContext().decodeAudioData(arrayBuffer));
+};
+
+const loadCompositionPeaks = async (assets, compositionId) => {
+    const comp = assets.find(a => a.id === compositionId);
+    const mix = await renderOfflineAudioMix({
+        assets,
+        rootCompId: compositionId,
+        workArea: [0, comp?.duration || 0],
+        fps: 30,
+        sampleRate: COMPOSITION_WAVEFORM_SAMPLE_RATE,
+    });
+    return mix ? computePeaks(mix) : null;
+};
+
+const rememberPeaks = (key, peaks) => {
+    audioBufferCache.set(key, peaks);
+    if (audioBufferCache.size > MAX_CACHED_WAVEFORMS) audioBufferCache.delete(audioBufferCache.keys().next().value);
+};
+
+export default function AudioWaveform({ url, composition = null, duration, sourceOffset, zoom, color = '#2D8CFF' }) {
     const [peaks, setPeaks] = useState(null);
+    const compositionId = composition?.id;
+    const compositionAssets = composition?.assets;
+    const compositionKey = useMemo(
+        () => (compositionId ? `comp:${compositionId}:${getCompositionAudioSignature(compositionAssets, compositionId)}` : null),
+        [compositionId, compositionAssets]
+    );
+    const cacheKey = compositionKey ?? url;
+    const compositionRef = useRef(composition);
+    compositionRef.current = composition;
 
     useEffect(() => {
         let isMounted = true;
-        
+        if (!cacheKey) return undefined;
+        if (audioBufferCache.has(cacheKey)) {
+            setPeaks(audioBufferCache.get(cacheKey));
+            return undefined;
+        }
+
         const loadAudio = async () => {
-            if (audioBufferCache.has(url)) {
-                setPeaks(audioBufferCache.get(url));
-                return;
-            }
-
             try {
-                const response = await fetch(url);
-                const arrayBuffer = await response.arrayBuffer();
-                const audioContext = getAudioContext();
-                const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
-                
-                const samplesPerSecond = 100;
-                const channelData = audioBuffer.getChannelData(0);
-                const totalSamples = channelData.length;
-                const sampleRate = audioBuffer.sampleRate;
-                const totalDuration = totalSamples / sampleRate;
-                const numPeaks = Math.ceil(totalDuration * samplesPerSecond);
-                
-                const step = Math.floor(totalSamples / numPeaks);
-                const computedPeaks = new Float32Array(numPeaks);
-                
-                for (let i = 0; i < numPeaks; i++) {
-                    let peak = 0;
-                    for (let j = 0; j < step; j++) {
-                        const idx = (i * step) + j;
-                        if (idx >= totalSamples) break;
-                        const datum = Math.abs(channelData[idx]); 
-                        if (datum > peak) peak = datum;
-                    }
-                    computedPeaks[i] = peak;
-                }
-
-                audioBufferCache.set(url, { data: computedPeaks, samplesPerSecond, duration: totalDuration });
-                if (isMounted) {
-                    setPeaks(audioBufferCache.get(url));
-                }
+                const current = compositionRef.current;
+                const loaded = current ? await loadCompositionPeaks(current.assets, current.id) : await loadUrlPeaks(url);
+                rememberPeaks(cacheKey, loaded);
+                if (isMounted) setPeaks(loaded);
             } catch (err) {
                 console.error("Failed to generate audio waveform:", err);
             }
         };
 
-        loadAudio();
-        return () => { isMounted = false; };
-    }, [url]);
+        const timer = setTimeout(loadAudio, compositionKey ? COMPOSITION_WAVEFORM_DEBOUNCE_MS : 0);
+        return () => {
+            isMounted = false;
+            clearTimeout(timer);
+        };
+    }, [cacheKey, compositionKey, url]);
 
     const totalWidth = Math.max(0, duration * zoom);
     const pixelRatio = window.devicePixelRatio || 1;

@@ -1,4 +1,4 @@
-import { isRTL, processBiDiText } from './arabicShaper';
+import { isRTL, processBiDiText } from './arabicShaper.js';
 
 let tempCanvas = null;
 let tempCtx = null;

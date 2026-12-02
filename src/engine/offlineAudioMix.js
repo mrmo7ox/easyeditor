@@ -1,5 +1,5 @@
 import { getInterpolatedTransform } from '../utils/interpolation';
-import { buildAudioEffectChain, updateAudioEffectChain } from '../utils/audioEffects';
+import { buildAudioEffectChain, updateAudioEffectChain, getAudioEffects, combineAudioStages } from '../utils/audioEffects';
 import {
   resolveClipSourceTime,
   hasSoloTrack,
@@ -60,7 +60,7 @@ function reverseAudioBuffer(ctx, buffer) {
 
 function collectAudioLeaves(assets, rootCompId, workArea, step) {
   const leaves = [];
-  const visit = (compId, toLocal, window, gainAt, depth) => {
+  const visit = (compId, toLocal, window, gainAt, audioStages, depth) => {
     if (depth > MAX_COMP_DEPTH) return;
     const comp = assets.find((a) => a.id === compId && a.type === 'composition');
     if (!comp) return;
@@ -83,18 +83,19 @@ function collectAudioLeaves(assets, rootCompId, workArea, step) {
         };
         const sourceAt = (t) => resolveClipSourceTime(track.transform, clip, toLocal(t), track.reverse === true);
         const layerGainAt = (t) => gainAt(t) * getTrackVolumeFactor(track, toLocal(t));
+        const layerStages = [{ effects: getAudioEffects(track), track, toLocal }, ...audioStages].filter((stage) => stage.effects.length > 0);
 
         findActiveIntervals(isActive, window[0], window[1], step).forEach((interval) => {
           if (isComposition) {
-            visit(asset.id, (t) => Math.max(0, sourceAt(t)), interval, layerGainAt, depth + 1);
+            visit(asset.id, (t) => Math.max(0, sourceAt(t)), interval, layerGainAt, layerStages, depth + 1);
           } else {
-            leaves.push({ asset, track, interval, sourceAt, gainAt: layerGainAt, toLocal });
+            leaves.push({ asset, track, interval, sourceAt, gainAt: layerGainAt, audioStages: layerStages });
           }
         });
       });
     });
   };
-  visit(rootCompId, (t) => t, workArea, () => 1, 0);
+  visit(rootCompId, (t) => t, workArea, () => 1, [], 0);
   return leaves;
 }
 
@@ -113,7 +114,11 @@ function scheduleLeaf(ctx, leaf, buffers, workStart, step) {
   source.connect(gain);
 
   let lastNode = gain;
-  const audioEffects = (leaf.track.effects || []).filter((e) => e.id.startsWith('audio-'));
+  const effectsAt = (t) => combineAudioStages(leaf.audioStages.map((stage) => ({
+    effects: stage.effects,
+    transform: getInterpolatedTransform(stage.track.transform, stage.toLocal(t)),
+  })));
+  const { effects: audioEffects } = effectsAt(start);
   const chainNodes = audioEffects.length > 0 ? buildAudioEffectChain(ctx, audioEffects) : null;
   if (chainNodes) {
     gain.connect(chainNodes.input);
@@ -138,7 +143,8 @@ function scheduleLeaf(ctx, leaf, buffers, workStart, step) {
     else if (Math.abs(gainValue - lastGain) > 1e-6) gain.gain.linearRampToValueAtTime(gainValue, at);
     lastGain = gainValue;
     if (chainNodes) {
-      updateAudioEffectChain(ctx, chainNodes, audioEffects, getInterpolatedTransform(leaf.track.transform, leaf.toLocal(t)), true, at);
+      const { effects, transform } = effectsAt(t);
+      updateAudioEffectChain(ctx, chainNodes, effects, transform, true, at);
     }
   }
 
@@ -147,14 +153,14 @@ function scheduleLeaf(ctx, leaf, buffers, workStart, step) {
   return true;
 }
 
-export async function renderOfflineAudioMix({ assets, rootCompId, workArea, fps }) {
+export async function renderOfflineAudioMix({ assets, rootCompId, workArea, fps, sampleRate = SAMPLE_RATE }) {
   const OfflineContextClass = window.OfflineAudioContext || window.webkitOfflineAudioContext;
   if (!OfflineContextClass) return null;
 
   const workStart = workArea[0];
   const workDuration = Math.max(0.1, workArea[1] - workArea[0]);
   const step = 1 / (fps || 30);
-  const ctx = new OfflineContextClass(2, Math.ceil(workDuration * SAMPLE_RATE), SAMPLE_RATE);
+  const ctx = new OfflineContextClass(2, Math.ceil(workDuration * sampleRate), sampleRate);
   const leaves = collectAudioLeaves(assets, rootCompId, [workStart, workStart + workDuration], step);
   if (leaves.length === 0) return null;
 

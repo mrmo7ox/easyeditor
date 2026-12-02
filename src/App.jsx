@@ -41,6 +41,14 @@ const shouldIgnoreGlobalShortcut = (e) => {
   return isAnyModalOpen(useStore.getState());
 }
 
+const getSelectedEffect = () => {
+  const state = useStore.getState();
+  const selected = state.selectedEffect;
+  if (!selected) return null;
+  const track = state.getActiveComposition()?.tracks?.find(t => t.id === selected.trackId);
+  return track?.effects?.some(effect => String(effect.instanceId) === selected.instanceId) ? selected : null;
+}
+
 class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
@@ -204,9 +212,16 @@ function App() {
       if (e.key === '-' || e.code === 'Minus' || e.code === 'NumpadSubtract') { dispatchZoom(0.8); return true; }
       if (e.code === 'Digit0' || e.code === 'Numpad0') { window.dispatchEvent(new CustomEvent('viewport-zoom-fit')); return true; }
       if (e.code === 'KeyA') { useStore.getState().selectAllTracks(); return true; }
+      if (e.code === 'KeyC' && useStore.getState().selectedMaskId) { useStore.getState().copyMask(); return true; }
+      if (e.code === 'KeyC' && getSelectedEffect()) { const { trackId, instanceId } = getSelectedEffect(); useStore.getState().copyTrackEffects(trackId, [instanceId]); return true; }
+      if (e.code === 'KeyC') { useStore.getState().copySelectedLayers(); return true; }
+      if (e.code === 'KeyV' && useStore.getState().clipboardMask && useStore.getState().selectedTrack) { useStore.getState().pasteMask(); return true; }
+      if (e.code === 'KeyV' && useStore.getState().clipboardEffects && useStore.getState().selectedTrack) { useStore.getState().pasteTrackEffects(); return true; }
+      if (e.code === 'KeyV' && useStore.getState().clipboardLayers) { useStore.getState().pasteLayers(); return true; }
       if (e.code === 'KeyZ') { if (e.shiftKey) redo(); else undo(); return true; }
       if (e.code === 'KeyY') { redo(); return true; }
       if (e.code === 'KeyK' || (e.shiftKey && e.code === 'KeyD')) { splitSelectedLayers(); return true; }
+      if (e.code === 'KeyD') { useStore.getState().duplicateSelectedLayers(); return true; }
       return false;
     };
 
@@ -231,6 +246,7 @@ function App() {
         state.addToast(`Work Area End set to ${state.currentTime.toFixed(2)}s`, 'info', 'Work Area');
         return true;
       }
+      if (e.code === shortcuts.revealAnchorPoint) { revealTrackProperty("anchorPoint"); return true; }
       if (e.code === shortcuts.revealPosition) { revealTrackProperty("position"); return true; }
       if (e.code === shortcuts.revealScale) { revealTrackProperty("scale"); return true; }
       if (e.code === shortcuts.revealRotation) { revealTrackProperty("rotation"); return true; }

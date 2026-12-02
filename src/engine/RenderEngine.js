@@ -1,5 +1,6 @@
 import { getInterpolatedTransform } from '../utils/interpolation';
-import { buildAudioEffectChain, updateAudioEffectChain } from '../utils/audioEffects';
+import { getAnchorPoint } from '../hooks/resolveTrackTransform';
+import { buildAudioEffectChain, updateAudioEffectChain, getAudioEffects, combineAudioStages } from '../utils/audioEffects';
 import {
   resolveClipSourceTime,
   findActiveClip,
@@ -24,7 +25,9 @@ import { recordFrameTime } from './renderStats';
 import { VideoFrameReader } from './videoFrameReader';
 import { drawModel, getReadyModel, preloadModel } from './modelRenderer';
 import { isModelAnimated } from '../models/modelOptions';
-import { createProjector, drawWarpedImage, estimateProjectedScale, getFocalLength, isThreeDLayer } from './layer3d';
+import { collectParticleSourceIds, isParticleSourceCandidate, trackUsesParticleCamera } from './particleSources';
+import { createCamera, createProjector, drawWarpedImage, estimateProjectedScale, getFocalLength, isThreeDLayer } from './layer3d';
+import { createDepthOfField, getLayerDepthBlur } from './cameraDepth';
 
 export { resolveClipSourceTime };
 
@@ -36,6 +39,8 @@ const CANVAS_CACHE_PRUNE_INTERVAL = 120;
 const CANVAS_CACHE_MAX_IDLE_FRAMES = 600;
 const MIN_PLAYBACK_RATE = 0.0625;
 const MAX_PLAYBACK_RATE = 16;
+const CROP_PREVIEW_ALPHA = 0.3;
+const PARTICLE_SOURCE_MAX_SIZE = 1024;
 
 function clamp01(value) {
   return Math.max(0, Math.min(1, value));
@@ -106,18 +111,8 @@ function applyLayerMatrix(ctx, comp, transform) {
   ctx.translate(x, y);
   ctx.rotate(((transform.rotation ?? 0) * Math.PI) / 180);
   ctx.scale(scale[0] / 100, scale[1] / 100);
-}
-
-function applyCameraMatrix(ctx, comp, camTransform) {
-  const compCenterX = comp.width / 2 || 960;
-  const compCenterY = comp.height / 2 || 540;
-  const camPos = camTransform.position ?? [compCenterX, compCenterY];
-  const fovFactor = 50 / (camTransform.fov || 50);
-  const camScale = ((camTransform.zoom ?? 100) / 100) * fovFactor;
-  ctx.translate(compCenterX, compCenterY);
-  ctx.scale(camScale, camScale);
-  ctx.rotate(-((camTransform.rotation ?? 0) * Math.PI) / 180);
-  ctx.translate(-camPos[0], -camPos[1]);
+  const [anchorX, anchorY] = getAnchorPoint(transform);
+  ctx.translate(-anchorX, -anchorY);
 }
 
 function getLayerSize(track, clip, asset, comp, mediaEl) {
@@ -164,7 +159,11 @@ function isLayerMoving(resolveTransform, trackId, time, blurDuration) {
   if (typeof sA === 'number') sA = [sA, sA];
   let sB = tB.scale ?? [100, 100];
   if (typeof sB === 'number') sB = [sB, sB];
+  const aA = getAnchorPoint(tA);
+  const aB = getAnchorPoint(tB);
   return (
+    Math.abs(aA[0] - aB[0]) > 0.1 ||
+    Math.abs(aA[1] - aB[1]) > 0.1 ||
     Math.abs((tA.position?.[0] ?? 0) - (tB.position?.[0] ?? 0)) > 0.1 ||
     Math.abs((tA.position?.[1] ?? 0) - (tB.position?.[1] ?? 0)) > 0.1 ||
     Math.abs(sA[0] - sB[0]) > 0.1 ||
@@ -251,6 +250,7 @@ export default class RenderEngine {
     if (this.publishMediaElements) window.__mediaElements = this.publishedMedia;
 
     this.render = this.render.bind(this);
+    this.particleSourceStack = new Set();
     this.getScratchCanvas = (slot, width, height) => this.getCachedCanvas(`scratch:${slot}`, width, height);
     this.getReadbackCanvas = (width, height) => this.getCachedCanvas('scratch:readback', width, height, true);
   }
@@ -418,9 +418,10 @@ export default class RenderEngine {
       if (!comp) return;
       const tracks = comp.tracks || [];
       const soloActive = hasSoloTrack(tracks);
+      const particleSourceIds = collectParticleSourceIds(tracks, compTime);
 
       tracks.forEach((track) => {
-        const visible = parent.visible && isTrackVisible(track, soloActive);
+        const visible = parent.visible && (isTrackVisible(track, soloActive) || particleSourceIds.has(track.id));
         const audible = parent.audible && isTrackAudible(track, soloActive);
         if (!visible && !audible) return;
         const clip = findActiveClip(track, compTime);
@@ -439,8 +440,10 @@ export default class RenderEngine {
           reversed: parent.reversed !== (track.reverse === true),
         };
 
+        const audioStages = [{ effects: getAudioEffects(track), transform }, ...parent.audioStages].filter((stage) => stage.effects.length > 0);
+
         if (asset.type === 'composition') {
-          visit(asset.id, Math.max(0, sourceTime), key, layerState, depth + 1);
+          visit(asset.id, Math.max(0, sourceTime), key, { ...layerState, audioStages }, depth + 1);
         } else if (asset.url && (asset.type === 'video' || asset.type === 'audio' || (asset.type === 'image' && visible))) {
           instances.push({
             ...layerState,
@@ -449,12 +452,13 @@ export default class RenderEngine {
             track,
             transform,
             sourceTime,
+            audioStages,
             audible: audible && asset.type !== 'image',
           });
         }
       });
     };
-    visit(rootCompId, time, rootCompId, { visible: true, audible: true, volume: 1, rate: 1, reversed: false }, 0);
+    visit(rootCompId, time, rootCompId, { visible: true, audible: true, volume: 1, rate: 1, reversed: false, audioStages: [] }, 0);
     return instances;
   }
 
@@ -519,7 +523,7 @@ export default class RenderEngine {
 
   routeInstanceAudio(instance, mediaEl, isPlaying) {
     const gainValue = instance.audible && !instance.reversed ? instance.volume : 0;
-    const audioEffects = (instance.track.effects || []).filter((e) => e.id.startsWith('audio-'));
+    const { effects: audioEffects, transform: effectTransform } = combineAudioStages(instance.audioStages);
     const needsGraph = audioEffects.length > 0 || this.mediaAudioNodes.has(instance.key);
     const audioContext = needsGraph ? this.ensureAudioContext() : null;
 
@@ -565,7 +569,7 @@ export default class RenderEngine {
     }
 
     if (nodes.chainNodes && audioEffects.length > 0) {
-      updateAudioEffectChain(audioContext, nodes.chainNodes, audioEffects, instance.transform, false);
+      updateAudioEffectChain(audioContext, nodes.chainNodes, audioEffects, effectTransform, false);
     }
     nodes.masterGain.gain.setTargetAtTime(gainValue, audioContext.currentTime, 0.01);
     mediaEl.muted = false;
@@ -783,14 +787,21 @@ export default class RenderEngine {
     const soloActive = hasSoloTrack(tracks);
     const resolveTransform = createTransformResolver(comp, tracks);
     const cameraIndex = tracks.findIndex((t) => isCameraTrack(t) && t.visible !== false);
-    const focal = getFocalLength(comp, cameraIndex !== -1 ? resolveTransform(tracks[cameraIndex].id, time) : null);
+    const cameraTransform = cameraIndex !== -1 ? resolveTransform(tracks[cameraIndex].id, time) : null;
+    const focal = getFocalLength(comp, cameraTransform);
+    const camera = cameraTransform ? createCamera(comp, cameraTransform) : null;
+    const depthOfField = createDepthOfField(cameraTransform, focal);
+    const particleSources = {
+      has: (trackId) => tracks.some((t) => t.id === trackId && isParticleSourceCandidate(t)),
+      render: (trackId) => this.renderParticleSource(frame, comp, path, trackId, time, depth, resolveTransform, particleSources),
+    };
     let cameraApplied = false;
 
     for (let i = tracks.length - 1; i >= 0; i--) {
       if (cameraIndex !== -1) {
         if (i > cameraIndex && !cameraApplied) {
           ctx.save();
-          applyCameraMatrix(ctx, comp, resolveTransform(tracks[cameraIndex].id, time));
+          ctx.transform(camera.matrix.a, camera.matrix.b, camera.matrix.c, camera.matrix.d, camera.matrix.e, camera.matrix.f);
           cameraApplied = true;
         } else if (i <= cameraIndex && cameraApplied) {
           ctx.restore();
@@ -801,19 +812,15 @@ export default class RenderEngine {
       const track = tracks[i];
       if (!isTrackVisible(track, soloActive)) continue;
       if (track.type === 'null' || track.type === 'camera') continue;
-      const clip = findActiveClip(track, time);
-      if (!clip || clip.isNull || clip.isCamera) continue;
-      const asset = clip.assetId ? frame.assets.find((a) => a.id === clip.assetId) : null;
-      if (asset?.type === 'audio') continue;
-
-      const key = getMediaInstanceKey(path, track, clip);
-      const mediaEl = this.decodedFrames.get(key) || this.mediaElements.get(key) || null;
-      const [width, height] = getLayerSize(track, clip, asset, comp, mediaEl);
-      const layer = { track, clip, asset, comp, key, mediaEl, width, height, focal };
+      const layerCamera = cameraApplied ? camera : null;
+      const particleCamera = layerCamera && trackUsesParticleCamera(track, time) ? { camera: layerCamera, focal, depthOfField } : null;
       const transform = resolveTransform(track.id, time);
+      const depthBlur = layerCamera && isThreeDLayer(track) ? getLayerDepthBlur(depthOfField, transform, comp, focal, particleCamera ? null : layerCamera) : 0;
+      const layer = this.buildLayer(frame, comp, path, track, time, { focal, camera: particleCamera ? null : layerCamera, particleCamera, particleSources, depthBlur });
+      if (!layer) continue;
 
       try {
-        if (track.type === 'adjustment' || clip.isAdjustment) {
+        if (track.type === 'adjustment' || layer.clip.isAdjustment) {
           this.drawAdjustmentLayer(ctx, layer, transform, time);
         } else if (!this.drawMotionBlurredLayer(frame, ctx, layer, transform, time, resolveTransform, depth)) {
           this.drawLayer(frame, ctx, layer, transform, time, depth);
@@ -824,6 +831,32 @@ export default class RenderEngine {
     }
 
     if (cameraApplied) ctx.restore();
+  }
+
+  buildLayer(frame, comp, path, track, time, context) {
+    const clip = findActiveClip(track, time);
+    if (!clip || clip.isNull || clip.isCamera) return null;
+    const asset = clip.assetId ? frame.assets.find((a) => a.id === clip.assetId) : null;
+    if (asset?.type === 'audio') return null;
+    const key = getMediaInstanceKey(path, track, clip);
+    const mediaEl = this.decodedFrames.get(key) || this.mediaElements.get(key) || null;
+    const [width, height] = getLayerSize(track, clip, asset, comp, mediaEl);
+    return { track, clip, asset, comp, key, mediaEl, width, height, focal: null, camera: null, particleCamera: null, particleSources: null, depthBlur: 0, ...context };
+  }
+
+  renderParticleSource(frame, comp, path, trackId, time, depth, resolveTransform, particleSources) {
+    if (this.particleSourceStack.has(trackId)) return null;
+    const track = (comp.tracks || []).find((t) => t.id === trackId);
+    if (!isParticleSourceCandidate(track)) return null;
+    const layer = this.buildLayer(frame, comp, path, track, time, { particleSources });
+    if (!layer || layer.clip.isAdjustment) return null;
+    const deviceScale = Math.min(1, PARTICLE_SOURCE_MAX_SIZE / Math.max(layer.width, layer.height, 1));
+    this.particleSourceStack.add(trackId);
+    try {
+      return this.renderIsolatedLayer(frame, layer, resolveTransform(trackId, time), time, depth, deviceScale)?.canvas ?? null;
+    } finally {
+      this.particleSourceStack.delete(trackId);
+    }
   }
 
   drawLayer(frame, ctx, layer, transform, time, depth) {
@@ -838,6 +871,10 @@ export default class RenderEngine {
   }
 
   paintPlacedLayer(frame, ctx, layer, transform, time, depth, sharedRender = null) {
+    if (layer.particleCamera) {
+      const { a, b, c, d, e, f } = layer.particleCamera.camera.inverseMatrix;
+      ctx.transform(a, b, c, d, e, f);
+    }
     if (isThreeDLayer(layer.track)) {
       this.paintThreeDLayer(frame, ctx, layer, transform, time, depth, sharedRender);
       return;
@@ -856,14 +893,14 @@ export default class RenderEngine {
   }
 
   paintThreeDLayer(frame, ctx, layer, transform, time, depth, sharedRender) {
-    const { track, comp, focal } = layer;
-    const baseMatrix = ctx.getTransform();
-    const baseScale = getDevicePixelScale(ctx);
-    const deviceScale = baseScale * estimateProjectedScale(transform, focal);
+    const { track, comp, focal, camera } = layer;
+    const baseMatrix = camera ? ctx.getTransform().multiply(camera.inverseMatrix) : ctx.getTransform();
+    const baseScale = Math.sqrt(Math.abs(baseMatrix.a * baseMatrix.d - baseMatrix.b * baseMatrix.c));
+    const deviceScale = baseScale * estimateProjectedScale(transform, focal, camera);
     if (!(deviceScale > 1e-6)) return;
     const rendered = this.getIsolatedRender(frame, layer, transform, time, depth, deviceScale, sharedRender);
     if (!rendered) return;
-    const project = createProjector(transform, comp, focal);
+    const project = createProjector(transform, comp, focal, camera);
     const halfW = rendered.fullW / 2;
     const halfH = rendered.fullH / 2;
     const corners = [[-halfW, -halfH], [halfW, -halfH], [halfW, halfH], [-halfW, halfH]].map(([x, y]) => project(x, y));
@@ -873,7 +910,14 @@ export default class RenderEngine {
       baseMatrix.b * x + baseMatrix.d * y + baseMatrix.f,
     ]);
     applyDropShadow(ctx, track, transform, baseScale);
+    if (layer.depthBlur > 0) ctx.filter = `blur(${layer.depthBlur * baseScale}px)`;
     drawWarpedImage(ctx, rendered.canvas, quad);
+  }
+
+  isCropPreviewLayer(track) {
+    if (this.isHeadless) return false;
+    const { selectedMaskId } = this.getState();
+    return !!selectedMaskId && !!track.masks?.some(m => m.id === selectedMaskId);
   }
 
   paintLayer(frame, ctx, layer, transform, time, depth, sharedRender) {
@@ -881,6 +925,13 @@ export default class RenderEngine {
     const localTime = time - (clip.start || 0);
     const deviceScale = getDevicePixelScale(ctx);
     if (!(deviceScale > 1e-6)) return;
+
+    if (this.isCropPreviewLayer(track)) {
+      ctx.save();
+      ctx.globalAlpha *= CROP_PREVIEW_ALPHA;
+      this.drawLayerContent(frame, ctx, layer, transform, time, localTime, deviceScale, depth);
+      ctx.restore();
+    }
 
     const isolate = asset?.type === 'composition' || layerNeedsIsolation(track, transform);
     if (!isolate) {
@@ -951,6 +1002,8 @@ export default class RenderEngine {
       denoiseFrames: this.denoiseFrames,
       getScratchCanvas: this.getScratchCanvas,
       getReadbackCanvas: this.getReadbackCanvas,
+      particleSources: layer.particleSources,
+      particleCamera: layer.particleCamera,
     });
 
     return { canvas: layerCanvas, fullW, fullH };

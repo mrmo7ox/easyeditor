@@ -11,12 +11,15 @@ import { LAYER_TYPES } from '../layers/LayerTypes';
 import { getInterpolatedValue, findKeyframeIndexAtTime } from '../utils/interpolation';
 import { generateId, revokeMediaUrl } from '../utils';
 import { resolveClipSourceTime } from '../engine/trackTiming';
-import { withThreeDProperties } from '../engine/layer3d';
-import { LAYER_EFFECTS } from '../effects/layer-effects';
+import { THREE_D_PROPERTY_DEFAULTS, withThreeDProperties } from '../engine/layer3d';
+import { getEffectControls } from '../effects/effectControls';
+import { withCameraDepthProperties } from '../engine/cameraDepth';
 import { PHONE_CAMERA_PRESET_METADATA, reusableMetadata } from '../engine/exportMetadata';
-import { isPlainObject, regenerateTrackKeyframeIds, shiftTrackKeyframeTimes, toPropertyObject, applyPropertyValueAtTime, clearOrphanedParents, removeAssetReferences, removeEmptyTracks } from './projectData';
+import { detachMask, ensureMaskProperties, getMaskProperties, getMaskPropKey } from '../hooks/maskProperties';
+import { DEFAULT_ANCHOR_POINT } from '../hooks/resolveTrackTransform';
+import { isPlainObject, regenerateTrackKeyframeIds, shiftTrackKeyframeTimes, toPropertyObject, applyPropertyValueAtTime, clearOrphanedParents, removeAssetReferences, removeEmptyTracks, cloneTrackWithNewIds, prepareLayersForPaste, buildEffectClipboard, applyEffectClipboard, resetTrackTransform, resetTrackEffects } from './projectData';
 
-const DEFAULT_SHORTCUTS = { playPause: 'Space', nextKeyframe: 'KeyK', prevKeyframe: 'KeyJ', easyEase: 'F9', deleteKeyframes: 'Delete', splitLayer: 'KeyC', workAreaStart: 'KeyB', workAreaEnd: 'KeyN', revealPosition: 'KeyP', revealScale: 'KeyS', revealRotation: 'KeyR', revealOpacity: 'KeyT', revealAnimated: 'KeyU' };
+const DEFAULT_SHORTCUTS = { playPause: 'Space', nextKeyframe: 'KeyK', prevKeyframe: 'KeyJ', easyEase: 'F9', deleteKeyframes: 'Delete', splitLayer: 'KeyC', workAreaStart: 'KeyB', workAreaEnd: 'KeyN', revealAnchorPoint: 'KeyA', revealPosition: 'KeyP', revealScale: 'KeyS', revealRotation: 'KeyR', revealOpacity: 'KeyT', revealAnimated: 'KeyU' };
 
 const DEFAULT_RENDER_PRESETS = [
     { id: 'preset_web_1080p', name: 'Web 1080p (MP4)', format: 'mp4', resScale: 1.0, bitrate: 10000000, qualityPreset: 'standard', exportAlpha: false },
@@ -127,6 +130,8 @@ const buildProjectResetState = (id, name) => ({
     selectedClip: null,
     selectedTrack: null,
     selectedTrackIds: [],
+    selectedMaskId: null,
+    selectedEffect: null,
     selectedKeyframes: [],
     currentTime: 0,
     isPlaying: false,
@@ -145,21 +150,18 @@ const buildProjectResetState = (id, name) => ({
 });
 
 const withCurrentEffectControls = (effect) => {
-    const definition = LAYER_EFFECTS.find(def => def.id === effect?.id);
-    if (!definition) return effect;
-    const existingControls = Array.isArray(effect.controls) ? effect.controls : [];
-    const existingIds = new Set(existingControls.map(c => c.id));
-    const missingControls = definition.controls.filter(c => !existingIds.has(c.id));
-    return missingControls.length ? { ...effect, controls: [...existingControls, ...missingControls] } : effect;
+    const controls = getEffectControls(effect);
+    return controls === effect?.controls ? effect : { ...effect, controls };
 };
 
-const sanitizeLoadedTrack = (track) => Array.isArray(track?.effects)
-    ? { ...track, effects: track.effects.map(withCurrentEffectControls) }
-    : track;
+const sanitizeLoadedTrack = (track, comp) => {
+    const withEffects = Array.isArray(track?.effects) ? { ...track, effects: track.effects.map(withCurrentEffectControls) } : track;
+    return withEffects?.type === 'camera' ? { ...withEffects, transform: withCameraDepthProperties(withEffects.transform, comp) } : withEffects;
+};
 
 const sanitizeLoadedComposition = (comp) => ({
     ...comp,
-    tracks: Array.isArray(comp.tracks) ? comp.tracks.map(sanitizeLoadedTrack) : []
+    tracks: Array.isArray(comp.tracks) ? comp.tracks.map(track => sanitizeLoadedTrack(track, comp)) : []
 });
 
 const sanitizeLoadedAssets = (assets) => Array.isArray(assets)
@@ -217,11 +219,14 @@ const getCaptionSelectionPatch = (state, trackIds) => {
     return { captionStudioSelectedSegmentIds: captionIds };
 };
 
+const KEYFRAMEABLE_FALLBACKS = { anchorPoint: DEFAULT_ANCHOR_POINT, ...THREE_D_PROPERTY_DEFAULTS };
+
 export const TAB_DEFINITIONS = {
     assets: { id: 'assets', label: 'Project Assets', iconName: 'Folder' },
     effectControls: { id: 'effectControls', label: 'Effect Controls', iconName: 'Sliders' },
     character: { id: 'character', label: 'Character', iconName: 'Type' },
     align: { id: 'align', label: 'Align', iconName: 'AlignCenter' },
+    anchorPoint: { id: 'anchorPoint', label: 'Anchor Point', iconName: 'Crosshair' },
     viewport: { id: 'viewport', label: 'Composition', iconName: 'Monitor' },
     effectsBrowser: { id: 'effectsBrowser', label: 'Effects & Presets', iconName: 'Sparkles' },
     timeline: { id: 'timeline', label: 'Timeline', iconName: 'Film' },
@@ -238,7 +243,7 @@ export const DEFAULT_WORKSPACE_LAYOUT = {
         leftSlot: { tabs: ['assets'], activeTab: 'assets' },
         leftCenterSlot: { tabs: ['effectControls', 'character'], activeTab: 'effectControls' },
         centerSlot: { tabs: ['viewport'], activeTab: 'viewport' },
-        rightSlot: { tabs: ['effectsBrowser', 'align', 'mediaLibrary', 'youtube'], activeTab: 'effectsBrowser' },
+        rightSlot: { tabs: ['effectsBrowser', 'align', 'anchorPoint', 'mediaLibrary', 'youtube'], activeTab: 'effectsBrowser' },
         bottomSlot: { tabs: ['timeline'], activeTab: 'timeline' },
     },
     sizes: {
@@ -367,7 +372,11 @@ const useStore = create((set, get) => ({
     selectedClip: null,
     selectedTrack: null,
     selectedTrackIds: [],
+    selectedMaskId: null,
+    selectedEffect: null,
     clipboardEffects: null,
+    clipboardMask: null,
+    clipboardLayers: null,
     recentEffectIds: [],
     lastSavedAt: null,
     hasUnsavedChanges: false,
@@ -756,11 +765,14 @@ const useStore = create((set, get) => ({
         }
         return { selectedClip: clipInfo, ...extra };
     }),
+    setSelectedMaskId: (maskId) => set({ selectedMaskId: maskId }),
     setSelectedTrack: (id) => set((state) => {
         const ids = id ? [id] : [];
         return {
             selectedTrack: id,
             selectedTrackIds: ids,
+            selectedMaskId: null,
+            selectedEffect: null,
             ...getCaptionSelectionPatch(state, ids)
         };
     }),
@@ -769,6 +781,8 @@ const useStore = create((set, get) => ({
         return {
             selectedTrack: id,
             selectedTrackIds: ids,
+            selectedMaskId: null,
+            selectedEffect: null,
             selectedClip: null,
             selectedKeyframes: [],
             ...getCaptionSelectionPatch(state, ids)
@@ -779,6 +793,8 @@ const useStore = create((set, get) => ({
         return {
             selectedTrackIds: validIds,
             selectedTrack: validIds.length > 0 ? validIds[validIds.length - 1] : null,
+            selectedMaskId: null,
+            selectedEffect: null,
             selectedClip: null,
             selectedKeyframes: [],
             ...getCaptionSelectionPatch(state, validIds)
@@ -789,6 +805,8 @@ const useStore = create((set, get) => ({
             return {
                 selectedTrack: null,
                 selectedTrackIds: [],
+                selectedMaskId: null,
+                selectedEffect: null,
                 selectedClip: null,
                 selectedKeyframes: [],
                 ...getCaptionSelectionPatch(state, [])
@@ -806,6 +824,8 @@ const useStore = create((set, get) => ({
         return {
             selectedTrackIds: newIds,
             selectedTrack: newSelectedTrack,
+            selectedMaskId: null,
+            selectedEffect: null,
             selectedClip: null,
             selectedKeyframes: [],
             ...getCaptionSelectionPatch(state, newIds)
@@ -831,6 +851,7 @@ const useStore = create((set, get) => ({
         return {
             selectedTrackIds: rangeIds,
             selectedTrack: trackId,
+            selectedEffect: null,
             selectedClip: null,
             selectedKeyframes: [],
             ...getCaptionSelectionPatch(state, rangeIds)
@@ -1011,87 +1032,202 @@ const useStore = create((set, get) => ({
             markers: (comp.markers || []).filter(m => m.id !== markerId)
         }));
     },
-    copyTrackEffects: (trackId) => {
+    resetLayerTransforms: (trackIds) => {
+        const comp = get().getActiveComposition();
+        const ids = new Set(trackIds || []);
+        const targets = (comp?.tracks || []).filter(t => ids.has(t.id) && t.type !== 'audio');
+        if (targets.length === 0) {
+            get().setStatusMessage('Select a layer to reset');
+            return;
+        }
+        get().commitHistory(targets.length > 1 ? 'Reset Transforms' : 'Reset Transform');
+        get().updateActiveComposition(current => ({
+            ...current,
+            tracks: current.tracks.map(t => targets.some(target => target.id === t.id) ? resetTrackTransform(t, current) : t)
+        }));
+        get().setStatusMessage(targets.length > 1 ? `Reset transform on ${targets.length} layers` : 'Reset transform');
+    },
+    resetLayerEffects: (trackIds, instanceIds = null) => {
+        const comp = get().getActiveComposition();
+        const ids = new Set(trackIds || []);
+        const wanted = instanceIds ? new Set(instanceIds.map(String)) : null;
+        const targets = (comp?.tracks || []).filter(t => ids.has(t.id) && (t.effects || []).some(e => !wanted || wanted.has(String(e.instanceId))));
+        if (targets.length === 0) {
+            get().setStatusMessage('No effects to reset');
+            return;
+        }
+        get().commitHistory(instanceIds?.length === 1 ? 'Reset Effect' : 'Reset Effects');
+        get().updateActiveComposition(current => ({
+            ...current,
+            tracks: current.tracks.map(t => targets.some(target => target.id === t.id) ? resetTrackEffects(t, instanceIds) : t)
+        }));
+        get().setStatusMessage(instanceIds?.length === 1 ? 'Reset effect to default values' : 'Reset effects to default values');
+    },
+    selectEffect: (trackId, instanceId) => set({ selectedEffect: trackId && instanceId ? { trackId, instanceId: String(instanceId) } : null }),
+    copyTrackEffects: (trackId, instanceIds = null) => {
         const activeComp = get().getActiveComposition();
         if (!activeComp) return;
         const targetId = trackId || get().selectedTrack;
         const track = activeComp.tracks?.find(t => t.id === targetId);
-        if (!track || !track.effects || track.effects.length === 0) {
+        const clipboard = buildEffectClipboard(track, instanceIds);
+        const { effects } = clipboard;
+        if (effects.length === 0) {
             get().setStatusMessage('No effects to copy');
             return;
         }
 
-        const clonedEffects = JSON.parse(JSON.stringify(track.effects));
-        const effectTransformProps = {};
-
-        if (track.transform) {
-            clonedEffects.forEach(eff => {
-                const prefix = `effect_${String(eff.instanceId)}_`;
-                const params = {};
-                Object.keys(track.transform).forEach(key => {
-                    if (key.startsWith(prefix)) {
-                        params[key.slice(prefix.length)] = JSON.parse(JSON.stringify(track.transform[key]));
-                    }
-                });
-                effectTransformProps[String(eff.instanceId)] = params;
-            });
+        set({ clipboardEffects: clipboard, clipboardLayers: null, clipboardMask: null });
+        get().setStatusMessage(effects.length > 1 ? `Copied ${effects.length} effects` : `Copied effect: ${effects[0].name}`);
+    },
+    duplicateSelectedLayers: () => {
+        const { selectedTrackIds, selectedTrack, getActiveComposition, updateActiveComposition, commitHistory, setStatusMessage } = get();
+        const tracks = getActiveComposition()?.tracks || [];
+        const requestedIds = (selectedTrackIds && selectedTrackIds.length > 0) ? selectedTrackIds : [selectedTrack].filter(Boolean);
+        const sources = tracks.filter(t => requestedIds.includes(t.id));
+        if (sources.length === 0) {
+            setStatusMessage('Select a layer to duplicate');
+            return;
         }
 
-        set({
-            clipboardEffects: {
-                effects: clonedEffects,
-                effectTransformProps
-            }
+        const copiesBySourceId = new Map(sources.map(source => [source.id, cloneTrackWithNewIds(source)]));
+        copiesBySourceId.forEach(copy => {
+            if (copiesBySourceId.has(copy.parentId)) copy.parentId = copiesBySourceId.get(copy.parentId).id;
         });
-        get().setStatusMessage(`Copied ${clonedEffects.length} effect(s)`);
+
+        commitHistory(sources.length > 1 ? 'Duplicate Layers' : 'Duplicate Layer');
+        updateActiveComposition(comp => ({
+            ...comp,
+            tracks: comp.tracks.flatMap(t => copiesBySourceId.has(t.id) ? [copiesBySourceId.get(t.id), t] : [t])
+        }));
+        get().setSelectedTrackIds([...copiesBySourceId.values()].map(copy => copy.id));
+        setStatusMessage(sources.length > 1 ? `Duplicated ${sources.length} layers` : 'Duplicated layer');
     },
-    pasteTrackEffects: (targetTrackId) => {
+    copySelectedLayers: () => {
+        const { selectedTrackIds, selectedTrack, getActiveComposition, setStatusMessage } = get();
+        const requestedIds = (selectedTrackIds && selectedTrackIds.length > 0) ? selectedTrackIds : [selectedTrack].filter(Boolean);
+        const sources = (getActiveComposition()?.tracks || []).filter(t => requestedIds.includes(t.id));
+        if (sources.length === 0) {
+            setStatusMessage('Select a layer to copy');
+            return;
+        }
+        set({ clipboardLayers: JSON.parse(JSON.stringify(sources)), clipboardMask: null, clipboardEffects: null });
+        setStatusMessage(sources.length > 1 ? `Copied ${sources.length} layers` : 'Copied layer');
+    },
+    pasteLayers: () => {
+        const { clipboardLayers, selectedTrackIds, selectedTrack, getActiveComposition, updateActiveComposition, commitHistory, setStatusMessage, assets } = get();
+        const comp = getActiveComposition();
+        if (!comp) return;
+        if (!clipboardLayers?.length) {
+            setStatusMessage('No layers in clipboard to paste');
+            return;
+        }
+        const { layers, skipped } = prepareLayersForPaste(clipboardLayers, comp, assets);
+        if (layers.length === 0) {
+            setStatusMessage('Nothing to paste: the copied layers would nest this composition in itself or their media was deleted');
+            return;
+        }
+        const tracks = comp.tracks || [];
+        const requestedIds = (selectedTrackIds && selectedTrackIds.length > 0) ? selectedTrackIds : [selectedTrack].filter(Boolean);
+        const selectedIndexes = requestedIds.map(id => tracks.findIndex(t => t.id === id)).filter(index => index >= 0);
+        const insertAt = selectedIndexes.length ? Math.min(...selectedIndexes) : 0;
+
+        commitHistory(layers.length > 1 ? 'Paste Layers' : 'Paste Layer');
+        updateActiveComposition(current => {
+            const currentTracks = current.tracks || [];
+            return { ...current, tracks: [...currentTracks.slice(0, insertAt), ...layers, ...currentTracks.slice(insertAt)] };
+        });
+        get().setSelectedTrackIds(layers.map(layer => layer.id));
+        const pastedLabel = layers.length > 1 ? `Pasted ${layers.length} layers` : 'Pasted layer';
+        setStatusMessage(skipped ? `${pastedLabel}, skipped ${skipped} that could not be pasted here` : pastedLabel);
+    },
+    copyMask: (trackId) => {
+        const tracks = get().getActiveComposition()?.tracks || [];
+        const { selectedMaskId } = get();
+        const track = trackId
+            ? tracks.find(t => t.id === trackId)
+            : tracks.find(t => t.masks?.some(m => m.id === selectedMaskId));
+        const masks = track?.masks || [];
+        const mask = masks.find(m => m.id === selectedMaskId) || masks[masks.length - 1];
+        if (!mask) {
+            get().setStatusMessage('Select a mask to copy');
+            return;
+        }
+        const properties = {};
+        getMaskProperties(mask).forEach(({ suffix }) => {
+            const prop = track.transform?.[getMaskPropKey(mask.id, suffix)];
+            if (prop !== undefined) properties[suffix] = JSON.parse(JSON.stringify(prop));
+        });
+        set({ clipboardMask: { mask: JSON.parse(JSON.stringify(mask)), properties }, clipboardLayers: null, clipboardEffects: null });
+        get().setStatusMessage('Copied mask');
+    },
+    pasteMask: (targetTrackId) => {
+        const clipboard = get().clipboardMask;
+        if (!clipboard) {
+            get().setStatusMessage('No mask in clipboard to paste');
+            return;
+        }
+        const tracks = get().getActiveComposition()?.tracks || [];
+        const selectedTrackIds = get().selectedTrackIds || [];
+        const requestedIds = targetTrackId && !selectedTrackIds.includes(targetTrackId)
+            ? [targetTrackId]
+            : (selectedTrackIds.length > 0 ? selectedTrackIds : [get().selectedTrack].filter(Boolean));
+        const targetIds = requestedIds.filter(id => tracks.some(t => t.id === id && !t.locked));
+        if (targetIds.length === 0) {
+            get().setStatusMessage('Select an unlocked layer to paste the mask on');
+            return;
+        }
+
+        get().commitHistory('Paste Mask');
+        get().updateActiveComposition(comp => ({
+            ...comp,
+            tracks: comp.tracks.map(t => {
+                if (!targetIds.includes(t.id)) return t;
+                const mask = { ...JSON.parse(JSON.stringify(clipboard.mask)), id: generateId('mask_') };
+                const maskTransform = {};
+                Object.entries(clipboard.properties).forEach(([suffix, prop]) => {
+                    maskTransform[getMaskPropKey(mask.id, suffix)] = JSON.parse(JSON.stringify(prop));
+                });
+                regenerateTrackKeyframeIds({ transform: maskTransform });
+                return ensureMaskProperties({ ...t, masks: [...(t.masks || []), mask], transform: { ...(t.transform || {}), ...maskTransform } }, mask);
+            })
+        }));
+
+        if (targetIds.length === 1 && get().selectedTrack !== targetIds[0]) get().setSelectedTrack(targetIds[0]);
+        get().setStatusMessage(targetIds.length > 1 ? `Pasted mask on ${targetIds.length} layers` : 'Pasted mask');
+    },
+    pasteTrackEffects: (targetTrackId, { onlyTarget = false } = {}) => {
         const clipboard = get().clipboardEffects;
-        if (!clipboard || !clipboard.effects || clipboard.effects.length === 0) {
+        if (!clipboard?.effects?.length) {
             get().setStatusMessage('No effects in clipboard to paste');
             return;
         }
 
         const selectedTrackIds = get().selectedTrackIds || [];
-        const targetIds = (targetTrackId && selectedTrackIds.includes(targetTrackId) && selectedTrackIds.length > 1)
-            ? selectedTrackIds
-            : [targetTrackId || get().selectedTrack].filter(Boolean);
+        const targetIds = targetTrackId
+            ? (!onlyTarget && selectedTrackIds.includes(targetTrackId) && selectedTrackIds.length > 1 ? selectedTrackIds : [targetTrackId])
+            : (selectedTrackIds.length > 0 ? selectedTrackIds : [get().selectedTrack].filter(Boolean));
+        const targets = (get().getActiveComposition()?.tracks || []).filter(t => targetIds.includes(t.id));
+        if (targets.length === 0) {
+            get().setStatusMessage('Select a layer to paste effects onto');
+            return;
+        }
 
-        if (targetIds.length === 0) return;
-        get().commitHistory('Paste Effects');
+        const results = new Map(targets.map(t => [t.id, applyEffectClipboard(t, clipboard)]));
+        const pastedCount = [...results.values()].reduce((sum, result) => sum + result.pasted.length, 0);
+        const skippedCount = [...results.values()].reduce((sum, result) => sum + result.skipped, 0);
+        if (pastedCount === 0) {
+            get().setStatusMessage('Those effects do not work on the selected layer type');
+            return;
+        }
 
-        get().updateActiveComposition(comp => {
-            const updatedTracks = comp.tracks.map(t => {
-                if (!targetIds.includes(t.id)) return t;
+        get().commitHistory(pastedCount > 1 ? 'Paste Effects' : 'Paste Effect');
+        get().updateActiveComposition(comp => ({
+            ...comp,
+            tracks: comp.tracks.map(t => results.get(t.id)?.pasted.length ? results.get(t.id).track : t)
+        }));
 
-                const newTransformProps = {};
-                const pastedEffects = clipboard.effects.map(eff => {
-                    const newInstanceId = generateId('eff_');
-                    const params = clipboard.effectTransformProps?.[String(eff.instanceId)] || {};
-                    Object.entries(params).forEach(([paramName, val]) => {
-                        newTransformProps[`effect_${newInstanceId}_${paramName}`] = JSON.parse(JSON.stringify(val));
-                    });
-                    return {
-                        ...JSON.parse(JSON.stringify(eff)),
-                        instanceId: newInstanceId
-                    };
-                });
-                regenerateTrackKeyframeIds({ transform: newTransformProps });
-
-                return {
-                    ...t,
-                    effects: [...(t.effects || []), ...pastedEffects],
-                    transform: {
-                        ...(t.transform || {}),
-                        ...newTransformProps
-                    }
-                };
-            });
-
-            return { ...comp, tracks: updatedTracks };
-        });
-
-        get().setStatusMessage(`Pasted ${clipboard.effects.length} effect(s)`);
+        const pastedLabel = pastedCount > 1 ? `Pasted ${pastedCount} effects` : 'Pasted effect';
+        get().setStatusMessage(skippedCount > 0 ? `${pastedLabel}, skipped ${skippedCount} that do not fit the layer type` : pastedLabel);
     },
     setIsPlaying: (isPlaying) => set({ isPlaying, lastTimeUpdate: performance.now() }),
     playFromStart: () => set(state => ({
@@ -1611,14 +1747,15 @@ const useStore = create((set, get) => ({
 
     toggleKeyframe: (trackId, propKey) => {
         const comp = get().getActiveComposition();
-        if (comp?.tracks?.find(t => t.id === trackId)?.transform?.[propKey] === undefined) return;
+        const fallbackValue = KEYFRAMEABLE_FALLBACKS[propKey];
+        if (comp?.tracks?.find(t => t.id === trackId)?.transform?.[propKey] === undefined && fallbackValue === undefined) return;
         get().commitHistory('Toggle Keyframe');
         const { currentTime, updateActiveComposition } = get();
         updateActiveComposition(comp => ({
             ...comp,
             tracks: comp.tracks.map(t => {
                 if (t.id === trackId) {
-                    const newProp = toPropertyObject(t.transform?.[propKey]);
+                    const newProp = toPropertyObject(t.transform?.[propKey], fallbackValue);
                     const time = currentTime;
                     const existingIdx = findKeyframeIndexAtTime(newProp.keyframes, time);
 
@@ -1639,16 +1776,25 @@ const useStore = create((set, get) => ({
     reorderTrack: (draggedIndex, targetIndex) => {
         if (draggedIndex === targetIndex) return;
         const comp = get().getActiveComposition();
-        if (!comp || !comp.tracks || draggedIndex < 0 || targetIndex < 0 || draggedIndex >= comp.tracks.length || targetIndex >= comp.tracks.length) return;
+        if (!comp || !comp.tracks || draggedIndex < 0 || targetIndex < 0 || draggedIndex >= comp.tracks.length || targetIndex > comp.tracks.length) return;
 
-        get().commitHistory('Reorder Tracks');
+        const draggedId = comp.tracks[draggedIndex].id;
+        const isDropAtEnd = targetIndex === comp.tracks.length;
+        const targetId = isDropAtEnd ? null : comp.tracks[targetIndex].id;
+        const selectedIds = get().selectedTrackIds || [];
+        const movingIds = new Set(selectedIds.length > 1 && selectedIds.includes(draggedId) ? selectedIds : [draggedId]);
+        if (targetId && movingIds.has(targetId)) return;
+
+        get().commitHistory(movingIds.size > 1 ? 'Reorder Layers' : 'Reorder Tracks');
         set(state => {
             if (!state.activeCompositionId) return state;
             const comp = state.assets.find(a => a.id === state.activeCompositionId);
             if (!comp) return state;
-            const tracks = [...(comp.tracks || [])];
-            const [dragged] = tracks.splice(draggedIndex, 1);
-            if (dragged) tracks.splice(targetIndex, 0, dragged);
+            const allTracks = comp.tracks || [];
+            const movingBlock = allTracks.filter(t => movingIds.has(t.id));
+            const remaining = allTracks.filter(t => !movingIds.has(t.id));
+            const insertAt = isDropAtEnd ? remaining.length : remaining.findIndex(t => t.id === targetId) + (targetIndex > draggedIndex ? 1 : 0);
+            const tracks = [...remaining.slice(0, insertAt), ...movingBlock, ...remaining.slice(insertAt)];
             return { assets: state.assets.map(a => a.id === comp.id ? { ...a, tracks } : a) };
         })
     },
@@ -1896,6 +2042,19 @@ const useStore = create((set, get) => ({
         if (selectedKeyframes.length > 0) { deleteSelectedKeyframes(); return; }
 
         const tracks = getActiveComposition()?.tracks || [];
+
+        const { selectedMaskId } = get();
+        const maskTrack = selectedMaskId ? tracks.find(t => t.masks?.some(m => m.id === selectedMaskId)) : null;
+        if (maskTrack) {
+            if (maskTrack.locked) { setStatusMessage('Cannot delete a mask on a locked layer'); return; }
+            commitHistory('Delete Mask');
+            updateActiveComposition(comp => ({
+                ...comp,
+                tracks: comp.tracks.map(t => t.id === maskTrack.id ? detachMask({ ...t, transform: { ...t.transform } }, selectedMaskId) : t)
+            }));
+            set({ selectedMaskId: null });
+            return;
+        }
 
         if (selectedClip) {
             const clipTrack = tracks.find(t => t.clips?.some(c => c.id === selectedClip.clipId));

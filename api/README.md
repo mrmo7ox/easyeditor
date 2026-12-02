@@ -48,9 +48,9 @@ curl -X POST http://127.0.0.1:47615/v1/operations/create_project ^
 | Projects | `list_projects`, `create_project`, `get_project`, `rename_project`, `delete_project` |
 | Compositions | `create_composition`, `update_composition`, `delete_composition`, `set_active_composition`, `add_marker` |
 | Media | `import_media`, `import_psd`, `import_model`, `delete_asset`, `probe_youtube`, `import_youtube`, `add_media_layer` |
-| Layers | `add_text_layer`, `add_solid_layer`, `add_shape_layer`, `add_model_layer`, `add_null_layer`, `add_adjustment_layer`, `add_camera_layer`, `update_layer`, `move_layer`, `duplicate_layer`, `delete_layer`, `get_layer` |
+| Layers | `add_text_layer`, `add_solid_layer`, `add_shape_layer`, `add_model_layer`, `add_null_layer`, `add_adjustment_layer`, `add_camera_layer`, `update_layer`, `set_anchor_point`, `move_layer`, `duplicate_layer`, `copy_layers`, `reset_layer`, `delete_layer`, `get_layer` |
 | Animation | `set_property`, `set_keyframes`, `clear_keyframes`, `apply_animation_preset` |
-| Effects | `add_effect`, `update_effect`, `remove_effect`, `reorder_effects` |
+| Effects | `add_effect`, `update_effect`, `copy_effects`, `remove_effect`, `reorder_effects` |
 | Masks | `add_mask`, `update_mask`, `remove_mask` |
 | Output | `render_frame`, `export_video` (optional `metadata`: SEO tags, or `profile: "phone"` for iPhone-style QuickTime camera tags) |
 

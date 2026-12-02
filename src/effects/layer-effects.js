@@ -330,7 +330,16 @@ export const LAYER_EFFECTS = [
       { id: "opacity", label: "Opacity (%)", type: "number", min: 0, max: 100, default: 100 },
       { id: "burstTime", label: "Burst Time (s)", type: "number", min: 0, max: 600, default: 0 },
       { id: "seed", label: "Random Seed", type: "number", min: 0, max: 9999, default: 1 },
-      { id: "keepLayer", label: "Keep Layer Content", type: "checkbox", default: 0 }
+      { id: "keepLayer", label: "Keep Layer Content", type: "checkbox", default: 0 },
+      { id: "sources", label: "Source Layers (Shape: file)", type: "layers", default: "" },
+      { id: "positionX", label: "Position X", type: "number", min: -20000, max: 20000, default: 0 },
+      { id: "positionY", label: "Position Y", type: "number", min: -20000, max: 20000, default: 0 },
+      { id: "positionZ", label: "Position Z", type: "number", min: -20000, max: 20000, default: 0 },
+      { id: "rotationX", label: "Field Rotation X", type: "number", min: -3600, max: 3600, default: 0 },
+      { id: "rotationY", label: "Field Rotation Y", type: "number", min: -3600, max: 3600, default: 0 },
+      { id: "fieldDepth", label: "Z Depth (px)", type: "number", min: 0, max: 50000, default: 0 },
+      { id: "loopDepth", label: "Loop Z (Fly-Through)", type: "checkbox", default: 0 },
+      { id: "useCamera", label: "Use Comp Camera", type: "checkbox", default: 0 }
     ]
   },
   {

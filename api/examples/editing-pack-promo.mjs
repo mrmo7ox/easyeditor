@@ -127,7 +127,7 @@ await keys(title, 'position', [[12.3, [960, 720], 'ease-in-out'], [12.65, [960, 
 
 const burst = await solid(mainId, '#ffffff', { name: 'File Burst', start: 10.45, duration: 4.4 })
 await run('update_layer', { projectId, layerId: burst.id, motionBlur: true })
-await effect(burst, 'particles', { mode: 'burst', shape: 'file', count: 120, size: 46, sizeVariation: 55, speed: 1700, spin: 260, tumble: 1, depth: 85, color: '#cfcfcf', color2Mix: 0, seed: 11 })
+await effect(burst, 'particles', { mode: 'burst', shape: 'square', count: 120, size: 46, sizeVariation: 55, speed: 1700, spin: 260, tumble: 1, depth: 85, color: '#cfcfcf', color2Mix: 0, seed: 11 })
 await solid(mainId, '#ffffff', { name: 'White', start: 10.45, duration: 5.3 })
 
 console.log('Building shots 5-6: video wall...')

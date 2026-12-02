@@ -1,5 +1,9 @@
 import { LAYER_TYPES, LAYER_META, makeDefaultTransform } from './LayerTypes.js'
 import { generateId } from '../utils.js'
+import { withThreeDProperties } from '../engine/layer3d.js'
+import { withCameraDepthProperties } from '../engine/cameraDepth.js'
+
+export const CAMERA_LENS_DEFAULTS = { fov: 50, zoom: 100 }
 
 export function createCameraLayer(comp) {
     return {
@@ -21,10 +25,10 @@ export function createCameraLayer(comp) {
             duration: comp?.duration ?? 10,
             isCamera: true,
         }],
-        transform: {
+        transform: withCameraDepthProperties(withThreeDProperties({
             ...makeDefaultTransform(comp?.width, comp?.height),
-            fov:  { value: 50,  keyframes: [] },
-            zoom: { value: 100, keyframes: [] },
-        },
+            fov:  { value: CAMERA_LENS_DEFAULTS.fov,  keyframes: [] },
+            zoom: { value: CAMERA_LENS_DEFAULTS.zoom, keyframes: [] },
+        }), comp),
     }
 }

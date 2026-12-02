@@ -1,3 +1,5 @@
+import { getAnchorPoint } from '../hooks/resolveTrackTransform.js';
+
 export const THREE_D_PROPERTY_DEFAULTS = { positionZ: 0, rotationX: 0, rotationY: 0 };
 
 const DEFAULT_FOV = 39.6;
@@ -6,6 +8,10 @@ const MAX_WARP_DIMENSION = 8192;
 
 export function isThreeDLayer(track) {
   return track?.threeD === true;
+}
+
+export function hasThreeDControls(track) {
+  return isThreeDLayer(track) || track?.type === 'camera';
 }
 
 export function withThreeDProperties(transform = {}) {
@@ -26,40 +32,85 @@ function toRadians(value) {
   return ((Number(value) || 0) * Math.PI) / 180;
 }
 
-export function createProjector(transform, comp, focal) {
+function rotateX([x, y, z], angle) {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return [x, y * c - z * s, y * s + z * c];
+}
+
+function rotateY([x, y, z], angle) {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return [x * c + z * s, y, -x * s + z * c];
+}
+
+function rotateZ([x, y, z], angle) {
+  const c = Math.cos(angle), s = Math.sin(angle);
+  return [x * c - y * s, x * s + y * c, z];
+}
+
+function scalePair(transform) {
+  const scale = Array.isArray(transform.scale) ? transform.scale : [transform.scale ?? 100, transform.scale ?? 100];
+  return [scale[0] / 100, scale[1] / 100];
+}
+
+function placementMatrix(scale, angle, from, to) {
+  const a = scale * Math.cos(angle);
+  const b = scale * Math.sin(angle);
+  return { a, b, c: -b, d: a, e: to[0] - a * from[0] + b * from[1], f: to[1] - b * from[0] - a * from[1] };
+}
+
+export function createCamera(comp, cameraTransform) {
+  const cx = (comp.width || 1920) / 2;
+  const cy = (comp.height || 1080) / 2;
+  const [x, y] = cameraTransform.position ?? [cx, cy];
+  const fov = Number(cameraTransform.fov) || 50;
+  const scale = ((cameraTransform.zoom ?? 100) / 100) * (50 / fov);
+  const rotation = Number(cameraTransform.rotation) || 0;
+  return {
+    matrix: placementMatrix(scale, -toRadians(rotation), [x, y], [cx, cy]),
+    inverseMatrix: placementMatrix(1 / scale, toRadians(rotation), [cx, cy], [x, y]),
+    offset: [x - cx, y - cy, Number(cameraTransform.positionZ) || 0],
+    scale,
+    rotation: [toRadians(cameraTransform.rotationX), toRadians(cameraTransform.rotationY), toRadians(rotation)],
+  };
+}
+
+function toEyeSpace(point, camera, focal) {
+  if (!camera) return [point[0], point[1], point[2] + focal];
+  const [ox, oy, oz] = camera.offset;
+  const [rx, ry, rz] = camera.rotation;
+  const relative = [point[0] - ox, point[1] - oy, point[2] - oz + focal];
+  return rotateX(rotateY(rotateZ(relative, -rz), -ry), -rx);
+}
+
+export function projectPoint(point, camera, focal) {
+  const [x, y, depth] = toEyeSpace(point, camera, focal);
+  if (depth < focal * NEAR_PLANE_FRACTION) return null;
+  const scale = (focal / depth) * (camera?.scale ?? 1);
+  return { x: x * scale, y: y * scale, scale, depth };
+}
+
+export function createProjector(transform, comp, focal, camera = null) {
   const cx = (comp.width || 1920) / 2;
   const cy = (comp.height || 1080) / 2;
   const px = transform.position?.[0] ?? cx;
   const py = transform.position?.[1] ?? cy;
   const pz = Number(transform.positionZ) || 0;
-  const scale = Array.isArray(transform.scale) ? transform.scale : [transform.scale ?? 100, transform.scale ?? 100];
-  const sx = scale[0] / 100;
-  const sy = scale[1] / 100;
+  const [sx, sy] = scalePair(transform);
+  const [anchorX, anchorY] = getAnchorPoint(transform);
   const ax = toRadians(transform.rotationX), ay = toRadians(transform.rotationY), az = toRadians(transform.rotation);
-  const cax = Math.cos(ax), sax = Math.sin(ax);
-  const cay = Math.cos(ay), say = Math.sin(ay);
-  const caz = Math.cos(az), saz = Math.sin(az);
 
   return (lx, ly) => {
-    const x0 = lx * sx;
-    const y0 = ly * sy;
-    const y1 = y0 * cax;
-    const z1 = y0 * sax;
-    const x2 = x0 * cay + z1 * say;
-    const z2 = -x0 * say + z1 * cay;
-    const x3 = x2 * caz - y1 * saz;
-    const y3 = x2 * saz + y1 * caz;
-    const depth = focal + pz + z2;
-    if (depth < focal * NEAR_PLANE_FRACTION) return null;
-    const k = focal / depth;
-    return [cx + (px - cx + x3) * k, cy + (py - cy + y3) * k];
+    const local = rotateZ(rotateY(rotateX([(lx - anchorX) * sx, (ly - anchorY) * sy, 0], ax), ay), az);
+    const projected = projectPoint([px - cx + local[0], py - cy + local[1], pz + local[2]], camera, focal);
+    return projected ? [cx + projected.x, cy + projected.y] : null;
   };
 }
 
-export function estimateProjectedScale(transform, focal) {
-  const scale = Array.isArray(transform.scale) ? transform.scale : [transform.scale ?? 100, transform.scale ?? 100];
-  const depth = Math.max(focal * NEAR_PLANE_FRACTION, focal + (Number(transform.positionZ) || 0));
-  return (Math.max(Math.abs(scale[0]), Math.abs(scale[1])) / 100) * (focal / depth);
+export function estimateProjectedScale(transform, focal, camera = null) {
+  const [sx, sy] = scalePair(transform);
+  const cameraZ = camera?.offset[2] ?? 0;
+  const depth = Math.max(focal * NEAR_PLANE_FRACTION, focal + (Number(transform.positionZ) || 0) - cameraZ);
+  return Math.max(Math.abs(sx), Math.abs(sy)) * (focal / depth) * (camera?.scale ?? 1);
 }
 
 function squareToQuad(quad) {

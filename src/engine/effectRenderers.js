@@ -1,5 +1,6 @@
 import { fractalNoise3 } from './noise.js';
-import { drawParticles } from './particles.js';
+import { createLayerSprites, drawParticles } from './particles.js';
+import { parseLayerIds } from './particleSources.js';
 import { gpuChromaticAberration, gpuDisplace, gpuGlitch } from './gpuEffects.js';
 
 const ISOLATED_EFFECT_IDS = new Set([
@@ -243,6 +244,12 @@ function withIdentity(ctx, draw) {
   ctx.globalCompositeOperation = 'source-over';
   draw();
   ctx.restore();
+}
+
+function collectParticleSprites(ctx, env, sourcesValue) {
+  const sourceIds = parseLayerIds(sourcesValue).filter((id) => env.particleSources?.has(id));
+  const canvases = sourceIds.length ? sourceIds.map((id) => env.particleSources.render(id)) : [ctx.canvas];
+  return canvases.map((canvas) => createLayerSprites(canvas)).filter(Boolean);
 }
 
 function snapshotCanvas(ctx, env, slot) {
@@ -840,11 +847,14 @@ export function applyPostEffects(ctx, track, transform, env) {
           seed: Math.round(Number(get('seed', 1)) || 0),
         }, env.time);
         break;
-      case 'particles':
+      case 'particles': {
+        const shape = get('shape', 'dot');
+        const layerSprites = shape === 'file' ? collectParticleSprites(ctx, env, get('sources', '')) : null;
         if (!(Number(get('keepLayer', 0)) > 0)) withIdentity(ctx, () => ctx.clearRect(0, 0, env.width, env.height));
         drawParticles(ctx, {
           mode: get('mode', 'drift'),
-          shape: get('shape', 'dot'),
+          shape,
+          layerSprites,
           count: Number(get('count', 150)) || 0,
           size: Number(get('size', 8)) || 0,
           sizeVariation: Number(get('sizeVariation', 60)) || 0,
@@ -859,8 +869,19 @@ export function applyPostEffects(ctx, track, transform, env) {
           opacity: Number(get('opacity', 100)) || 0,
           seed: Math.round(Number(get('seed', 1)) || 0),
           burstTime: Number(get('burstTime', 0)) || 0,
+          positionX: Number(get('positionX', 0)) || 0,
+          positionY: Number(get('positionY', 0)) || 0,
+          positionZ: Number(get('positionZ', 0)) || 0,
+          rotationX: Number(get('rotationX', 0)) || 0,
+          rotationY: Number(get('rotationY', 0)) || 0,
+          fieldDepth: Number(get('fieldDepth', 0)) || 0,
+          loopDepth: Number(get('loopDepth', 0)) > 0,
+          camera: Number(get('useCamera', 0)) > 0 ? env.particleCamera?.camera ?? null : null,
+          cameraFocal: env.particleCamera?.focal ?? 0,
+          depthOfField: Number(get('useCamera', 0)) > 0 ? env.particleCamera?.depthOfField ?? null : null,
         }, { width: w, height: h }, env.time);
         break;
+      }
       case 'outer-glow':
         applyOuterGlow(ctx, env, get('color', '#00ffff'), get('intensity', 80) / 100, get('radius', 25) * k, get('threshold', 10) / 100);
         break;

@@ -2,8 +2,11 @@ import React, { useState } from 'react'
 import useStore from '../store/useStore'
 import ScrubbableInput from './ScrubbableInput'
 import ModelControls from './ModelControls'
+import LayerSourcePicker from './LayerSourcePicker'
+import { getEffectControls } from '../effects/effectControls'
+import { isParticleSourceCandidate } from '../engine/particleSources'
 import { getInterpolatedTransform, findKeyframeIndexAtTime } from '../utils/interpolation'
-import { Sliders, Trash2, Sparkles, Volume2, VolumeX, ChevronDown, ChevronRight, Gauge, Rewind } from 'lucide-react'
+import { Sliders, Trash2, Sparkles, Volume2, VolumeX, ChevronDown, ChevronRight, Gauge, Rewind, Copy, Clipboard, RotateCcw } from 'lucide-react'
 
 export default function EffectControls() {
     const commitHistory = useStore(state => state.commitHistory)
@@ -16,6 +19,12 @@ export default function EffectControls() {
     const selectedTrackId = useStore(state => state.selectedTrack)
     const selectedTrackIds = useStore(state => state.selectedTrackIds || [])
     const currentTime = useStore(state => state.currentTime)
+    const selectedEffect = useStore(state => state.selectedEffect)
+    const clipboardEffects = useStore(state => state.clipboardEffects)
+    const selectEffect = useStore(state => state.selectEffect)
+    const copyTrackEffects = useStore(state => state.copyTrackEffects)
+    const pasteTrackEffects = useStore(state => state.pasteTrackEffects)
+    const resetLayerEffects = useStore(state => state.resetLayerEffects)
 
     const [expandedEffects, setExpandedEffects] = useState({})
 
@@ -330,12 +339,14 @@ export default function EffectControls() {
             <div className="space-y-3">
                 {effects.map((effect, idx) => {
                     const isExpanded = !!expandedEffects[effect.name];
+                    const isSelected = selectedEffect?.trackId === track.id && selectedEffect?.instanceId === String(effect.instanceId);
                     return (
-                        <div key={effect.instanceId || idx} className="bg-black/30 border border-ae-border/60 rounded p-2.5 relative group hover:border-ae-accent/60 transition-colors">
+                        <div key={effect.instanceId || idx} className={`bg-black/30 border rounded p-2.5 relative group hover:border-ae-accent/60 transition-colors ${isSelected ? 'border-ae-accent' : 'border-ae-border/60'}`}>
                             <div className={`flex items-center justify-between ${isExpanded ? 'pb-1.5 border-b border-white/10' : ''}`}>
                                 <button
                                     type="button"
-                                    onClick={() => toggleEffectExpand(effect.name)}
+                                    onClick={() => { toggleEffectExpand(effect.name); selectEffect(track.id, effect.instanceId); }}
+                                    title="Click to select (Ctrl+C copies the selected effect)"
                                     className="font-semibold text-ae-text text-xs flex items-center gap-1.5 text-left hover:text-white transition-colors flex-1 min-w-0"
                                 >
                                     {isExpanded ? (
@@ -347,7 +358,21 @@ export default function EffectControls() {
                                     <span className="truncate">{effect.name}</span>
                                 </button>
                                 <button
-                                    className="text-ae-muted hover:text-red-400 p-0.5 rounded transition-colors ml-2 shrink-0"
+                                    className="text-ae-muted hover:text-ae-accent p-0.5 rounded transition-colors ml-2 shrink-0"
+                                    onClick={() => resetLayerEffects([track.id], [effect.instanceId])}
+                                    title="Reset Effect to default values"
+                                >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                    className="text-ae-muted hover:text-ae-accent p-0.5 rounded transition-colors ml-1 shrink-0"
+                                    onClick={() => copyTrackEffects(track.id, [effect.instanceId])}
+                                    title="Copy Effect"
+                                >
+                                    <Copy className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                    className="text-ae-muted hover:text-red-400 p-0.5 rounded transition-colors ml-1 shrink-0"
                                     onClick={() => removeTrackEffect(track.id, effect.instanceId)}
                                     title="Remove Effect"
                                 >
@@ -357,7 +382,7 @@ export default function EffectControls() {
 
                             {isExpanded && (
                                 <div className="space-y-1.5 pt-1">
-                                    {(effect.controls || []).map(ctrl => {
+                                    {getEffectControls(effect).map(ctrl => {
                                         const paramKey = `effect_${effect.instanceId}_${ctrl.id}`;
                                         const prop = track.transform?.[paramKey];
                                         const hasKf = findKeyframeIndexAtTime(prop?.keyframes, currentTime) >= 0;
@@ -398,6 +423,12 @@ export default function EffectControls() {
                                                             <option key={opt} value={opt}>{opt}</option>
                                                         ))}
                                                     </select>
+                                                ) : ctrl.type === 'layers' ? (
+                                                    <LayerSourcePicker
+                                                        value={transformValues[paramKey] ?? ctrl.default ?? ''}
+                                                        layers={(activeComp?.tracks || []).filter(t => t.id !== track.id && isParticleSourceCandidate(t))}
+                                                        onChange={(next) => updateTrackTransform(track, paramKey, next)}
+                                                    />
                                                 ) : ctrl.type === 'checkbox' ? (
                                                     <input
                                                         type="checkbox"
@@ -452,8 +483,37 @@ export default function EffectControls() {
                         <div key={track.id} className="space-y-2 pb-3 border-b border-ae-border/40 last:border-b-0">
                             <div className="text-2xs font-semibold pb-1.5 border-b border-ae-border flex items-center justify-between">
                                 <span className="truncate text-white font-bold">{track.name}</span>
-                                <span className="text-[10px] text-ae-muted font-mono">
-                                    {(track.effects || []).length} Effect{(track.effects || []).length !== 1 ? 's' : ''}
+                                <span className="flex items-center gap-1.5 shrink-0">
+                                    <span className="text-[10px] text-ae-muted font-mono">
+                                        {(track.effects || []).length} Effect{(track.effects || []).length !== 1 ? 's' : ''}
+                                    </span>
+                                    {(track.effects || []).length > 0 && (
+                                        <button
+                                            className="text-ae-muted hover:text-ae-accent p-0.5 rounded transition-colors"
+                                            onClick={() => resetLayerEffects([track.id])}
+                                            title="Reset All Effects to default values"
+                                        >
+                                            <RotateCcw className="w-3 h-3" />
+                                        </button>
+                                    )}
+                                    {(track.effects || []).length > 0 && (
+                                        <button
+                                            className="text-ae-muted hover:text-ae-accent p-0.5 rounded transition-colors"
+                                            onClick={() => copyTrackEffects(track.id)}
+                                            title="Copy All Effects"
+                                        >
+                                            <Copy className="w-3 h-3" />
+                                        </button>
+                                    )}
+                                    {clipboardEffects?.effects?.length > 0 && (
+                                        <button
+                                            className="text-ae-muted hover:text-ae-accent p-0.5 rounded transition-colors"
+                                            onClick={() => pasteTrackEffects(track.id, { onlyTarget: true })}
+                                            title={`Paste ${clipboardEffects.effects.length > 1 ? `${clipboardEffects.effects.length} Effects` : `Effect: ${clipboardEffects.effects[0].name}`} (Ctrl+V)`}
+                                        >
+                                            <Clipboard className="w-3 h-3" />
+                                        </button>
+                                    )}
                                 </span>
                             </div>
 

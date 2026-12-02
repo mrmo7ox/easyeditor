@@ -3,6 +3,8 @@ import useStore from '../store/useStore'
 import { getInterpolatedValue, getInterpolatedTransform } from '../utils/interpolation'
 import { getEffectById } from '../text-effects'
 import { getTextMetrics } from '../utils/textMetrics'
+import { getMaskedLayerBounds } from '../hooks/maskProperties'
+import { layerLocalToComp } from '../hooks/resolveTrackTransform'
 
 const AlignBtn = ({ title, onClick, children }) => (
     <button
@@ -80,10 +82,6 @@ const IconDistTop = () => (
 
 const getTrackBBox = (t, compWidth, compHeight, currentTime, assets) => {
     const clip = t.clips?.find(c => currentTime >= c.start && currentTime <= c.start + c.duration) || t.clips?.[0];
-    const transform = t.transform || {};
-    const scaleVal = getInterpolatedValue(transform.scale, currentTime) || [100, 100];
-    const scX = (Array.isArray(scaleVal) ? scaleVal[0] : scaleVal) / 100;
-    const scY = (Array.isArray(scaleVal) ? scaleVal[1] : scaleVal) / 100;
 
     let minX = 0, maxX = 0, minY = 0, maxY = 0;
     let gizmoCX = 0, gizmoCY = 0;
@@ -132,6 +130,14 @@ const getTrackBBox = (t, compWidth, compHeight, currentTime, assets) => {
         minY = -h / 2; maxY = h / 2;
     }
 
+    const maskedBounds = getMaskedLayerBounds(t, getInterpolatedTransform(t.transform, currentTime), { left: minX, right: maxX, top: minY, bottom: maxY });
+    if (maskedBounds) {
+        minX = maskedBounds.left; maxX = maskedBounds.right;
+        minY = maskedBounds.top; maxY = maskedBounds.bottom;
+        gizmoCX = (minX + maxX) / 2;
+        gizmoCY = (minY + maxY) / 2;
+    }
+
     const oldProp = t.transform?.position;
     const newProp = typeof oldProp === 'number' || Array.isArray(oldProp)
         ? { value: oldProp, keyframes: [] }
@@ -141,25 +147,24 @@ const getTrackBBox = (t, compWidth, compHeight, currentTime, assets) => {
     const currentPos = getInterpolatedValue(newProp, currentTime) || [compWidth / 2, compHeight / 2];
     const posX = currentPos[0];
     const posY = currentPos[1];
+    const localTransform = getInterpolatedTransform(t.transform, currentTime);
+    const toComp = ([x, y]) => {
+        const point = layerLocalToComp(localTransform, x, y, compWidth, compHeight);
+        return [point.x, point.y];
+    };
+    const corners = [[minX, minY], [maxX, minY], [maxX, maxY], [minX, maxY]].map(toComp);
+    const [centerX, centerY] = toComp([gizmoCX, gizmoCY]);
 
     return {
         clip,
-        scX,
-        scY,
-        minX,
-        maxX,
-        minY,
-        maxY,
-        gizmoCX,
-        gizmoCY,
         posX,
         posY,
-        left: posX + minX * scX,
-        right: posX + maxX * scX,
-        top: posY + minY * scY,
-        bottom: posY + maxY * scY,
-        centerX: posX + gizmoCX * scX,
-        centerY: posY + gizmoCY * scY,
+        left: Math.min(...corners.map(c => c[0])),
+        right: Math.max(...corners.map(c => c[0])),
+        top: Math.min(...corners.map(c => c[1])),
+        bottom: Math.max(...corners.map(c => c[1])),
+        centerX,
+        centerY,
         positionProp: newProp,
         currentPos
     };
@@ -226,12 +231,12 @@ export default function AlignPanel() {
                 const pos = [...bbox.currentPos];
 
                 switch (type) {
-                    case 'left': pos[0] = 0 - bbox.minX * bbox.scX; break
-                    case 'centerH': pos[0] = compWidth / 2 - bbox.gizmoCX * bbox.scX; break
-                    case 'right': pos[0] = compWidth - bbox.maxX * bbox.scX; break
-                    case 'top': pos[1] = 0 - bbox.minY * bbox.scY; break
-                    case 'centerV': pos[1] = compHeight / 2 - bbox.gizmoCY * bbox.scY; break
-                    case 'bottom': pos[1] = compHeight - bbox.maxY * bbox.scY; break
+                    case 'left': pos[0] = bbox.posX - bbox.left; break
+                    case 'centerH': pos[0] = bbox.posX + compWidth / 2 - bbox.centerX; break
+                    case 'right': pos[0] = bbox.posX + compWidth - bbox.right; break
+                    case 'top': pos[1] = bbox.posY - bbox.top; break
+                    case 'centerV': pos[1] = bbox.posY + compHeight / 2 - bbox.centerY; break
+                    case 'bottom': pos[1] = bbox.posY + compHeight - bbox.bottom; break
                 }
 
                 const updatedPositionProp = createUpdatedPositionProp(bbox.positionProp, bbox.currentPos, pos, currentTime);

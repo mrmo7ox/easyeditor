@@ -10,6 +10,7 @@ const describeControl = (control) => {
   if (control.min !== undefined) described.min = control.min
   if (control.max !== undefined) described.max = control.max
   if (Array.isArray(control.options)) described.options = control.options
+  if (control.type === 'layers') described.format = 'Comma-separated layer ids of other visual layers in the same composition'
   return described
 }
 
@@ -31,9 +32,10 @@ export function findEffectDefinition(effectId) {
   return TEXT_EFFECTS[effectId] || null
 }
 
-export const isTextAnimation = (effectId) => !!TEXT_EFFECTS[effectId] && !layerEffectIds.has(effectId)
+export { isTextAnimation } from '../../src/effects/effectCompatibility.js'
 
 export const BASE_PROPERTIES = {
+  anchorPoint: { kind: 'vector2', description: 'Point the layer rotates and scales around, in layer pixels relative to the layer center [x, y] ([0, 0] is the center). Changing it with set_property moves the layer; use set_anchor_point to keep it in place.' },
   position: { kind: 'vector2', description: 'Layer position in composition pixels [x, y]' },
   scale: { kind: 'vector2', description: 'Scale in percent [x, y]' },
   rotation: { kind: 'number', description: 'Rotation in degrees' },
@@ -71,7 +73,13 @@ export const TEXT_PROPERTIES = {
 
 export const CAMERA_PROPERTIES = {
   fov: { kind: 'number', description: 'Field of view in degrees' },
-  zoom: { kind: 'number', description: 'Camera zoom in percent' }
+  zoom: { kind: 'number', description: 'Camera zoom in percent' },
+  positionZ: { kind: 'number', description: 'Camera dolly in pixels: positive moves the camera toward 3D layers' },
+  rotationX: { kind: 'number', description: 'Camera tilt in degrees (affects 3D layers)' },
+  rotationY: { kind: 'number', description: 'Camera pan in degrees (affects 3D layers)' },
+  depthOfField: { kind: 'number', description: 'Depth of field switch: 1 blurs 3D layers and camera particles away from the focus distance, 0 turns it off (default 0)' },
+  focusDistance: { kind: 'number', description: 'Distance in pixels from the camera that stays sharp. The default is the distance to the comp plane, so 3D layers at positionZ 0 are in focus' },
+  aperture: { kind: 'number', description: 'Depth of field strength: the blur in pixels reached far from the focus distance (default 25)' }
 }
 
 export const MODEL_PROPERTIES = Object.fromEntries(MODEL_PROPERTY_DEFINITIONS.map(({ key, description, default: value }) => [

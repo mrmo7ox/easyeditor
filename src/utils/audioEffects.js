@@ -1,3 +1,23 @@
+import { isAudioEffect } from '../effects/effectCompatibility.js';
+
+export const getAudioEffects = (track) => (track?.effects || []).filter((effect) => isAudioEffect(effect.id));
+
+export function combineAudioStages(stages) {
+    const effects = [];
+    const transform = {};
+    stages.forEach((stage, stageIndex) => {
+        stage.effects.forEach((effect) => {
+            const instanceId = `${stageIndex}_${effect.instanceId}`;
+            const sourcePrefix = `effect_${effect.instanceId}_`;
+            effects.push({ ...effect, instanceId });
+            Object.keys(stage.transform || {}).forEach((key) => {
+                if (key.startsWith(sourcePrefix)) transform[`effect_${instanceId}_${key.slice(sourcePrefix.length)}`] = stage.transform[key];
+            });
+        });
+    });
+    return { effects, transform };
+}
+
 export function generateReverbImpulseResponse(audioContext, duration = 2.5, decay = 2.5) {
     const sampleRate = audioContext.sampleRate;
     const length = Math.floor(sampleRate * duration);

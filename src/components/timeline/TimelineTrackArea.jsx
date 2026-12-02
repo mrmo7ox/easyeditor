@@ -8,9 +8,12 @@ import { LAYER_TYPES, LAYER_META } from '../../layers/LayerTypes'
 import { Trash2, RefreshCw, Film, Volume2 } from 'lucide-react'
 import { isTrackInActiveCaptionBatch } from '../../utils/captionBatch'
 import { isKeyframeSelected } from '../../hooks/keyframeSelection'
-import { MASK_PROPERTIES, getMaskPropKey, getMaskGroupKey } from '../../hooks/maskProperties'
+import { getMaskProperties, getMaskPropKey, getMaskGroupKey } from '../../hooks/maskProperties'
 import { MODEL_PROPERTIES } from '../../models/modelOptions'
-import { getWaveformClips, WAVEFORM_ROW_HEIGHT } from '../../utils/timelineAudio'
+import { CAMERA_DEPTH_PROPERTIES } from '../../engine/cameraDepth'
+import { hasThreeDControls } from '../../engine/layer3d'
+import { getEffectControls } from '../../effects/effectControls'
+import { getWaveformClips, hasWaveform, WAVEFORM_ROW_HEIGHT } from '../../utils/timelineAudio'
 
 export default function TimelineTrackArea({
     activeComp, zoom, selectedClip, selectedTrack,
@@ -182,6 +185,7 @@ export default function TimelineTrackArea({
                                 
                                 {track.clips?.map(clip => {
                                     const isClipSelected = selectedClip?.clipId === clip.id
+                                    const isClipHighlighted = isClipSelected || isSelected
                                     const styles = getClipRenderStyle(clip, track)
                                     const label = getClipLabel(clip, track)
                                     const textColor = clip.isNull ? '#fff' : getContrastColor(styles.border)
@@ -196,8 +200,8 @@ export default function TimelineTrackArea({
                                                 width: `${clip.duration * zoom}px`,
                                                 background: styles.bg,
                                                 borderColor: styles.border,
-                                                boxShadow: isClipSelected ? `0 0 0 1px white, 0 0 8px ${styles.border}` : 'none',
-                                                zIndex: isClipSelected ? 10 : 1
+                                                boxShadow: isClipHighlighted ? `0 0 0 1px white, 0 0 ${isClipSelected ? 12 : 8}px ${styles.border}` : 'none',
+                                                zIndex: isClipHighlighted ? 10 : 1
                                             }}
                                             onMouseDown={(e) => handleClipInteraction(e, track, clip, 'move')}
                                             onContextMenu={(e) => {
@@ -257,10 +261,11 @@ export default function TimelineTrackArea({
                                                 </span>
                                             </div>
 
-                                            {asset && (asset.type === 'audio' || asset.type === 'video') && asset.url && (
+                                            {hasWaveform(asset, assets) && (
                                                 <div className="absolute top-4 bottom-0 left-0 right-0 overflow-hidden pointer-events-none">
                                                     <AudioWaveform 
                                                         url={asset.url}
+                                                        composition={asset.type === 'composition' ? { id: asset.id, assets } : null}
                                                         duration={clip.duration}
                                                         sourceOffset={clip.sourceOffset || 0}
                                                         zoom={zoom}
@@ -344,11 +349,12 @@ export default function TimelineTrackArea({
                                                 <div className="h-5 bg-black/40 border-b border-white/5" />
                                                 {isGroupOpen(track.id, 'Transform', true) && (
                                                     <>
+                                                        {renderExpandedPropRow(track, 'anchorPoint')}
                                                         {renderExpandedPropRow(track, 'position')}
-                                                        {track.threeD && renderExpandedPropRow(track, 'positionZ')}
+                                                        {hasThreeDControls(track) && renderExpandedPropRow(track, 'positionZ')}
                                                         {renderExpandedPropRow(track, 'scale')}
-                                                        {track.threeD && renderExpandedPropRow(track, 'rotationX')}
-                                                        {track.threeD && renderExpandedPropRow(track, 'rotationY')}
+                                                        {hasThreeDControls(track) && renderExpandedPropRow(track, 'rotationX')}
+                                                        {hasThreeDControls(track) && renderExpandedPropRow(track, 'rotationY')}
                                                         {renderExpandedPropRow(track, 'rotation')}
                                                         {renderExpandedPropRow(track, 'opacity')}
                                                     </>
@@ -365,6 +371,9 @@ export default function TimelineTrackArea({
                                         )}
                                         {track.transform.fov && renderExpandedPropRow(track, 'fov')}
                                         {track.transform.zoom && renderExpandedPropRow(track, 'zoom')}
+                                        {track.type === 'camera' && CAMERA_DEPTH_PROPERTIES.filter(({ key }) => track.transform[key]).map(({ key }) => (
+                                            <React.Fragment key={key}>{renderExpandedPropRow(track, key)}</React.Fragment>
+                                        ))}
                                         
                                         {hasAudio && (
                                             <>
@@ -379,7 +388,7 @@ export default function TimelineTrackArea({
                                                             <div className="relative border-b border-white/5 bg-black/20" style={{ height: WAVEFORM_ROW_HEIGHT }}>
                                                                 {getWaveformClips(track, assets).map(({ clip, asset }) => (
                                                                     <div key={clip.id} className="absolute top-1 bottom-1 overflow-hidden pointer-events-none" style={{ left: clip.start * zoom, width: clip.duration * zoom }}>
-                                                                        <AudioWaveform url={asset.url} duration={clip.duration} sourceOffset={clip.sourceOffset || 0} zoom={zoom} color="#b9d3bd" />
+                                                                        <AudioWaveform url={asset.url} composition={asset.type === 'composition' ? { id: asset.id, assets } : null} duration={clip.duration} sourceOffset={clip.sourceOffset || 0} zoom={zoom} color="#b9d3bd" />
                                                                     </div>
                                                                 ))}
                                                             </div>
@@ -395,7 +404,7 @@ export default function TimelineTrackArea({
                                                 {isGroupOpen(track.id, 'Effects', false) && track.effects.map(effect => (
                                                     <React.Fragment key={effect.instanceId}>
                                                         <div className="h-5 bg-black/30 border-b border-white/5" />
-                                                        {isGroupOpen(track.id, `Effect-${effect.instanceId}`, true) && effect.controls.map(ctrl => {
+                                                        {isGroupOpen(track.id, `Effect-${effect.instanceId}`, true) && getEffectControls(effect).map(ctrl => {
                                                             const propKey = `effect_${effect.instanceId}_${ctrl.id}`;
                                                             return renderExpandedPropRow(track, propKey);
                                                         })}
@@ -410,7 +419,7 @@ export default function TimelineTrackArea({
                                                 {isGroupOpen(track.id, 'Masks', true) && track.masks.map((mask, mIdx) => (
                                                     <React.Fragment key={mask.id || mIdx}>
                                                         <div className="h-5 bg-black/30 border-b border-white/5" />
-                                                        {isGroupOpen(track.id, getMaskGroupKey(mask, mIdx), true) && MASK_PROPERTIES.map(({ suffix }) => (
+                                                        {isGroupOpen(track.id, getMaskGroupKey(mask, mIdx), true) && getMaskProperties(mask).map(({ suffix }) => (
                                                             renderExpandedPropRow(track, getMaskPropKey(mask.id, suffix))
                                                         ))}
                                                     </React.Fragment>

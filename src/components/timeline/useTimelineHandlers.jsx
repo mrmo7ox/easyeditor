@@ -4,7 +4,8 @@ import { LAYER_TYPES } from '../../layers/LayerTypes'
 import { createMediaLayer, getDefaultMediaDuration } from '../../layers/MediaLayer'
 import { createDragGesture } from '../../hooks/dragGesture'
 import { isSameKeyframe } from '../../hooks/keyframeSelection'
-import { Scissors, Trash2, Type, SlidersHorizontal, BoxSelect, Camera, Square, Sparkles, Copy, Clipboard, Minimize2, Layers } from 'lucide-react'
+import { shiftTrackKeyframeTimes } from '../../store/projectData'
+import { Scissors, Trash2, Type, SlidersHorizontal, BoxSelect, Camera, Square, Sparkles, Copy, CopyPlus, Clipboard, Minimize2, Layers, RotateCcw } from 'lucide-react'
 
 const deleteTracksById = (trackIds) => {
     const state = useStore.getState()
@@ -102,10 +103,73 @@ export function useTimelineHandlers({
         document.addEventListener('mouseup', onUp)
     }, [activeComp, zoom, workArea, setWorkArea, stopPlayback])
 
+    const startGroupClipMove = useCallback((e, clip, groupTrackIds) => {
+        const startX = e.clientX
+        const gesture = createDragGesture(startX, e.clientY, 'Move Layers')
+        const comp = useStore.getState().getActiveComposition()
+        const groupTracks = (comp?.tracks || []).filter(t => groupTrackIds.includes(t.id))
+        const initialTracks = new Map(groupTracks.map(t => [t.id, JSON.parse(JSON.stringify({ clips: t.clips || [], transform: t.transform || {} }))]))
+        const earliestStart = Math.min(...groupTracks.flatMap(t => (t.clips || []).map(c => c.start)))
+        const snapThr = 10 / zoom
+
+        const onMove = (evt) => {
+            if (!gesture.begin(evt)) return
+            const state = useStore.getState()
+            const liveComp = state.getActiveComposition()
+            if (!liveComp) return
+            const snaps = [0, state.currentTime]
+            if (state.workArea) { snaps.push(state.workArea[0]); snaps.push(state.workArea[1]) }
+            if (liveComp.markers) liveComp.markers.forEach(m => snaps.push(m.time))
+            liveComp.tracks.forEach(t => {
+                if (groupTrackIds.includes(t.id)) return
+                t.clips?.forEach(c => { snaps.push(c.start); snaps.push(c.start + c.duration) })
+            })
+            const rawStart = clip.start + (evt.clientX - startX) / zoom
+            let targetStart = rawStart
+            if (!evt.ctrlKey) {
+                let minD = snapThr
+                snaps.forEach(sp => { if (Math.abs(sp - rawStart) < minD) { minD = Math.abs(sp - rawStart); targetStart = sp } })
+            }
+            const delta = Math.max(-earliestStart, targetStart - clip.start)
+
+            updateActiveComposition(c => ({
+                ...c,
+                tracks: c.tracks.map(t => {
+                    const initial = initialTracks.get(t.id)
+                    if (!initial) return t
+                    const shifted = { transform: JSON.parse(JSON.stringify(initial.transform)) }
+                    shiftTrackKeyframeTimes(shifted, delta)
+                    return {
+                        ...t,
+                        clips: initial.clips.map(cl => ({ ...cl, start: cl.start + delta })),
+                        transform: shifted.transform
+                    }
+                })
+            }))
+        }
+        const onUp = () => {
+            document.removeEventListener('mousemove', onMove)
+            document.removeEventListener('mouseup', onUp)
+        }
+        document.addEventListener('mousemove', onMove)
+        document.addEventListener('mouseup', onUp)
+    }, [zoom, updateActiveComposition])
+
     const handleClipInteraction = useCallback((e, track, clip, type) => {
         stopPlayback()
         e.stopPropagation()
         if (track.locked) return
+        const selection = useStore.getState().selectedTrackIds || []
+        if (type === 'move' && (e.shiftKey || e.ctrlKey || e.metaKey)) {
+            useStore.getState().toggleTrackSelection(track.id, true)
+            return
+        }
+        if (type === 'move' && selection.length > 1 && selection.includes(track.id)) {
+            const comp = useStore.getState().getActiveComposition()
+            const groupTrackIds = (comp?.tracks || []).filter(t => selection.includes(t.id) && !t.locked).map(t => t.id)
+            startGroupClipMove(e, clip, groupTrackIds)
+            return
+        }
         setSelectedClip({ trackId: track.id, clipId: clip.id })
         setSelectedTrack(track.id)
 
@@ -464,6 +528,9 @@ export function useTimelineHandlers({
                     }
                 ] : []),
                 { label: 'Cut Layer (Split at Playhead)', icon: <Scissors size={14} />, onClick: () => splitTrack(idsToUse) },
+                { label: idsToUse.length > 1 ? `Duplicate ${idsToUse.length} Layers (Ctrl+D)` : 'Duplicate Layer (Ctrl+D)', icon: <CopyPlus size={14} />, onClick: () => useStore.getState().duplicateSelectedLayers() },
+                { label: idsToUse.length > 1 ? `Copy ${idsToUse.length} Layers (Ctrl+C)` : 'Copy Layer (Ctrl+C)', icon: <Copy size={14} />, onClick: () => useStore.getState().copySelectedLayers() },
+                ...(store.clipboardLayers ? [{ label: store.clipboardLayers.length > 1 ? `Paste ${store.clipboardLayers.length} Layers (Ctrl+V)` : 'Paste Layer (Ctrl+V)', icon: <Clipboard size={14} />, onClick: () => useStore.getState().pasteLayers() }] : []),
                 {
                     label: 'Precompose...',
                     icon: <Layers size={14} className="text-purple-400" />,
@@ -472,8 +539,12 @@ export function useTimelineHandlers({
                     }
                 },
                 { label: 'Remove Gaps', icon: <Minimize2 size={14} className="text-amber-400" />, onClick: () => useStore.getState().removeGapsOnTrack(track.id) },
-                { label: 'Copy Effects', icon: <Copy size={14} />, onClick: () => useStore.getState().copyTrackEffects(track.id) },
-                { label: 'Paste Effects', icon: <Clipboard size={14} />, onClick: () => useStore.getState().pasteTrackEffects(track.id) },
+                ...(track.type !== 'audio' ? [{ label: idsToUse.length > 1 ? `Reset Transform on ${idsToUse.length} Layers` : 'Reset Transform', icon: <RotateCcw size={14} />, onClick: () => useStore.getState().resetLayerTransforms(idsToUse) }] : []),
+                ...(track.effects?.length ? [{ label: idsToUse.length > 1 ? `Reset Effects on ${idsToUse.length} Layers` : 'Reset Effects', icon: <RotateCcw size={14} className="text-purple-300" />, onClick: () => useStore.getState().resetLayerEffects(idsToUse) }] : []),
+                ...(track.effects?.length ? [{ label: track.effects.length > 1 ? `Copy ${track.effects.length} Effects` : 'Copy Effect', icon: <Copy size={14} />, onClick: () => useStore.getState().copyTrackEffects(track.id) }] : []),
+                ...(store.clipboardEffects?.effects?.length ? [{ label: idsToUse.length > 1 ? `Paste Effects onto ${idsToUse.length} Layers (Ctrl+V)` : 'Paste Effects (Ctrl+V)', icon: <Clipboard size={14} />, onClick: () => useStore.getState().pasteTrackEffects(track.id) }] : []),
+                ...(track.masks?.length > 0 ? [{ label: 'Copy Mask', icon: <Copy size={14} className="text-amber-400" />, onClick: () => useStore.getState().copyMask(track.id) }] : []),
+                ...(store.clipboardMask ? [{ label: 'Paste Mask', icon: <Clipboard size={14} className="text-amber-400" />, onClick: () => useStore.getState().pasteMask(track.id) }] : []),
                 { label: idsToUse.length > 1 ? `Delete ${idsToUse.length} Layers` : 'Delete Layer', icon: <Trash2 size={14} />, onClick: () => deleteTracksById(idsToUse) },
             ]
         })
@@ -483,9 +554,15 @@ export function useTimelineHandlers({
         e.preventDefault()
         stopPlayback()
         if (!activeComp) return
+        const clipboardLayers = useStore.getState().clipboardLayers
         setContextMenu({
             x: e.clientX, y: e.clientY,
             options: [
+                ...(clipboardLayers ? [{
+                    label: clipboardLayers.length > 1 ? `Paste ${clipboardLayers.length} Layers (Ctrl+V)` : 'Paste Layer (Ctrl+V)',
+                    icon: <Clipboard size={14} />,
+                    onClick: () => useStore.getState().pasteLayers()
+                }] : []),
                 {
                     label: 'Text Layer',
                     icon: <Type size={14} />,

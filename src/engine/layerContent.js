@@ -1,5 +1,6 @@
 import { getAllEffects } from '../text-effects';
 import { isRTL, processBiDiText } from '../utils/arabicShaper';
+import { getMaskGeometry, getMaskCornerRadius } from '../hooks/maskProperties';
 
 function traceShapePath(ctx, path) {
   if (path.type === 'rect') {
@@ -56,22 +57,21 @@ export function applyMaskClip(ctx, track, transform) {
   if (!track.masks || track.masks.length === 0) return;
   ctx.beginPath();
   track.masks.forEach((mask) => {
-    const mx = transform[`mask_${mask.id}_x`] ?? mask.x;
-    const my = transform[`mask_${mask.id}_y`] ?? mask.y;
-    const baseW = mask.width ?? (mask.rx ? mask.rx * 2 : 200);
-    const baseH = mask.height ?? (mask.ry ? mask.ry * 2 : 200);
-    const exp = (transform[`mask_${mask.id}_expansion`] ?? 100) / 100;
-    const finalW = (transform[`mask_${mask.id}_width`] ?? baseW) * exp;
-    const finalH = (transform[`mask_${mask.id}_height`] ?? baseH) * exp;
+    const geometry = getMaskGeometry(mask, transform);
+    const finalW = geometry.width * geometry.expansion;
+    const finalH = geometry.height * geometry.expansion;
+    const left = geometry.x - finalW / 2;
+    const top = geometry.y - finalH / 2;
 
     if (mask.type === 'rect') {
-      if (mask.roundness) ctx.roundRect(mx - finalW / 2, my - finalH / 2, finalW, finalH, mask.roundness);
-      else ctx.rect(mx - finalW / 2, my - finalH / 2, finalW, finalH);
+      const radius = getMaskCornerRadius(geometry);
+      if (radius > 0) ctx.roundRect(left, top, finalW, finalH, radius);
+      else ctx.rect(left, top, finalW, finalH);
     } else if (mask.type === 'ellipse') {
-      ctx.ellipse(mx, my, Math.max(0.1, finalW / 2), Math.max(0.1, finalH / 2), 0, 0, Math.PI * 2);
+      ctx.ellipse(geometry.x, geometry.y, Math.max(0.1, finalW / 2), Math.max(0.1, finalH / 2), 0, 0, Math.PI * 2);
     } else if (mask.type === 'path' && mask.points && mask.points.length > 0) {
-      const offX = mx - (mask.x || 0);
-      const offY = my - (mask.y || 0);
+      const offX = geometry.offsetX;
+      const offY = geometry.offsetY;
       ctx.moveTo(mask.points[0].x + offX, mask.points[0].y + offY);
       for (let j = 1; j < mask.points.length; j++) {
         const pt = mask.points[j];

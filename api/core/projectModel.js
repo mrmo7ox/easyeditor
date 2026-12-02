@@ -6,23 +6,34 @@ import { createNullLayer } from '../../src/layers/NullLayer.js'
 import { createAdjustmentLayer } from '../../src/layers/AdjustmentLayer.js'
 import { createCameraLayer } from '../../src/layers/CameraLayer.js'
 import { createMediaLayer } from '../../src/layers/MediaLayer.js'
-import { attachMask, getMaskPropKey, MASK_PROPERTIES } from '../../src/hooks/maskProperties.js'
+import { attachMask, detachMask, ensureMaskProperties, getMaskPropKey, getMaskProperties } from '../../src/hooks/maskProperties.js'
 import { getInterpolatedValue } from '../../src/utils/interpolation.js'
 import { generateId } from '../../src/utils.js'
+import { ANCHOR_PRESETS, getPresetAnchor, moveAnchorPoint } from '../../src/hooks/anchorPoint.js'
+import { getLayerVisibleBounds } from '../../src/hooks/layerBounds.js'
 import { withThreeDProperties } from '../../src/engine/layer3d.js'
+import { isParticleSourceCandidate, parseLayerIds } from '../../src/engine/particleSources.js'
 import { createCompositionAsset } from '../../src/layers/CompositionAsset.js'
 import { normalizeModelOptions } from '../../src/models/modelOptions.js'
 import {
+  applyEffectClipboard,
   applyPropertyValueAtTime,
+  buildEffectClipboard,
   clearOrphanedParents,
+  cloneTrackWithNewIds,
+  compositionContains,
   createEffectInstance,
   isPlainObject,
-  regenerateTrackKeyframeIds,
+  prepareLayersForPaste,
+  resetTrackEffects,
+  resetTrackTransform,
   removeAssetReferences,
   seedEffectProperties,
   toPropertyObject
 } from '../../src/store/projectData.js'
-import { findEffectDefinition, isTextAnimation, propertiesForLayerType } from './catalog.js'
+import { findEffectDefinition, propertiesForLayerType } from './catalog.js'
+import { effectFitsLayer, isTextAnimation } from '../../src/effects/effectCompatibility.js'
+import { getEffectControls } from '../../src/effects/effectControls.js'
 import { invalid, notFound } from './errors.js'
 
 const KEYFRAME_TIME_TOLERANCE = 0.01
@@ -315,20 +326,10 @@ export function addHelperLayer(comp, type, input) {
   return finishNewLayer(comp, track, input)
 }
 
-function compositionContains(data, rootCompId, targetCompId, seen = new Set()) {
-  if (rootCompId === targetCompId) return true
-  if (seen.has(rootCompId)) return false
-  seen.add(rootCompId)
-  const root = data.assets.find(a => a.id === rootCompId && a.type === 'composition')
-  return (root?.tracks || []).some(track => (track.clips || []).some(clip =>
-    clip.assetId && data.assets.some(a => a.id === clip.assetId && a.type === 'composition') && compositionContains(data, clip.assetId, targetCompId, seen)
-  ))
-}
-
 export function addMediaLayer(data, comp, input) {
   const asset = getAsset(data, input.assetId)
   if (!MEDIA_LAYER_TYPES.has(asset.type)) throw invalid(`Asset ${asset.id} (${asset.type}) cannot be placed as a layer`)
-  if (asset.type === 'composition' && compositionContains(data, asset.id, comp.id)) {
+  if (asset.type === 'composition' && compositionContains(data.assets, asset.id, comp.id)) {
     throw invalid('Nesting that composition here would create a cycle')
   }
   const { start, ...rest } = input
@@ -351,6 +352,18 @@ export function updateLayer(comp, layerId, input) {
   return track
 }
 
+const LAYERS_WITHOUT_ANCHOR = [LAYER_TYPES.AUDIO, LAYER_TYPES.CAMERA]
+
+export function setAnchorPoint(comp, assets, layerId, { preset, anchor, time = 0, keyframeMode = 'insert' }) {
+  const track = getLayer(comp, layerId)
+  if (LAYERS_WITHOUT_ANCHOR.includes(track.type)) throw invalid(`${track.type} layers have no anchor point`)
+  if (!anchor && !preset) throw invalid('Pass preset (one of ' + Object.keys(ANCHOR_PRESETS).join(', ') + ') or anchor [x, y]')
+  const target = anchor || getPresetAnchor(getLayerVisibleBounds(comp, track, time, assets || []), preset)
+  const updated = moveAnchorPoint(comp, layerId, target, roundTime(time), keyframeMode)
+  comp.tracks = comp.tracks.map(t => (t.id === layerId ? updated : t))
+  return { layerId, anchorPoint: summarizeProperty(updated.transform.anchorPoint), position: summarizeProperty(updated.transform.position) }
+}
+
 export function moveLayer(comp, layerId, index) {
   const current = comp.tracks.findIndex(t => t.id === layerId)
   if (current < 0) throw notFound('Layer', layerId)
@@ -359,34 +372,48 @@ export function moveLayer(comp, layerId, index) {
   return track
 }
 
-function renameTransformKeys(track, prefixFrom, prefixTo) {
-  Object.keys(track.transform).forEach(key => {
-    if (!key.startsWith(prefixFrom)) return
-    track.transform[prefixTo + key.slice(prefixFrom.length)] = track.transform[key]
-    delete track.transform[key]
-  })
-}
-
 export function duplicateLayer(comp, layerId) {
-  const source = getLayer(comp, layerId)
-  const copy = clone(source)
-  copy.id = generateId('t')
-  copy.name = `${source.name} copy`
-  copy.clips = (copy.clips || []).map(clip => ({ ...clip, id: generateId('c') }))
-  ;(copy.effects || []).forEach(effect => {
-    const instanceId = generateId('fx_')
-    renameTransformKeys(copy, `effect_${effect.instanceId}_`, `effect_${instanceId}_`)
-    effect.instanceId = instanceId
-  })
-  ;(copy.masks || []).forEach(mask => {
-    const maskId = generateId('mask_')
-    renameTransformKeys(copy, `mask_${mask.id}_`, `mask_${maskId}_`)
-    mask.id = maskId
-  })
-  regenerateTrackKeyframeIds(copy)
+  const copy = cloneTrackWithNewIds(getLayer(comp, layerId))
   const index = comp.tracks.findIndex(t => t.id === layerId)
   comp.tracks.splice(index, 0, copy)
   return copy
+}
+
+export function copyLayers(data, sourceComp, targetComp, layerIds, index) {
+  const requested = new Set(layerIds)
+  layerIds.forEach(id => getLayer(sourceComp, id))
+  const sources = sourceComp.tracks.filter(t => requested.has(t.id))
+  const { layers, skipped } = prepareLayersForPaste(JSON.parse(JSON.stringify(sources)), targetComp, data.assets)
+  if (layers.length === 0) throw invalid('None of those layers can be pasted here: they would nest this composition inside itself or their media was deleted')
+  const insertAt = Number.isInteger(index) ? Math.min(Math.max(0, index), targetComp.tracks.length) : 0
+  targetComp.tracks.splice(insertAt, 0, ...layers)
+  return { layers, skipped }
+}
+
+export function copyEffects(sourceComp, sourceLayerId, instanceIds, targetComp, targetLayerIds) {
+  const source = getLayer(sourceComp, sourceLayerId)
+  if (instanceIds) instanceIds.forEach(id => getEffect(source, id))
+  const clipboard = buildEffectClipboard(source, instanceIds)
+  if (clipboard.effects.length === 0) throw invalid(`Layer ${sourceLayerId} has no effects to copy`)
+  const results = targetLayerIds.map(layerId => {
+    const target = getLayer(targetComp, layerId)
+    const { track, pasted, skipped } = applyEffectClipboard(target, clipboard)
+    Object.assign(target, track)
+    return { layerId, effects: pasted.map(effect => ({ instanceId: String(effect.instanceId), effectId: effect.id, name: effect.name })), skipped }
+  })
+  if (results.every(result => result.effects.length === 0)) throw invalid('None of those effects work on the target layer types')
+  return results
+}
+
+export function resetLayer(comp, layerId, { transform = false, effects = false, instanceIds = null } = {}) {
+  const track = getLayer(comp, layerId)
+  if (!transform && !effects) throw invalid('Choose what to reset: transform, effects or both')
+  if (instanceIds) instanceIds.forEach(id => getEffect(track, id))
+  let next = track
+  if (transform) next = resetTrackTransform(next, comp)
+  if (effects) next = resetTrackEffects(next, instanceIds)
+  Object.assign(track, next)
+  return track
 }
 
 export function deleteLayer(comp, layerId) {
@@ -395,13 +422,9 @@ export function deleteLayer(comp, layerId) {
 }
 
 function assertEffectFitsLayer(track, effectId) {
-  if (isTextAnimation(effectId) && track.type !== LAYER_TYPES.TEXT) {
-    throw invalid(`"${effectId}" is a text animation and only works on text layers`)
-  }
-  const isAudioEffect = effectId.startsWith('audio-')
-  if (isAudioEffect && track.type !== LAYER_TYPES.AUDIO && track.type !== LAYER_TYPES.VIDEO) {
-    throw invalid(`"${effectId}" is an audio effect and only works on audio or video layers`)
-  }
+  if (effectFitsLayer(effectId, track.type)) return
+  if (isTextAnimation(effectId)) throw invalid(`"${effectId}" is a text animation and only works on text layers`)
+  throw invalid(`"${effectId}" is an audio effect and only works on audio, video or precomp layers`)
 }
 
 function getEffect(track, instanceId) {
@@ -410,12 +433,27 @@ function getEffect(track, instanceId) {
   return effect
 }
 
-function applyEffectParams(track, effect, params) {
+function assertLayerList(track, comp, controlId, value) {
+  if (typeof value !== 'string') throw invalid(`Control "${controlId}" takes a comma-separated list of layer ids`)
+  parseLayerIds(value).forEach(id => {
+    const source = (comp?.tracks || []).find(t => t.id === id)
+    if (!source || id === track.id || !isParticleSourceCandidate(source)) {
+      throw invalid(`Control "${controlId}": "${id}" is not another visual layer in this composition`)
+    }
+  })
+}
+
+function applyEffectParams(track, effect, params, comp) {
   if (!params) return
-  const controlIds = new Set((effect.controls || []).map(c => c.id))
+  const controls = getEffectControls(effect)
+  const controlIds = new Set(controls.map(c => c.id))
   Object.entries(params).forEach(([controlId, param]) => {
     if (!controlIds.has(controlId)) {
       throw invalid(`Effect "${effect.id}" has no control "${controlId}". Controls: ${[...controlIds].join(', ')}`)
+    }
+    if (controls.find(c => c.id === controlId).type === 'layers') {
+      const values = isPlainObject(param) && Array.isArray(param.keyframes) ? param.keyframes.map(k => k.value) : [isPlainObject(param) ? param.value : param]
+      values.forEach(value => assertLayerList(track, comp, controlId, value))
     }
     const key = `effect_${effect.instanceId}_${controlId}`
     if (isPlainObject(param) && Array.isArray(param.keyframes)) setKeyframes(track, key, param.keyframes, param.mode || 'replace')
@@ -424,7 +462,7 @@ function applyEffectParams(track, effect, params) {
   })
 }
 
-export function addEffect(track, input) {
+export function addEffect(track, input, comp) {
   const definition = findEffectDefinition(input.effectId)
   if (!definition) throw notFound('Effect', input.effectId)
   assertEffectFitsLayer(track, definition.id)
@@ -433,13 +471,13 @@ export function addEffect(track, input) {
   const index = Number.isInteger(input.index) ? Math.min(Math.max(0, input.index), track.effects.length) : track.effects.length
   track.effects.splice(index, 0, effect)
   seedEffectProperties(track, effect)
-  applyEffectParams(track, effect, input.params)
+  applyEffectParams(track, effect, input.params, comp)
   return effect
 }
 
-export function updateEffect(track, instanceId, params) {
+export function updateEffect(track, instanceId, params, comp) {
   const effect = getEffect(track, instanceId)
-  applyEffectParams(track, effect, params)
+  applyEffectParams(track, effect, params, comp)
   return effect
 }
 
@@ -474,22 +512,20 @@ function getMask(track, maskId) {
 
 export function updateMask(track, maskId, input) {
   const mask = getMask(track, maskId)
-  if (input.roundness !== undefined) mask.roundness = input.roundness
+  ensureMaskProperties(track, mask)
   if (input.points !== undefined) {
     if (mask.type !== 'path') throw invalid('points can only be changed on path masks')
     mask.points = clone(input.points)
   }
   if (input.closed !== undefined) mask.closed = input.closed
-  MASK_PROPERTIES.forEach(({ suffix }) => {
+  getMaskProperties(mask).forEach(({ suffix }) => {
     if (input[suffix] !== undefined) setPropertyValue(track, getMaskPropKey(mask.id, suffix), input[suffix])
   })
   return mask
 }
 
 export function removeMask(track, maskId) {
-  const mask = getMask(track, maskId)
-  track.masks = track.masks.filter(m => m !== mask)
-  MASK_PROPERTIES.forEach(({ suffix }) => { delete track.transform[getMaskPropKey(mask.id, suffix)] })
+  detachMask(track, getMask(track, maskId).id)
 }
 
 const summarizeProperty = (prop) => isPlainObject(prop)

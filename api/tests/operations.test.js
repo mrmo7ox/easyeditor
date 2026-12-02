@@ -10,6 +10,9 @@ import { runOperation, listOperations } from '../core/operations.js'
 import { buildMetadataTags, normalizeExportMetadata } from '../../src/engine/exportMetadata.js'
 import { setIsobmffCreationTime } from '../../src/engine/isobmffTimestamps.js'
 import { writeObjModel } from './fixtures/makeObjModel.js'
+import { createCamera, createProjector } from '../../src/engine/layer3d.js'
+import { createParticleField } from '../../src/engine/particles.js'
+import { collectParticleSourceIds } from '../../src/engine/particleSources.js'
 
 let tempRoot
 let services
@@ -80,6 +83,12 @@ test('full editing flow writes a project the app can read', async () => {
 
   const mask = await run('add_mask', { projectId, layerId: background.id, type: 'ellipse', rx: 400, ry: 300 })
   await run('set_keyframes', { projectId, layerId: background.id, property: `mask_${mask.maskId}_expansion`, keyframes: [{ time: 0, value: 50 }, { time: 1, value: 120 }] })
+  const roundedMask = await run('add_mask', { projectId, layerId: background.id, type: 'rect', width: 400, height: 200, roundness: 24 })
+  await run('update_mask', { projectId, layerId: background.id, maskId: roundedMask.maskId, roundness: 40 })
+  await run('set_keyframes', { projectId, layerId: background.id, property: `mask_${roundedMask.maskId}_roundness`, keyframes: [{ time: 0, value: 0 }, { time: 1, value: 60 }] })
+  const maskedLayer = await run('get_layer', { projectId, layerId: background.id })
+  assert.equal(maskedLayer.properties[`mask_${roundedMask.maskId}_roundness`].keyframes.length, 2)
+  assert.equal(maskedLayer.properties[`mask_${mask.maskId}_roundness`], undefined)
 
   const copy = await run('duplicate_layer', { projectId, layerId: background.id })
   assert.notEqual(copy.effects[0].instanceId, blur.instanceId)
@@ -195,7 +204,9 @@ test('import_psd builds an editable composition', async () => {
 test('compositions nest without cycles', async () => {
   const { projectId, compositionId } = await run('create_project', { name: 'Nesting' })
   const inner = await run('create_composition', { projectId, composition: { name: 'Inner', duration: 3, makeActive: false } })
-  await run('add_media_layer', { projectId, assetId: inner.id })
+  const precomp = await run('add_media_layer', { projectId, assetId: inner.id })
+  const reverb = await run('add_effect', { projectId, layerId: precomp.id, effectId: 'audio-reverb' })
+  assert.equal(reverb.effectId, 'audio-reverb')
   await rejects('add_media_layer', { projectId, compositionId: inner.id, assetId: compositionId }, 'invalid_input', /cycle/)
   await rejects('add_media_layer', { projectId, compositionId: inner.id, assetId: inner.id }, 'invalid_input', /cycle/)
 })
@@ -264,6 +275,9 @@ test('3D layers, generators and extended blend modes round-trip', async () => {
     const added = await run('add_effect', { projectId, layerId: solid.id, effectId })
     assert.ok(added.instanceId)
   }
+  const layerParticles = await run('add_effect', { projectId, layerId: solid.id, effectId: 'particles', params: { shape: 'file', size: 60 } })
+  const particleLayer = await run('get_layer', { projectId, layerId: solid.id })
+  assert.equal(particleLayer.properties[`effect_${layerParticles.instanceId}_shape`].value, 'file')
   const text = await run('add_text_layer', { projectId, text: 'DECODE' })
   await run('add_effect', { projectId, layerId: text.id, effectId: 'scramble-text' })
   await run('add_effect', { projectId, layerId: text.id, effectId: 'color-sweep' })
@@ -403,4 +417,275 @@ test('OBJ and MTL parsing handles options, missing data and texture lookup', asy
   assert.equal(glass.roughness, 1)
   assert.equal(findCompanionFile(red.map, [{ name: 'other.png' }, { name: 'red paint.JPG' }]).name, 'red paint.JPG')
   assert.equal(findCompanionFile('nope.png', [{ name: 'other.png' }]), null)
+})
+
+test('set_anchor_point moves the anchor and keeps the layer in place', async () => {
+  const { projectId } = await run('create_project', { name: 'Anchor Test' })
+  const shape = await run('add_shape_layer', { projectId, paths: [{ type: 'rect', width: 400, height: 200 }], fill: '#ffffff' })
+  await run('update_layer', { projectId, layerId: shape.id, rotation: 90, scale: [50, 50] })
+
+  const corner = await run('set_anchor_point', { projectId, layerId: shape.id, preset: 'top-left' })
+  assert.deepEqual(corner.anchorPoint.value, [-200, -100])
+  assert.deepEqual(corner.position.value.map(Math.round), [1010, 440])
+
+  const exact = await run('set_anchor_point', { projectId, layerId: shape.id, anchor: [0, 0] })
+  assert.deepEqual(exact.anchorPoint.value, [0, 0])
+  assert.deepEqual(exact.position.value.map(Math.round), [960, 540])
+
+  await run('set_keyframes', { projectId, layerId: shape.id, property: 'position', keyframes: [{ time: 0, value: [960, 540] }, { time: 1, value: [1200, 540] }] })
+  const modified = await run('set_anchor_point', { projectId, layerId: shape.id, preset: 'bottom-right', keyframeMode: 'modify' })
+  assert.equal(modified.position.keyframes.length, 2)
+  assert.deepEqual(modified.position.keyframes.map(k => k.value.map(Math.round)), [[910, 640], [1150, 640]])
+  assert.deepEqual(modified.anchorPoint.value, [200, 100])
+
+  const inserted = await run('set_anchor_point', { projectId, layerId: shape.id, preset: 'center', time: 0.5 })
+  assert.equal(inserted.position.keyframes.length, 3)
+  assert.deepEqual(inserted.anchorPoint.value, [0, 0])
+
+  const camera = await run('add_camera_layer', { projectId })
+  const cameraLayer = await run('get_layer', { projectId, layerId: camera.id })
+  assert.equal(cameraLayer.properties.positionZ.value, 0)
+  assert.equal(cameraLayer.properties.rotationY.value, 0)
+  await rejects('set_anchor_point', { projectId, layerId: camera.id, preset: 'center' }, 'invalid_input', /no anchor point/)
+  await rejects('set_anchor_point', { projectId, layerId: shape.id }, 'invalid_input', /preset/)
+
+  const solid = await run('add_solid_layer', { projectId, color: '#123456' })
+  await run('set_property', { projectId, layerId: solid.id, property: 'anchorPoint', value: [10, 20] })
+  const solidLayer = await run('get_layer', { projectId, layerId: solid.id })
+  assert.deepEqual(solidLayer.properties.anchorPoint.value, [10, 20])
+})
+
+test('camera moves 3D layers with parallax, dolly and tilt', () => {
+  const comp = { width: 1000, height: 1000 }
+  const focal = 1000
+  const camera = (offset, rotation = [0, 0, 0], scale = 1) => ({ offset, rotation, scale })
+  const near = { position: [500, 500], positionZ: 0, scale: [100, 100], anchorPoint: [0, 0] }
+  const far = { ...near, positionZ: 1000 }
+  const centerOf = (layer, cam) => createProjector(layer, comp, focal, cam)(0, 0)
+
+  assert.deepEqual(centerOf(near, null), [500, 500])
+  assert.deepEqual(centerOf(near, camera([100, 0, 0])), [400, 500])
+  assert.deepEqual(centerOf(far, camera([100, 0, 0])), [450, 500])
+
+  const edge = (cam) => createProjector(near, comp, focal, cam)(100, 0)[0] - 500
+  assert.equal(edge(camera([0, 0, 0])), 100)
+  assert.equal(edge(camera([0, 0, 500])), 200)
+  assert.equal(edge(camera([0, 0, 0], [0, 0, 0], 2)), 200)
+
+  const tilted = createProjector(near, comp, focal, camera([0, 0, 0], [Math.PI / 18, 0, 0]))(0, 100)
+  assert.ok(Math.abs(tilted[1] - 600) > 1)
+})
+
+test('camera view matrix and its inverse cancel out', () => {
+  const camera = createCamera({ width: 1000, height: 800 }, { position: [620, 380], rotation: 30, zoom: 150, fov: 50 })
+  const apply = (m, [x, y]) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f]
+  assert.deepEqual(apply(camera.matrix, [620, 380]).map(v => Math.round(v * 1e6) / 1e6), [500, 400])
+  const roundTrip = apply(camera.inverseMatrix, apply(camera.matrix, [123, 456]))
+  assert.deepEqual(roundTrip.map(v => Math.round(v * 1e6) / 1e6), [123, 456])
+})
+
+test('particle field moves in 3D with parallax, depth and fly-through looping', () => {
+  const bounds = { width: 1000, height: 1000 }
+  const base = { size: 10 }
+  const flat = createParticleField(base, bounds)
+  assert.deepEqual(flat({ x: 120, y: -40, wraps: true }, 0.5), { x: 120, y: -40, scale: 1, distance: flat({ x: 0, y: 0, wraps: true }, 0.5).distance, fade: 1 })
+
+  const near = createParticleField({ ...base, positionX: 100, fieldDepth: 2000 }, bounds)({ x: 0, y: 0, wraps: false }, 0.25)
+  const far = createParticleField({ ...base, positionX: 100, fieldDepth: 2000 }, bounds)({ x: 0, y: 0, wraps: false }, 0.75)
+  assert.ok(near.x > far.x)
+  assert.ok(near.scale > 1 && far.scale < 1)
+
+  const pushedBack = createParticleField({ ...base, positionZ: 1000 }, bounds)({ x: 200, y: 0, wraps: false }, 0.5)
+  assert.ok(pushedBack.x < 200 && pushedBack.scale < 1)
+
+  const loop = (positionZ) => createParticleField({ ...base, fieldDepth: 3000, loopDepth: true, positionZ }, bounds)({ x: 50, y: 0, wraps: false }, 0.3)
+  assert.ok(loop(-400).scale > loop(0).scale)
+  assert.deepEqual(loop(0), loop(-3000))
+
+  const orbit = createParticleField({ ...base, rotationY: 90 }, bounds)({ x: 200, y: 0, wraps: false }, 0.5)
+  assert.ok(Math.abs(orbit.x) < 1e-6)
+})
+
+test('particles can use other layers as sources', async () => {
+  const { projectId } = await run('create_project', { name: 'Particle sources' })
+  const logo = await run('add_text_layer', { projectId, text: 'A', visible: false })
+  const star = await run('add_solid_layer', { projectId, color: '#ffcc00', width: 100, height: 100 })
+  const field = await run('add_solid_layer', { projectId, color: '#000000' })
+  const camera = await run('add_camera_layer', { projectId })
+  const particles = await run('add_effect', { projectId, layerId: field.id, effectId: 'particles', params: { shape: 'file', sources: `${logo.id},${star.id}`, fieldDepth: 4000, loopDepth: 1, positionZ: { keyframes: [{ time: 0, value: 0 }, { time: 5, value: -8000 }] } } })
+  const layer = await run('get_layer', { projectId, layerId: field.id })
+  assert.equal(layer.properties[`effect_${particles.instanceId}_sources`].value, `${logo.id},${star.id}`)
+  assert.equal(layer.properties[`effect_${particles.instanceId}_positionZ`].keyframes.length, 2)
+
+  await rejects('update_effect', { projectId, layerId: field.id, instanceId: particles.instanceId, params: { sources: field.id } }, 'invalid_input', /not another visual layer/)
+  await rejects('update_effect', { projectId, layerId: field.id, instanceId: particles.instanceId, params: { sources: camera.id } }, 'invalid_input', /not another visual layer/)
+  await rejects('update_effect', { projectId, layerId: field.id, instanceId: particles.instanceId, params: { sources: 'missing_layer' } }, 'invalid_input', /not another visual layer/)
+
+  const project = await run('get_project', { projectId, detailed: true })
+  const tracks = project.compositions[0].layers.map(l => ({ id: l.id, effects: l.effects, transform: l.properties }))
+  assert.deepEqual([...collectParticleSourceIds(tracks, 0)].sort(), [logo.id, star.id].sort())
+})
+
+test('copy_layers pastes one or many layers into the same or another composition', async () => {
+  const { projectId, compositionId } = await run('create_project', { name: 'Copy paste' })
+  const parent = await run('add_null_layer', { projectId, name: 'Rig' })
+  const child = await run('add_text_layer', { projectId, text: 'Hello', parentId: parent.id })
+  await run('set_keyframes', { projectId, layerId: child.id, property: 'opacity', keyframes: [{ time: 0, value: 0 }, { time: 1, value: 100 }] })
+  const glow = await run('add_effect', { projectId, layerId: child.id, effectId: 'outer-glow' })
+  const emitter = await run('add_solid_layer', { projectId, color: '#000000' })
+  await run('add_effect', { projectId, layerId: emitter.id, effectId: 'particles', params: { shape: 'file', sources: child.id } })
+
+  const same = await run('copy_layers', { projectId, layerIds: [child.id] })
+  assert.equal(same.layers.length, 1)
+  assert.notEqual(same.layers[0].id, child.id)
+  assert.equal(same.layers[0].name, 'Hello')
+  assert.equal(same.layers[0].parentId, parent.id)
+
+  const other = await run('create_composition', { projectId, composition: { name: 'Second', makeActive: false } })
+  const pasted = await run('copy_layers', { projectId, layerIds: [parent.id, child.id, emitter.id], fromCompositionId: compositionId, toCompositionId: other.id })
+  assert.equal(pasted.compositionId, other.id)
+  assert.equal(pasted.layers.length, 3)
+  const byName = (name) => pasted.layers.find(layer => layer.name === name)
+  const [rig, text, solid] = [byName('Rig'), byName('Hello'), byName('Solid')]
+  assert.deepEqual(pasted.layers.map(layer => layer.name), ['Solid', 'Hello', 'Rig'])
+  assert.equal(text.parentId, rig.id)
+  const textLayer = await run('get_layer', { projectId, compositionId: other.id, layerId: text.id })
+  assert.equal(textLayer.properties.opacity.keyframes.length, 2)
+  assert.equal(textLayer.effects.length, 1)
+  assert.notEqual(textLayer.effects[0].instanceId, glow.instanceId)
+  const solidLayer = await run('get_layer', { projectId, compositionId: other.id, layerId: solid.id })
+  const sourcesKey = Object.keys(solidLayer.properties).find(key => key.endsWith('_sources'))
+  assert.equal(solidLayer.properties[sourcesKey].value, text.id)
+
+  const loneChild = await run('copy_layers', { projectId, layerIds: [child.id], toCompositionId: other.id })
+  assert.equal(loneChild.layers[0].parentId, null)
+
+  const nested = await run('add_media_layer', { projectId, compositionId: other.id, assetId: compositionId })
+  await rejects('copy_layers', { projectId, layerIds: [nested.id], fromCompositionId: other.id, toCompositionId: compositionId }, 'invalid_input', /nest this composition/)
+  await rejects('copy_layers', { projectId, layerIds: ['nope'] }, 'not_found')
+})
+
+test('copy_effects copies one or all effects onto layers in any composition', async () => {
+  const { projectId, compositionId } = await run('create_project', { name: 'Copy effects' })
+  const source = await run('add_text_layer', { projectId, text: 'Source' })
+  const blur = await run('add_effect', { projectId, layerId: source.id, effectId: 'gaussian-blur', params: { radius: { keyframes: [{ time: 0, value: 0 }, { time: 1, value: 30 }] } } })
+  await run('add_effect', { projectId, layerId: source.id, effectId: 'outer-glow' })
+  await run('add_effect', { projectId, layerId: source.id, effectId: 'typewriter' })
+  const solid = await run('add_solid_layer', { projectId, color: '#ffffff' })
+  const text = await run('add_text_layer', { projectId, text: 'Target' })
+
+  const single = await run('copy_effects', { projectId, fromLayerId: source.id, instanceIds: [blur.instanceId], toLayerIds: [solid.id] })
+  assert.equal(single.layers[0].effects.length, 1)
+  assert.equal(single.layers[0].effects[0].effectId, 'gaussian-blur')
+  const copiedId = single.layers[0].effects[0].instanceId
+  assert.notEqual(copiedId, blur.instanceId)
+  const solidLayer = await run('get_layer', { projectId, layerId: solid.id })
+  assert.equal(solidLayer.properties[`effect_${copiedId}_radius`].keyframes.length, 2)
+
+  const all = await run('copy_effects', { projectId, fromLayerId: source.id, toLayerIds: [solid.id, text.id] })
+  const [onSolid, onText] = all.layers
+  assert.deepEqual(onSolid.effects.map(e => e.effectId), ['gaussian-blur', 'outer-glow'])
+  assert.equal(onSolid.skipped, 1)
+  assert.deepEqual(onText.effects.map(e => e.effectId), ['gaussian-blur', 'outer-glow', 'typewriter'])
+  assert.equal(onText.skipped, 0)
+
+  const other = await run('create_composition', { projectId, composition: { name: 'Other', makeActive: false } })
+  const remote = await run('add_solid_layer', { projectId, compositionId: other.id, color: '#000000' })
+  const across = await run('copy_effects', { projectId, fromLayerId: source.id, fromCompositionId: compositionId, toCompositionId: other.id, toLayerIds: [remote.id] })
+  assert.equal(across.compositionId, other.id)
+  assert.equal(across.layers[0].effects.length, 2)
+
+  const typewriterOnly = (await run('get_layer', { projectId, layerId: source.id })).effects.find(e => e.id === 'typewriter')
+  await rejects('copy_effects', { projectId, fromLayerId: source.id, instanceIds: [typewriterOnly.instanceId], toLayerIds: [solid.id] }, 'invalid_input', /None of those effects work/)
+  await rejects('copy_effects', { projectId, fromLayerId: solid.id, instanceIds: ['missing'], toLayerIds: [text.id] }, 'not_found')
+})
+
+test('particles follow the comp camera for fly-through moves', () => {
+  const comp = { width: 1000, height: 1000 }
+  const bounds = { width: 1000, height: 1000 }
+  const focal = 1000
+  const field = (cameraTransform, extra = {}) => createParticleField({ size: 10, fieldDepth: 4000, ...extra, camera: createCamera(comp, { position: [500, 500], fov: 50, zoom: 100, ...cameraTransform }), cameraFocal: focal }, bounds)
+  const point = { x: 100, y: 0, wraps: false }
+
+  const still = field({})(point, 0.5)
+  const dollied = field({ positionZ: 500 })(point, 0.5)
+  assert.ok(dollied.scale > still.scale)
+  assert.ok(dollied.x > still.x)
+
+  const nearMove = field({ position: [700, 500] })(point, 0.3).x - field({})(point, 0.3).x
+  const farMove = field({ position: [700, 500] })(point, 0.9).x - field({})(point, 0.9).x
+  assert.ok(nearMove < farMove)
+  assert.ok(nearMove < 0 && farMove < 0)
+
+  const looped = (z) => field({ positionZ: z }, { loopDepth: true })(point, 0.4)
+  assert.ok(looped(100000).distance > 0)
+  assert.deepEqual(looped(100000), looped(100000 - 4000))
+
+  const turned = field({ rotationY: 20 })(point, 0.5)
+  assert.ok(Math.abs(turned.x - still.x) > 1)
+})
+
+test('reset_layer restores transform and effect defaults', async () => {
+  const { projectId } = await run('create_project', { name: 'Reset' })
+  const solid = await run('add_solid_layer', { projectId, color: '#ffffff', threeD: true, positionZ: 400, rotation: 30, scale: [50, 80], opacity: 40 })
+  await run('set_keyframes', { projectId, layerId: solid.id, property: 'position', keyframes: [{ time: 0, value: [0, 0] }, { time: 1, value: [500, 500] }] })
+  await run('set_property', { projectId, layerId: solid.id, property: 'volume', value: 30 })
+  const blur = await run('add_effect', { projectId, layerId: solid.id, effectId: 'gaussian-blur', params: { radius: { keyframes: [{ time: 0, value: 5 }, { time: 1, value: 50 }] } } })
+  const glow = await run('add_effect', { projectId, layerId: solid.id, effectId: 'outer-glow', params: { intensity: 10 } })
+
+  await run('reset_layer', { projectId, layerId: solid.id, transform: true })
+  let layer = await run('get_layer', { projectId, layerId: solid.id })
+  assert.deepEqual(layer.properties.position.value, [960, 540])
+  assert.equal(layer.properties.position.keyframes.length, 0)
+  assert.deepEqual(layer.properties.scale.value, [100, 100])
+  assert.equal(layer.properties.rotation.value, 0)
+  assert.equal(layer.properties.opacity.value, 100)
+  assert.equal(layer.properties.positionZ.value, 0)
+  assert.equal(layer.properties.volume.value, 30)
+  assert.equal(layer.properties[`effect_${blur.instanceId}_radius`].keyframes.length, 2)
+
+  await run('reset_layer', { projectId, layerId: solid.id, effects: true, instanceIds: [blur.instanceId] })
+  layer = await run('get_layer', { projectId, layerId: solid.id })
+  assert.equal(layer.properties[`effect_${blur.instanceId}_radius`].keyframes.length, 0)
+  assert.equal(layer.properties[`effect_${blur.instanceId}_radius`].value, 15)
+  assert.equal(layer.properties[`effect_${glow.instanceId}_intensity`].value, 10)
+
+  await run('reset_layer', { projectId, layerId: solid.id, effects: true })
+  layer = await run('get_layer', { projectId, layerId: solid.id })
+  assert.equal(layer.properties[`effect_${glow.instanceId}_intensity`].value, 80)
+
+  const camera = await run('add_camera_layer', { projectId })
+  await run('set_property', { projectId, layerId: camera.id, property: 'fov', value: 90 })
+  await run('reset_layer', { projectId, layerId: camera.id, transform: true })
+  assert.equal((await run('get_layer', { projectId, layerId: camera.id })).properties.fov.value, 50)
+
+  await rejects('reset_layer', { projectId, layerId: solid.id }, 'invalid_input', /Choose what to reset/)
+})
+
+test('camera depth of field blurs 3D layers away from the focus distance', async () => {
+  const { projectId } = await run('create_project', { name: 'Focus' })
+  const camera = await run('add_camera_layer', { projectId })
+  let props = (await run('get_layer', { projectId, layerId: camera.id })).properties
+  assert.equal(props.depthOfField.value, 0)
+  assert.equal(props.aperture.value, 25)
+  assert.equal(props.focusDistance.value, 2059)
+
+  const { createDepthOfField, getLayerDepthBlur } = await import('../../src/engine/cameraDepth.js')
+  const { createCamera, getFocalLength } = await import('../../src/engine/layer3d.js')
+  const comp = { width: 1920, height: 1080 }
+  const transform = { position: [960, 540], fov: 50, zoom: 100, depthOfField: 1, focusDistance: 2059, aperture: 25 }
+  const focal = getFocalLength(comp, transform)
+  const view = createCamera(comp, transform)
+  const dof = createDepthOfField(transform, focal)
+  const blurAt = (positionZ) => getLayerDepthBlur(dof, { position: [960, 540], positionZ }, comp, focal, view)
+  assert.equal(blurAt(0), 0)
+  assert.ok(blurAt(2000) > blurAt(500))
+  assert.ok(blurAt(-1500) > 10)
+  assert.equal(createDepthOfField({ ...transform, depthOfField: 0 }, focal), null)
+
+  await run('set_property', { projectId, layerId: camera.id, property: 'depthOfField', value: 1 })
+  await run('set_keyframes', { projectId, layerId: camera.id, property: 'focusDistance', keyframes: [{ time: 0, value: 1000 }, { time: 2, value: 3000 }] })
+  props = (await run('get_layer', { projectId, layerId: camera.id })).properties
+  assert.equal(props.depthOfField.value, 1)
+  assert.equal(props.focusDistance.keyframes.length, 2)
 })

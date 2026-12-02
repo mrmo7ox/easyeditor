@@ -31,6 +31,7 @@ const SHORTCUT_LABELS = {
     splitLayer:      'Blade / Cut Layer',
     workAreaStart:   'Set Work Area Start',
     workAreaEnd:     'Set Work Area End',
+    revealAnchorPoint: 'Reveal Anchor Point',
     revealPosition:  'Reveal Position',
     revealScale:     'Reveal Scale',
     revealRotation:  'Reveal Rotation',
@@ -379,6 +380,18 @@ export default function ShortcutsModal() {
                             <div className="flex justify-between items-center">
                                 <span className="text-ae-muted">Split Layer at Playhead</span>
                                 <KeyBadge>{formatKeyCode(shortcuts.splitLayer)} / Ctrl + K / Ctrl + Shift + D</KeyBadge>
+                            </div>
+                            <div className="flex justify-between items-center">
+                                <span className="text-ae-muted">Duplicate Layer</span>
+                                <KeyBadge>Ctrl + D</KeyBadge>
+                            </div>
+                            <div className="flex justify-between items-center">
+                                <span className="text-ae-muted">Copy / Paste Layers (any composition)</span>
+                                <KeyBadge>Ctrl + C / Ctrl + V</KeyBadge>
+                            </div>
+                            <div className="flex justify-between items-center">
+                                <span className="text-ae-muted">Copy Selected Effect / Paste onto Selected Layers</span>
+                                <KeyBadge>Ctrl + C / Ctrl + V</KeyBadge>
                             </div>
                             <div className="flex justify-between items-center">
                                 <span className="text-ae-muted">Selection / Hand / Zoom / Pen Tools</span>

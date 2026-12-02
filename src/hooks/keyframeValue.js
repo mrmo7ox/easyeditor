@@ -1,4 +1,4 @@
-import { generateId } from '../utils'
+import { generateId } from '../utils.js'
 
 const KEYFRAME_TIME_TOLERANCE = 0.01
 

@@ -2,13 +2,17 @@ import React from 'react'
 import useStore from '../../store/useStore'
 import ScrubbableInput from '../ScrubbableInput'
 import { getInterpolatedValue, findKeyframeIndexAtTime } from '../../utils/interpolation'
-import { ChevronRight, ChevronDown, Eye, EyeOff, Volume2, VolumeX, Lock, Unlock, TrendingUp, Diamond, Sparkles, Box, AudioLines } from 'lucide-react'
+import { ChevronRight, ChevronDown, Eye, EyeOff, Volume2, VolumeX, Lock, Unlock, TrendingUp, Diamond, Sparkles, Box, AudioLines, Link2, Unlink2, Layers, RotateCcw } from 'lucide-react'
 import { BLEND_MODES } from '../../utils/blendModes'
 import { isTrackInActiveCaptionBatch } from '../../utils/captionBatch'
 import { writePropValueAtTime } from '../../hooks/keyframeValue'
-import { MASK_PROPERTIES, getMaskPropKey, getMaskGroupKey } from '../../hooks/maskProperties'
+import { getMaskProperties, getMaskPropKey, getMaskGroupKey } from '../../hooks/maskProperties'
 import { GRAPH_EDITOR_HEIGHT } from '../../utils/graphEditorModel'
 import { MODEL_PROPERTIES } from '../../models/modelOptions'
+import { CAMERA_DEPTH_PROPERTIES } from '../../engine/cameraDepth'
+import { hasThreeDControls } from '../../engine/layer3d'
+import { parseLayerIds } from '../../engine/particleSources'
+import { getEffectControls } from '../../effects/effectControls'
 import { getWaveformClips, WAVEFORM_ROW_HEIGHT } from '../../utils/timelineAudio'
 
 const PROP_CHANGE_LABELS = {
@@ -44,17 +48,29 @@ const computeNextPropValue = (prop, time, val, isArray, idx, locked) => {
 
 const stopPropagation = (e) => e.stopPropagation()
 
+const ResetButton = ({ title, onReset }) => (
+    <button
+        type="button"
+        title={title}
+        onClick={(e) => { e.stopPropagation(); onReset() }}
+        className="ml-auto flex items-center gap-0.5 px-1 rounded text-ae-muted hover:text-ae-accent hover:bg-white/10 normal-case tracking-normal font-normal shrink-0"
+    >
+        <RotateCcw className="w-2.5 h-2.5" />
+        <span>Reset</span>
+    </button>
+)
+
 const HEX_COLOR_PATTERN = /^#[0-9a-f]{6}$/i
 
 const getValueKind = (control, value) => {
-    if (control?.type === 'color' || control?.type === 'select' || control?.type === 'checkbox') return control.type
+    if (control?.type === 'color' || control?.type === 'select' || control?.type === 'checkbox' || control?.type === 'layers') return control.type
     if (typeof value === 'string') return HEX_COLOR_PATTERN.test(value) ? 'color' : 'text'
     return 'number'
 }
 
 const findEffectControl = (track, propKey) => {
     for (const effect of track.effects || []) {
-        const control = (effect.controls || []).find(ctrl => `effect_${effect.instanceId}_${ctrl.id}` === propKey)
+        const control = getEffectControls(effect).find(ctrl => `effect_${effect.instanceId}_${ctrl.id}` === propKey)
         if (control) return control
     }
     return null
@@ -89,6 +105,15 @@ function DiscreteValue({ kind, value, control, trackId, propKey }) {
             >
                 {(control?.options || []).map(opt => <option key={opt} value={opt}>{opt}</option>)}
             </select>
+        )
+    }
+    if (kind === 'layers') {
+        const count = parseLayerIds(value).length
+        return (
+            <span className="flex items-center gap-1 font-mono text-[10px] text-ae-accent" title="Choose source layers in Effect Controls">
+                <Layers size={10} />
+                {count ? `${count} layer${count > 1 ? 's' : ''}` : 'This layer'}
+            </span>
         )
     }
     if (kind === 'checkbox') {
@@ -167,6 +192,7 @@ export default function TimelineTrackHeader({
     const collapsedGroups = useStore(s => s.collapsedGroups || {})
     const toggleTrackGroup = useStore(s => s.toggleTrackGroup)
     const selectedTrackIds = useStore(s => s.selectedTrackIds || [])
+    const selectedMaskId = useStore(s => s.selectedMaskId)
     const toggleTrackSelection = useStore(s => s.toggleTrackSelection)
     const selectTrackRange = useStore(s => s.selectTrackRange)
     const trackRowHeight = useStore(s => s.trackRowHeight || 40)
@@ -180,6 +206,8 @@ export default function TimelineTrackHeader({
     const captionStudioLastGroupId = useStore(s => s.captionStudioLastGroupId)
     const expandedGraphProps = useStore(s => s.expandedGraphProps || [])
     const colorEditTrackRef = React.useRef(null)
+    const [proportionLinkedTrackIds, setProportionLinkedTrackIds] = React.useState([])
+    const toggleProportionLink = (trackId) => setProportionLinkedTrackIds(ids => ids.includes(trackId) ? ids.filter(id => id !== trackId) : [...ids, trackId])
 
     const applyTrackColor = (trackId, color) => {
         const state = useStore.getState()
@@ -227,6 +255,7 @@ export default function TimelineTrackHeader({
 
     const renderVectorProperty = (trackId, transform, propName, propKey, hasLock = false) => {
         const propData = transform[propKey]
+        const isLinked = hasLock && proportionLinkedTrackIds.includes(trackId)
         const toggleGraphProp = useStore.getState().toggleGraphProp
 
         return (
@@ -242,13 +271,22 @@ export default function TimelineTrackHeader({
                 </button>
                 <span className="flex-1 min-w-0 truncate text-left cursor-pointer hover:text-white transition-colors select-none text-[11px]" title={propName} onClick={() => useStore.getState().handlePropertyClick?.(trackId, propKey, propData)}>{propName}</span>
                 <div className="shrink-0 flex gap-2 items-center justify-end ml-2 mr-2">
+                    {hasLock && (
+                        <button
+                            className={`flex items-center justify-center w-4 h-4 rounded hover:bg-white/10 ${isLinked ? 'text-ae-accent' : 'text-ae-muted/50 hover:text-white'}`}
+                            onClick={() => toggleProportionLink(trackId)}
+                            title={isLinked ? 'Proportions linked: X and Y change together' : 'Link proportions'}
+                        >
+                            {isLinked ? <Link2 size={10} /> : <Unlink2 size={10} />}
+                        </button>
+                    )}
                     <div className="flex items-center">
                         <span className="text-ae-muted/30 mr-1">X</span>
-                        <CurrentValue propData={propData} isArray={true} idx={0} trackId={trackId} propKey={propKey} locked={hasLock} />
+                        <CurrentValue propData={propData} isArray={true} idx={0} trackId={trackId} propKey={propKey} locked={isLinked} />
                     </div>
                     <div className="flex items-center">
                         <span className="text-ae-muted/30 mr-1">Y</span>
-                        <CurrentValue propData={propData} isArray={true} idx={1} trackId={trackId} propKey={propKey} locked={hasLock} />
+                        <CurrentValue propData={propData} isArray={true} idx={1} trackId={trackId} propKey={propKey} locked={isLinked} />
                     </div>
                 </div>
             </div>
@@ -258,7 +296,7 @@ export default function TimelineTrackHeader({
     }
 
     const renderGenericProperty = (track, propKey) => {
-        const maskMatch = (track.masks || []).flatMap(mask => MASK_PROPERTIES.map(p => ({ mask, p })))
+        const maskMatch = (track.masks || []).flatMap(mask => getMaskProperties(mask).map(p => ({ mask, p })))
             .find(({ mask, p }) => getMaskPropKey(mask.id, p.suffix) === propKey)
         if (maskMatch) {
             const maskIndex = track.masks.indexOf(maskMatch.mask)
@@ -317,6 +355,7 @@ export default function TimelineTrackHeader({
                             onDrop={(e) => {
                                 e.preventDefault()
                                 e.currentTarget.classList.remove('bg-white/10')
+                                e.stopPropagation()
                                 const dragIndex = parseInt(e.dataTransfer.getData('trackIndex'))
                                 if (!isNaN(dragIndex) && dragIndex !== i) reorderTrack(dragIndex, i)
                             }}
@@ -500,9 +539,10 @@ export default function TimelineTrackHeader({
                                 return (
                                     <div className="flex flex-col bg-ae-surface/30 border-b border-ae-border" onClick={stopPropagation}>
                                         {track.visibleProps.map(propKey => {
+                                            if (propKey === 'anchorPoint') return <React.Fragment key={propKey}>{renderVectorProperty(track.id, track.transform, 'Anchor Point', 'anchorPoint', false, 'px')}</React.Fragment>;
                                             if (propKey === 'position') return <React.Fragment key={propKey}>{renderVectorProperty(track.id, track.transform, 'Position', 'position', false, 'px')}</React.Fragment>;
                                             if (propKey === 'scale') return <React.Fragment key={propKey}>{renderVectorProperty(track.id, track.transform, 'Scale', 'scale', true, '%')}</React.Fragment>;
-                                            if (propKey === 'rotation') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, track.threeD ? 'Z Rotation' : 'Rotation', 'rotation', false, null, '°')}</React.Fragment>;
+                                            if (propKey === 'rotation') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, hasThreeDControls(track) ? 'Z Rotation' : 'Rotation', 'rotation', false, null, '°')}</React.Fragment>;
                                             if (propKey === 'positionZ') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Z Position', 'positionZ', false, null, 'px')}</React.Fragment>;
                                             if (propKey === 'rotationX') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'X Rotation', 'rotationX', false, null, '°')}</React.Fragment>;
                                             if (propKey === 'rotationY') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Y Rotation', 'rotationY', false, null, '°')}</React.Fragment>;
@@ -528,12 +568,15 @@ export default function TimelineTrackHeader({
                                             if (propKey === 'fov') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'FOV', 'fov', false, null, '°')}</React.Fragment>;
                                             if (propKey === 'zoom') return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, 'Zoom', 'zoom', false, null, '%')}</React.Fragment>;
 
+                                            const cameraDepthProperty = track.type === 'camera' && CAMERA_DEPTH_PROPERTIES.find(p => p.key === propKey);
+                                            if (cameraDepthProperty) return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, cameraDepthProperty.label, propKey, false, null, cameraDepthProperty.unit, cameraDepthProperty.control)}</React.Fragment>;
+
                                             const modelProperty = MODEL_PROPERTIES.find(p => p.key === propKey);
                                             if (modelProperty) return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, modelProperty.label, propKey, false, null, modelProperty.unit)}</React.Fragment>;
 
                                             if (propKey.startsWith('effect_') && track.effects) {
                                                 for (const fx of track.effects) {
-                                                    for (const ctrl of fx.controls) {
+                                                    for (const ctrl of getEffectControls(fx)) {
                                                         const k = `effect_${fx.instanceId}_${ctrl.id}`;
                                                         if (k === propKey) {
                                                             return <React.Fragment key={propKey}>{renderInlineProperty(track.id, track.transform, `${fx.name}: ${ctrl.label}`, propKey, false, null, '')}</React.Fragment>;
@@ -633,16 +676,18 @@ export default function TimelineTrackHeader({
                                                     <ChevronRight className="w-3 h-3 text-ae-muted" />
                                                 )}
                                                 <span className="uppercase tracking-wider text-ae-accent">Transform</span>
+                                                <ResetButton title="Reset Transform to default values" onReset={() => useStore.getState().resetLayerTransforms([track.id])} />
                                             </div>
 
                                             {isGroupOpen(track.id, 'Transform', true) && (
                                                 <>
+                                                    {renderVectorProperty(track.id, track.transform, 'Anchor Point', 'anchorPoint', false, 'px')}
                                                     {renderVectorProperty(track.id, track.transform, 'Position', 'position', false, 'px')}
-                                                    {track.threeD && renderInlineProperty(track.id, track.transform, 'Z Position', 'positionZ', false, null, 'px')}
+                                                    {hasThreeDControls(track) && renderInlineProperty(track.id, track.transform, 'Z Position', 'positionZ', false, null, 'px')}
                                                     {renderVectorProperty(track.id, track.transform, 'Scale', 'scale', true, '%')}
-                                                    {track.threeD && renderInlineProperty(track.id, track.transform, 'X Rotation', 'rotationX', false, null, '°')}
-                                                    {track.threeD && renderInlineProperty(track.id, track.transform, 'Y Rotation', 'rotationY', false, null, '°')}
-                                                    {renderInlineProperty(track.id, track.transform, track.threeD ? 'Z Rotation' : 'Rotation', 'rotation', false, null, '°')}
+                                                    {hasThreeDControls(track) && renderInlineProperty(track.id, track.transform, 'X Rotation', 'rotationX', false, null, '°')}
+                                                    {hasThreeDControls(track) && renderInlineProperty(track.id, track.transform, 'Y Rotation', 'rotationY', false, null, '°')}
+                                                    {renderInlineProperty(track.id, track.transform, hasThreeDControls(track) ? 'Z Rotation' : 'Rotation', 'rotation', false, null, '°')}
                                                     {renderInlineProperty(track.id, track.transform, 'Opacity', 'opacity', false, null, '%')}
                                                 </>
                                             )}
@@ -669,6 +714,9 @@ export default function TimelineTrackHeader({
                                     )}
                                     {track.transform.fov && renderInlineProperty(track.id, track.transform, 'FOV', 'fov', false, null, '°')}
                                     {track.transform.zoom && renderInlineProperty(track.id, track.transform, 'Zoom', 'zoom', false, null, '%')}
+                                    {track.type === 'camera' && CAMERA_DEPTH_PROPERTIES.filter(({ key }) => track.transform[key]).map(({ key, label, unit, control }) => (
+                                        <React.Fragment key={key}>{renderInlineProperty(track.id, track.transform, label, key, false, null, unit, control)}</React.Fragment>
+                                    ))}
                                     {hasAudio && (
                                         <>
                                             <div
@@ -735,9 +783,10 @@ export default function TimelineTrackHeader({
                                                             <ChevronRight className="w-3 h-3 text-ae-muted" />
                                                         )}
                                                         <span className="uppercase tracking-wider text-purple-300 font-mono text-[9px] truncate">{effect.name}</span>
+                                                        <ResetButton title="Reset Effect to default values" onReset={() => useStore.getState().resetLayerEffects([track.id], [effect.instanceId])} />
                                                     </div>
 
-                                                    {isGroupOpen(track.id, `Effect-${effect.instanceId}`, true) && effect.controls.map(ctrl => {
+                                                    {isGroupOpen(track.id, `Effect-${effect.instanceId}`, true) && getEffectControls(effect).map(ctrl => {
                                                         const propKey = `effect_${effect.instanceId}_${ctrl.id}`;
                                                         return renderInlineProperty(track.id, track.transform, ctrl.label, propKey, false, null, '', ctrl);
                                                     })}
@@ -763,19 +812,29 @@ export default function TimelineTrackHeader({
                                             {isGroupOpen(track.id, 'Masks', true) && track.masks.map((mask, mIdx) => (
                                                 <React.Fragment key={mask.id || mIdx}>
                                                     <div
-                                                        onClick={() => toggleTrackGroup(track.id, getMaskGroupKey(mask, mIdx), true)}
-                                                        className="pl-8 pr-2 h-5 bg-black/30 border-b border-white/5 text-[10px] font-semibold flex items-center gap-1 cursor-pointer hover:bg-white/5 select-none transition-colors"
+                                                        onClick={(e) => {
+                                                            e.stopPropagation()
+                                                            const state = useStore.getState()
+                                                            if (state.selectedTrack !== track.id) state.setSelectedTrack(track.id)
+                                                            state.setSelectedMaskId(mask.id)
+                                                        }}
+                                                        className={`pl-8 pr-2 h-5 border-b border-white/5 text-[10px] font-semibold flex items-center gap-1 cursor-pointer hover:bg-white/5 select-none transition-colors ${selectedMaskId === mask.id ? 'bg-amber-400/20' : 'bg-black/30'}`}
                                                     >
-                                                        {isGroupOpen(track.id, getMaskGroupKey(mask, mIdx), true) ? (
-                                                            <ChevronDown className="w-3 h-3 text-amber-300" />
-                                                        ) : (
-                                                            <ChevronRight className="w-3 h-3 text-ae-muted" />
-                                                        )}
+                                                        <span
+                                                            className="flex items-center"
+                                                            onClick={(e) => { e.stopPropagation(); toggleTrackGroup(track.id, getMaskGroupKey(mask, mIdx), true) }}
+                                                        >
+                                                            {isGroupOpen(track.id, getMaskGroupKey(mask, mIdx), true) ? (
+                                                                <ChevronDown className="w-3 h-3 text-amber-300" />
+                                                            ) : (
+                                                                <ChevronRight className="w-3 h-3 text-ae-muted" />
+                                                            )}
+                                                        </span>
                                                         <div className="w-2.5 h-2.5 rounded-full border border-white/30 shrink-0 ml-0.5" style={{ backgroundColor: mask.color || '#ffab40' }} />
                                                         <span className="uppercase tracking-wider text-amber-300 font-mono text-[9px] truncate">Mask {mIdx + 1} ({mask.type})</span>
                                                     </div>
 
-                                                    {isGroupOpen(track.id, getMaskGroupKey(mask, mIdx), true) && MASK_PROPERTIES.map(({ suffix, label, unit }) => (
+                                                    {isGroupOpen(track.id, getMaskGroupKey(mask, mIdx), true) && getMaskProperties(mask).map(({ suffix, label, unit }) => (
                                                         renderInlineProperty(track.id, track.transform, label, getMaskPropKey(mask.id, suffix), false, null, unit)
                                                     ))}
                                                 </React.Fragment>
@@ -788,6 +847,22 @@ export default function TimelineTrackHeader({
                     </div>
                 )
             })}
+            <div
+                className="flex-1 min-h-10 border-t-2 border-transparent"
+                onDragOver={(e) => {
+                    if (!e.dataTransfer.types.includes('trackindex')) return
+                    e.preventDefault()
+                    e.currentTarget.classList.replace('border-transparent', 'border-ae-accent')
+                }}
+                onDragLeave={(e) => e.currentTarget.classList.replace('border-ae-accent', 'border-transparent')}
+                onDrop={(e) => {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    e.currentTarget.classList.replace('border-ae-accent', 'border-transparent')
+                    const dragIndex = parseInt(e.dataTransfer.getData('trackIndex'))
+                    if (!isNaN(dragIndex)) reorderTrack(dragIndex, activeComp.tracks.length)
+                }}
+            />
         </div>
     )
 }
